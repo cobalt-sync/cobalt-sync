@@ -121,6 +121,19 @@ export class VaultSync {
   accept(frame) {
     if (this.history.add(frame)) this.pending = true;
   }
+  // A live editor can be ahead of Obsidian's last save. Revisit that
+  // difference on open or close without scheduling work for ordinary reads.
+  checkEditorVersion(path) {
+    const row = this.disk.get(path);
+    if (!row || this.pending) return;
+    const bodies = this.history.files.get(row.file)?.bodies;
+    const saved = parents(row);
+    if (
+      bodies &&
+      (bodies.size !== saved.length || saved.some((id) => !bodies.has(id)))
+    )
+      this.pending = true;
+  }
   // Vault I/O is async on mobile. Serialize every operation that reads or
   // writes the vault so a scan can never interleave with a projection.
   lock = Promise.resolve();

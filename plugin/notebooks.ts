@@ -98,7 +98,7 @@ export class Notebooks {
       };
       this.sessions.set(row.file, entry);
       entry.room.sharing = this.sharing;
-      this.files.pending = true;
+      this.files.checkEditorVersion(path);
       return entry.room;
     } catch {
       this.fail("Could not verify this note");
@@ -115,7 +115,7 @@ export class Notebooks {
         room.announce();
         room.close();
         this.sessions.delete(file);
-        this.files.pending = true;
+        this.files.checkEditorVersion(room.note);
       }
     }
   }

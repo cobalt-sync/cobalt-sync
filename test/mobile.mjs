@@ -251,6 +251,41 @@ try {
     () => fileText(desk, "Phone/Groceries.md") === "- figs\n- bread\n",
   );
 
+  // Opening and closing live notes can send presence, but isn't a file transfer.
+  await until(
+    "both indicators settle before browsing",
+    async () =>
+      (await chip())?.kind === "ok" &&
+      (await a.locator(".cobalt-sync-status").getAttribute("data-state")) ===
+        "Up to date",
+  );
+  for (const page of [a, b]) {
+    const result = await page.evaluate(async (original) => {
+      const plugin = app.plugins.plugins["cobalt-sync"];
+      const count = plugin.files.history.count;
+      const states = [];
+      for (const path of ["Trips/Plan.md", "Phone/Groceries.md", original]) {
+        await app.workspace
+          .getLeaf(false)
+          .openFile(app.vault.getFileByPath(path));
+        // Allow the previous editor to detach while the new one binds.
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        states.push(
+          app.isMobile
+            ? document.querySelector(".workspace-leaf.mod-active .cobalt-sync-chip")
+                ?.dataset.kind
+            : document.querySelector(".cobalt-sync-status")?.dataset.state,
+        );
+      }
+      return { states, changes: plugin.files.history.count - count };
+    }, note);
+    assert.deepEqual(result, {
+      states: Array(3).fill(page === a ? "Up to date" : "ok"),
+      changes: 0,
+    });
+  }
+  console.log("PASS browsing notes keeps desktop and phone indicators quiet");
+
   // Offline on the phone: both sides edit, then reconnect.
   await b.evaluate(() => app.plugins.plugins["cobalt-sync"].toggle());
   await until("phone paused", async () =>

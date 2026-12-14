@@ -36,6 +36,29 @@ function editor(t, client, live = false) {
   return { batch, body, type, errors };
 }
 
+test("switching editors only schedules work when a note has unsaved revisions", async (t) => {
+  const { a, serverFrames } = await setup(t);
+  const files = a.files;
+  files.checkEditorVersion(path);
+  assert.equal(files.pending, false);
+
+  const { batch, type } = editor(t, a);
+  type("new");
+  batch.flush();
+  files.present = () => true;
+  await files.sync({ busy: new Set([path]) });
+  assert.equal(files.pending, false);
+  assert.equal(a.get(path), "original\r\n");
+
+  files.checkEditorVersion(path);
+  assert.equal(files.pending, true);
+  await files.sync();
+  assert.equal(a.get(path), "original\r\nnew");
+  files.checkEditorVersion(path);
+  assert.equal(files.pending, false);
+  assert.equal(serverFrames.length, 2);
+});
+
 for (const live of [false, true]) {
   test(`typing with ${live ? "a peer" : "no peer"} has a fixed deadline, including deletes and Unicode`, async (t) => {
     const { a, b, serverFrames } = await setup(t);
