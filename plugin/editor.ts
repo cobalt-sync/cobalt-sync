@@ -13,6 +13,14 @@ import type { Person } from "./channel";
 
 const remote = Annotation.define<boolean>();
 const repaint = StateEffect.define<null>();
+export type Presence = {
+  at: number;
+  here: boolean;
+  file?: string;
+  anchor?: Y.RelativePosition;
+  head?: Y.RelativePosition;
+  editing?: boolean;
+};
 type Peer = {
   device: string;
   person: Person;
@@ -98,7 +106,7 @@ export class Room {
       this.doc,
       Uint8Array.from(atob(seed), (c) => c.charCodeAt(0)),
     );
-    this.expected = this.text.toString();
+    this.expected = this.text.toJSON();
     this.doc.on("update", (u: Uint8Array, origin: unknown) => {
       if (origin === "local") this.hooks.local(u);
     });
@@ -153,8 +161,8 @@ export class Room {
               update.docChanged &&
               !update.transactions.some((tr) => tr.annotation(remote))
             ) {
-              if (update.startState.doc.toString() !== room.text.toString()) {
-                if (update.state.doc.toString() !== room.text.toString())
+              if (update.startState.doc.toString() !== room.text.toJSON()) {
+                if (update.state.doc.toString() !== room.text.toJSON())
                   room.fail();
               } else {
                 room.doc.transact(() => {
@@ -166,7 +174,7 @@ export class Room {
                     },
                   );
                 }, "local");
-                room.expected = room.text.toString();
+                room.expected = room.text.toJSON();
                 room.lastEdit = Date.now();
                 queueMicrotask(() => room.project(this.view));
               }
@@ -207,7 +215,7 @@ export class Room {
     )
       return;
     const current = view.state.doc.toString();
-    if (current !== this.expected && current !== this.text.toString()) return;
+    if (current !== this.expected && current !== this.text.toJSON()) return;
     this.ready.add(view);
     this.project();
     this.announceSoon();
@@ -229,7 +237,7 @@ export class Room {
     if (this.stopped || this.stale || this.projecting) return;
     this.projecting = true;
     try {
-      const next = this.text.toString();
+      const next = this.text.toJSON();
       for (const view of this.ready) {
         if (view === except || !this.isNote(view)) continue;
         const before = view.state.doc.toString();
@@ -275,7 +283,7 @@ export class Room {
     const view =
       [...this.ready].find((v) => v.hasFocus) ||
       this.ready.values().next().value;
-    const state: any = { at: Date.now(), here: !!view };
+    const state: Presence = { at: Date.now(), here: !!view };
     if (view && this.sharing) {
       const { anchor, head } = view.state.selection.main;
       state.anchor = Y.createRelativePositionFromTypeIndex(this.text, anchor);
@@ -303,7 +311,7 @@ export class Room {
     }
     if (dirty) this.refresh();
   }
-  see(device: string, person: Person, p: any) {
+  see(device: string, person: Person, p: Presence) {
     if (
       !person ||
       !Number.isFinite(p.at) ||

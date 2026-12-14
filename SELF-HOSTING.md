@@ -1,18 +1,20 @@
 # Self-hosting Cobalt Sync
 
-Use disposable vaults with synthetic data. Cobalt Sync has not had an independent security review. You need Docker Compose on the server, Node 22.20 or newer to build the plugin, and Obsidian 1.13 or newer on each device.
+Use disposable vaults with synthetic data. Cobalt Sync has not had an independent security review. You need Docker Compose on the server and Obsidian 1.13 or newer on each device. Building the plugin locally also requires Node.js 22.20 or newer.
 
-**PQ2 is a separate private alpha.** Use a new test vault, a new Compose project, fresh storage and the matching plugin. [Keep previous installations separate](#upgrade-from-tandem).
+**Start fresh.** Use a new test vault, a new Compose project, fresh storage and the matching plugin. [Keep previous installations separate](#upgrade-from-tandem).
 
 ## 1. Install the plugin
 
-From this checkout, run `npm ci` and `npm run build`. Copy `main.js`, `manifest.json` and `styles.css` from `dist/` into `.obsidian/plugins/cobalt-sync/` in each test vault. Restart Obsidian and enable Cobalt Sync under **Settings → Community plugins**. Use the same version on every device and on the server.
+Use the same version of the plugin and server. If you have a [published release](https://github.com/cobalt-sync/cobalt-sync/releases), download its source code and three plugin files. To build from a checkout instead, run `npm ci` and `npm run build`. The files will be in `dist/`.
+
+Copy `main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/cobalt-sync/` in each test vault. Restart Obsidian and enable Cobalt Sync under **Settings → Community plugins**.
 
 ## 2. Start the server
 
 Using Tailscale Serve? [Set up in the browser](#guided-setup-with-tailscale-serve) to skip the log. Otherwise follow the steps below.
 
-Compose builds the local image `cobalt-sync:local` from this checkout.
+Open a terminal in the extracted source directory. Compose builds the local image `cobalt-sync:local` there.
 
 ```sh
 docker compose up -d --build

@@ -47,6 +47,7 @@ export function recoveryText({ server, space, epoch = 0, ownerRoot }) {
     "",
   ].join("\n");
 }
+/** @returns {{key:string, server?:string, space?:string, epoch?:number}} */
 export function readRecoveryText(text) {
   if (typeof text !== "string" || text.length > 4096)
     throw Error("Choose a small recovery text file.");

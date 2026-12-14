@@ -31,14 +31,18 @@ function batches(ops, send) {
 
 // The projection checkpoint describes what was actually on this device.
 // Never derive the base for a local edit from the newest remote revision.
+/** @typedef {import("./history.mjs").Version} Version */
 export class VaultSync {
+  /** @type {Map<string,Version>} */
   disk = new Map();
+  /** @type {Set<string>} */
   missing = new Set();
+  /** @type {Set<string>} */
   held = new Set();
   // Open editors own their own save schedule. Acknowledge those saves
   // against the version the editor actually displayed, even if they arrive late.
   echoes = new Map();
-  /** @type {((before:any,after:any)=>boolean)|undefined} */
+  /** @type {((before:Version,after:Version)=>boolean)|undefined} */
   present;
   pending = false;
   backlog = [];
@@ -123,6 +127,7 @@ export class VaultSync {
     if (!Number.isSafeInteger(sequence)) throw Error("Invalid profile counter");
     this.send({ type: "profile", sequence, pixels });
   }
+  /** @returns {Version} */
   edit(row, update, text) {
     const current = this.disk.get(row.path);
     if (
@@ -458,6 +463,7 @@ export class VaultSync {
     this.missing.delete(path);
     this.pending = true;
   }
+  /** @returns {Promise<string>} */
   restore(rev) {
     const op = this.history.revisions.get(rev);
     const bytes = this.history.bytes(rev);

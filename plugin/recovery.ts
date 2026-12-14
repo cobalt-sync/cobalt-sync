@@ -57,7 +57,9 @@ export class Recovery extends Modal {
     if (missing.length) {
       new Setting(el).setName("Missing here").setHeading();
       for (const path of missing.slice(0, this.limit)) {
-        const body = sync.disk.get(path).body;
+        const saved = sync.disk.get(path);
+        if (!saved) continue;
+        const { body } = saved;
         new Setting(el)
           .setName(path)
           .setDesc("Deletion hasn’t been sent to other devices.")
@@ -70,7 +72,7 @@ export class Recovery extends Modal {
             b.setButtonText("Delete everywhere").onClick(() => {
               if (b.buttonEl.dataset.confirm !== "true") {
                 b.buttonEl.dataset.confirm = "true";
-                b.setButtonText("Confirm delete").setWarning();
+                b.setButtonText("Confirm delete").setDestructive();
               } else void this.act(() => sync.confirmDelete(path, body));
             }),
           );
@@ -103,7 +105,7 @@ export class Recovery extends Modal {
       const target = targets.get(op.file);
       const joined = target?.others?.length && history.collaborative(target);
       const part =
-        joined && (target.body === op.id || target.others.includes(op.id));
+        joined && (target.body === op.id || target.others?.includes(op.id));
       const status =
         op.kind === "remove"
           ? "Deleted"
@@ -134,7 +136,7 @@ export class Recovery extends Modal {
         const preview = row.descEl.createDiv({ cls: "cobalt-sync-sample" });
         if (
           /\.(md|txt|csv|base|json|canvas)$/i.test(op.path) &&
-          op.size < 65536
+          (op.size ?? 0) < 65536
         ) {
           try {
             preview.setText(
@@ -146,9 +148,9 @@ export class Recovery extends Modal {
           }
         } else
           preview.setText(
-            op.size >= 1048576
-              ? (op.size / 1048576).toFixed(1) + " MiB"
-              : Math.ceil(op.size / 1024).toLocaleString() + " KiB",
+            (op.size ?? 0) >= 1048576
+              ? ((op.size ?? 0) / 1048576).toFixed(1) + " MiB"
+              : Math.ceil((op.size ?? 0) / 1024).toLocaleString() + " KiB",
           );
       }
       if (op.hash && (target?.body !== op.id || part)) {

@@ -152,8 +152,20 @@ export default class CobaltSync extends Plugin {
     }
     await this.start(booted);
   }
+  // The settings window is optional and can live in a separate popout.
+  get settingsWindow() {
+    return (
+      this.app as {
+        setting?: {
+          open(): void;
+          openTabById(id: string): void;
+          close(): void;
+        };
+      }
+    ).setting;
+  }
   openSettings() {
-    const setting = (this.app as any).setting;
+    const setting = this.settingsWindow;
     setting?.open();
     setting?.openTabById(this.manifest.id);
   }
@@ -196,7 +208,7 @@ export default class CobaltSync extends Plugin {
     this.setupStatus?.remove();
     this.setupStatus = undefined;
     await this.start(booted);
-    this.tab?.display();
+    this.tab?.refresh();
     // The first device of a new vault: save the recovery kit now.
     if (first) window.setTimeout(() => new RecoveryKit(this, true).open(), 400);
   }
@@ -234,7 +246,7 @@ export default class CobaltSync extends Plugin {
     // can have the Sync core plugin enabled before it has any remote connection.
     const check = async () => {
       try {
-        const community = JSON.parse(
+        const community: unknown = JSON.parse(
           await this.app.vault.adapter.read(
             this.app.vault.configDir + "/community-plugins.json",
           ),
@@ -257,15 +269,21 @@ export default class CobaltSync extends Plugin {
       status.setText("Sync held · " + conflict);
       return;
     }
-    const preferences = await this.loadData();
+    const preferences = (await this.loadData()) as {
+      sharing?: unknown;
+      paused?: unknown;
+    } | null;
     const fixture =
       __COBALT_FIXTURES__ && c.note
         ? seedRoom(this, store, () => this.draw())
         : undefined;
     this.room = fixture?.room;
     // Keys of other devices, so stored history verifies before we connect.
-    if (store.has("members.json"))
-      this.applyRoster(JSON.parse(store.read("members.json")), false);
+    if (store.has("members.json")) {
+      const list: unknown = JSON.parse(store.read("members.json"));
+      if (!Array.isArray(list)) throw Error("Invalid saved device list");
+      this.applyRoster(list, false);
+    }
     this.files = new VaultSync(c, store, disk, (payload: unknown) =>
       this.channel.enqueue(payload),
     );

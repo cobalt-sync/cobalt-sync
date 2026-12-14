@@ -31,6 +31,13 @@ import {
 
 export type Joined = Record<string, unknown>;
 type Link = NonNullable<ReturnType<typeof parseLink>>;
+type RestoreLink = Extract<Link, { kind: "restore" }>;
+type Grant = Awaited<ReturnType<typeof preview>>["grant"];
+function fields(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw Error("Unexpected server response.");
+  return value as Record<string, unknown>;
+}
 
 export const http = async (server: string, route: string, body: unknown) => {
   const res = await requestUrl({
@@ -40,7 +47,7 @@ export const http = async (server: string, route: string, body: unknown) => {
     body: JSON.stringify(body),
     throw: false,
   });
-  let json: any = null;
+  let json: unknown = null;
   try {
     json = res.json;
   } catch {
@@ -112,7 +119,7 @@ export class ConnectModal extends Modal {
         cls: "cobalt-sync-connect-lede",
         text: "Checking the link…",
       });
-    let grant: any;
+    let grant: Grant;
     try {
       const result = await preview(this.link, this.post, code);
       if (this.closed) return;
@@ -160,7 +167,9 @@ export class ConnectModal extends Modal {
       }
     } catch (error) {
       if (
-        (error as any).approval ||
+        (error instanceof Error &&
+          "approval" in error &&
+          error.approval === true) ||
         (code && (error as Error).message.includes("didn’t match"))
       )
         return this.approve(code ? (error as Error).message : "");
@@ -183,7 +192,7 @@ export class ConnectModal extends Modal {
       url: this.link.server + "/v1/auth",
       method: "GET",
     })
-      .then((r) => r.json)
+      .then((r) => fields(r.json))
       .catch(() => null);
     if (!methods) {
       contentEl.createEl("p", { text: "Couldn’t reach the server." });
@@ -198,7 +207,10 @@ export class ConnectModal extends Modal {
         ? "Enter the 6-digit code from your authenticator app."
         : "Confirm your dashboard sign-in, then compare the numbers on both devices.",
     });
-    const empty = !!(this.link as any).pair && vaultFiles(this.app) === 0;
+    const empty =
+      this.link.kind === "invite" &&
+      !!this.link.pair &&
+      vaultFiles(this.app) === 0;
     if (empty)
       contentEl.createEl("p", {
         text: "After you approve on your other device, this empty vault will start syncing.",
@@ -252,7 +264,7 @@ export class ConnectModal extends Modal {
         .addButton((b) => b.setButtonText("Check approval").onClick(resume));
     if (problem) contentEl.querySelector("input")?.focus();
   }
-  private form(intro: HTMLElement, grant: any) {
+  private form(intro: HTMLElement, grant: Grant) {
     const { contentEl } = this;
     this.titleEl.setText(grant ? "Join this vault" : "Set up this server");
     const files = vaultFiles(this.app);
@@ -330,7 +342,7 @@ export class RestoreModal extends Modal {
   constructor(
     app: App,
     private done: (config: Joined) => Promise<void>,
-    private link?: Link,
+    private link?: RestoreLink,
   ) {
     super(app);
   }
@@ -433,15 +445,21 @@ export class RestoreModal extends Modal {
           return;
         }
         if (this.closed || this.expired) return;
+        const { error, offer } = fields(result.json);
         if (result.status !== 200)
-          throw Error(result.json?.error || "Couldn’t reach the other device.");
-        if (!result.json?.offer) {
+          throw Error(
+            typeof error === "string"
+              ? error
+              : "Couldn’t reach the other device.",
+          );
+        if (!offer) {
           timer = window.setTimeout(() => void poll(), 1500);
           return;
         }
-        if (result.json.offer.until > Number(link.until))
+        const { until } = fields(offer);
+        if (typeof until !== "number" || until > link.until)
           throw Error("Request expired.");
-        const invitation = acceptOffer(state, this.server, result.json.offer);
+        const invitation = acceptOffer(state, this.server, offer);
         this.cancelRequest = undefined;
         this.close();
         new ConnectModal(this.app, invitation, this.done).open();

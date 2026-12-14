@@ -112,6 +112,11 @@ export function inviteLink(server, id, secret) {
 /**
  * Accepts a full obsidian:// link or the parameters Obsidian's protocol
  * handler passes. Returns null for anything malformed.
+ * @returns {null | ({server:string} & (
+ *   {kind:"setup",code:string} |
+ *   {kind:"invite",id:string,secret:Buffer,pair?:string,until?:number} |
+ *   {kind:"restore",ticket:string,space:string,epoch:number,until:number}
+ * ))}
  */
 export function parseLink(input) {
   let params = input;
@@ -201,7 +206,6 @@ export const authHash = (auth) => sha256Hex("cobalt/pq2/invite-auth|", auth);
 
 /**
  * @param {{space:string, secret:string, role:string, name?:string, tone?:string, by:string}} grant
- * @returns {{ id, secret, auth, record }} record is what the server stores
  */
 export function createInvite(grant, hours = 24) {
   if (!validId(grant.space) || !roles.includes(grant.role))

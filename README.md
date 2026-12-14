@@ -8,19 +8,20 @@
 
 <p align="center">
   <a href="SELF-HOSTING.md">Setup</a> &nbsp; · &nbsp;
+  <a href="docs/screenshots/">Screenshots</a> &nbsp; · &nbsp;
   <a href="SECURITY-DESIGN.md">Encryption</a> &nbsp; · &nbsp;
   <a href="RECOVERY.md">Recovery</a> &nbsp; · &nbsp;
   <a href="TESTING.md">Testing</a>
 </p>
 
-> **Private alpha.** Use an empty test vault and fresh server storage. Keep a separate backup. This build has not had an independent security review. Automated mobile tests use desktop emulation.
+> **Preview.** Use an empty test vault and fresh server storage. Keep a separate backup. This build has not had an independent security review. Automated mobile tests use desktop emulation.
 
 ### Get started
 
 Use a local vault with other sync services turned off. Keep it outside iCloud, OneDrive and Dropbox. Start small. Cobalt currently loads encrypted history into memory and checks the full feed on startup.
 
-1. **Install Cobalt Sync.** In a checkout with Node.js 22.20 or later, run `npm ci` and `npm run build`. Copy `main.js`, `manifest.json` and `styles.css` from `dist/` to `.obsidian/plugins/cobalt-sync/` in the test vault. Restart Obsidian and enable Cobalt Sync in **Settings → Community plugins**.
-2. **Start the server.** Run `docker compose up -d --build`. For a local test, open [localhost:8787](http://localhost:8787) and enter the setup code from `docker compose logs cobalt-sync`. To use a phone or a second computer, [configure HTTPS first](SELF-HOSTING.md#guided-setup-with-tailscale-serve). Localhost only works on the server itself.
+1. **Install Cobalt Sync.** [Build the plugin locally](SELF-HOSTING.md#1-install-the-plugin) or download it from a [matching release](https://github.com/cobalt-sync/cobalt-sync/releases). Put `main.js`, `manifest.json` and `styles.css` in `.obsidian/plugins/cobalt-sync/` in the test vault. Restart Obsidian and enable Cobalt Sync in **Settings → Community plugins**.
+2. **Start the server.** From the same version of the source code, run `docker compose up -d --build`. For a local test, open [localhost:8787](http://localhost:8787) and enter the setup code from `docker compose logs cobalt-sync`. To use a phone or a second computer, [configure HTTPS first](SELF-HOSTING.md#guided-setup-with-tailscale-serve). Localhost only works on the server itself.
 3. **Connect the first device.** Open the setup link in Obsidian or scan the code in **Settings → Cobalt Sync**. Save your recovery kit outside your vault. Replace it after removing any device.
 4. **Connect another device.** Enable the plugin in an empty vault. On the dashboard choose **Add a device** and open the link on the new device. Choose **Approve on another device**. Open Obsidian on a connected owner device and tap **Review request**. Only approve if both screens show the same number.
 5. **Check your first sync.** Create a note on one device, edit it on the other and check that the change comes back.

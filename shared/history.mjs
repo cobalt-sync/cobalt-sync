@@ -48,14 +48,23 @@ const first = (values) => [...values].sort()[0];
 // Only authenticated file events enter this append-only local archive. The
 // sender's outbox and server preserve causal order. Concurrent siblings can
 // arrive in either order, including a local edit made before the first pull.
+/**
+ * @typedef {{file:string,path:string,name:string,body:string,others?:string[],aliases?:string[]}} Version
+ * @typedef {{id:string,path:string,at:number,device:string,kind:string,index:number,source:string,patch:boolean}} Entry
+ * @typedef {Entry & {file:string,order:number,parent?:string,parents:string[],hash?:string,size?:number,imported:boolean,text:boolean}} Revision
+ */
 export class History {
+  /** @type {Map<string,{names:Set<string>,bodies:Set<string>}>} */
   files = new Map();
+  /** @type {Map<string,Revision>} */
   revisions = new Map();
   pieces = new Map();
   seen = new Set();
   count = 0;
   cache = new Map();
+  /** @type {Entry[]} */
   seeded = [];
+  /** @type {Map<string,{sequence:number,id:string,pixels:string|null}>} */
   profiles = new Map();
   profileVersion = 0;
   constructor(c, store) {
@@ -254,6 +263,7 @@ export class History {
   }
   // Reconstruct the seeded demo's checkpoints in local application order.
   // Only the selected versions become preview text and nothing is cached on disk.
+  /** @returns {Map<number,Buffer>} */
   seedVersions(indices) {
     const result = new Map();
     if (!indices.size) return result;
@@ -294,6 +304,7 @@ export class History {
   }
   // Rebuild only the requested branches from the signed archive. Use an
   // explicit stack for long histories and keep a bounded cache of checkpoints.
+  /** @returns {{state:Uint8Array, bytes:Buffer, crlf:boolean}} */
   note(row) {
     if (!this.textBodies(row)) throw Error("Expected text revisions");
     const wanted = parents(row).sort();
@@ -357,6 +368,7 @@ export class History {
       ? this.note(row).bytes
       : this.bytes(row.body, cache);
   }
+  /** @returns {Buffer} */
   bytes(revision, cache = {}) {
     const rev = this.revisions.get(revision);
     if (rev.patch) return this.note({ path: rev.path, body: revision }).bytes;
@@ -370,7 +382,9 @@ export class History {
     const result = data.parts
       ? Buffer.concat(
           data.parts.map((key) => {
-            const frame = JSON.parse(this.store.read(this.pieces.get(key).path));
+            const frame = JSON.parse(
+              this.store.read(this.pieces.get(key).path),
+            );
             check(frame.id === key);
             return Buffer.from(open(this.c, frame).bytes, "base64");
           }),
@@ -381,6 +395,7 @@ export class History {
   }
   // A move has no body, so an offline edit follows a concurrent rename.
   // All observed content and path revisions travel with the disk projection.
+  /** @returns {Map<string,Version>} */
   targets() {
     const result = new Map(),
       claimed = new Set();

@@ -327,7 +327,7 @@ class RemoveDevice extends Modal {
       .addButton((b) => b.setButtonText("Cancel").onClick(() => this.close()))
       .addButton((b) =>
         b
-          .setWarning()
+          .setDestructive()
           .setButtonText("Remove device")
           .onClick(async () => {
             b.setDisabled(true);

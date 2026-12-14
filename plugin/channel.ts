@@ -1,3 +1,5 @@
+import type { Presence } from "./editor";
+import type { Member } from "./devices";
 import type { Store } from "./io";
 import { advanceEpoch, createRotation } from "../shared/rotation.mjs";
 import { FeedGuard } from "../shared/feed.mjs";
@@ -34,9 +36,12 @@ type Frame = {
   box: string;
   space: string;
 };
+type Change =
+  | { type: "files" | "piece" | "profile" }
+  | { type: "text"; note: string; update: string };
 type Hooks = {
-  change: (payload: any, frame: Frame) => void;
-  presence: (payload: any, device: string) => void;
+  change: (payload: Change, frame: Frame) => void;
+  presence: (payload: Presence, device: string) => void;
   state: () => void;
   saveEpoch?: (config: Config) => void;
   members?: (list: unknown[], request?: string) => void;
@@ -56,6 +61,70 @@ type Reply = {
   error?: string;
   token?: string;
 };
+
+type Incoming =
+  | { type: "challenge"; nonce: string; keyNames?: boolean }
+  | {
+      type: "members";
+      members: Member[];
+      request?: string;
+      rotations?: unknown[];
+      pending?: unknown;
+    }
+  | (Reply & { type: "reply"; ref: number })
+  | { type: "presence"; frame: Frame }
+  | { type: "event"; seq: number; frame: Frame }
+  | { type: "receipt"; seq: number; id: string }
+  | { type: "head" | "end"; seq: number };
+
+function readChange(c: Config, frame: Frame): Change {
+  const p: unknown = open(c, frame);
+  if (p && typeof p === "object" && "type" in p) {
+    if (p.type === "files" || p.type === "piece" || p.type === "profile")
+      return p as Change;
+    if (
+      __COBALT_FIXTURES__ &&
+      p.type === "text" &&
+      "note" in p &&
+      p.note === c.note &&
+      "update" in p &&
+      typeof p.update === "string"
+    )
+      return p as Change;
+  }
+  throw Error("Invalid change");
+}
+
+function readPresence(c: Config, frame: Frame): Presence {
+  const p: unknown = open(c, frame);
+  if (
+    !p ||
+    typeof p !== "object" ||
+    !("at" in p) ||
+    !Number.isFinite(p.at) ||
+    !("here" in p) ||
+    typeof p.here !== "boolean" ||
+    ("file" in p && typeof p.file !== "string")
+  )
+    throw Error("Invalid presence");
+  return p as Presence;
+}
+
+function message(data: unknown): Incoming {
+  if (typeof data !== "string") throw Error("Expected a text message");
+  const m: unknown = JSON.parse(data);
+  if (
+    !m ||
+    typeof m !== "object" ||
+    !("type" in m) ||
+    typeof m.type !== "string"
+  )
+    throw Error("Invalid message");
+  if (m.type === "members" && (!("members" in m) || !Array.isArray(m.members)))
+    throw Error("Invalid device list");
+  // Each branch verifies its own proof, sequence and payload before applying it.
+  return m as Incoming;
+}
 
 // A local ciphertext outbox survives loss of the process between send and receipt.
 // Lab scale: replay from zero on restart. Never infer deletes from a missing file.
@@ -115,10 +184,10 @@ export class Channel {
       const match = /^(\d{12})-([0-9a-f]{48})\.json$/.exec(file);
       if (!match) continue;
       this.serial = Math.max(this.serial, Number(match[1]));
-      const f = JSON.parse(store.read("outbox/" + file));
+      const f = JSON.parse(store.read("outbox/" + file)) as Frame;
       if (f.device !== c.device || match[2] !== f.id || f.kind !== "change")
         throw Error("Unexpected local entry");
-      hooks.change(open(c, f), f);
+      hooks.change(readChange(c, f), f);
       this.filenames.set(f.id, "outbox/" + file);
       this.out.set(f.id, f);
       this.durable.add(f.id);
@@ -236,7 +305,7 @@ export class Channel {
     ws.onmessage = (e) => {
       if (ws !== this.socket || this.paused || this.disposed) return;
       try {
-        const m = JSON.parse(e.data);
+        const m = message(e.data);
         if (!challenged) {
           if (m.type !== "challenge" || !validId(m.nonce)) throw Error();
           challenged = true;
@@ -254,7 +323,11 @@ export class Channel {
         }
         if (m.type === "members") {
           if (!this.hooks.members) throw Error();
-          const next = advanceEpoch(this.c, m.rotations ?? [], m.members);
+          const next = advanceEpoch(
+            this.c,
+            m.rotations ?? [],
+            m.members,
+          ) as Config;
           this.rotating = Boolean(m.pending);
           if (next !== this.c) {
             if (!this.hooks.saveEpoch) throw Error();
@@ -265,7 +338,7 @@ export class Channel {
           if (
             m.pending &&
             m.members.some(
-              (member: any) =>
+              (member) =>
                 member.device === this.c.device &&
                 member.role === "owner" &&
                 !member.removed,
@@ -303,10 +376,11 @@ export class Channel {
         if (m.type === "presence") {
           if ((m.frame.epoch ?? 0) !== (this.c.epoch ?? 0)) return;
           if (m.frame.kind !== "presence") throw Error();
-          this.hooks.presence(open(this.c, m.frame), m.frame.device);
+          this.hooks.presence(readPresence(this.c, m.frame), m.frame.device);
           return;
         }
-        if (!Number.isSafeInteger(m.seq) || m.seq < 0) throw Error();
+        if (!("seq" in m) || !Number.isSafeInteger(m.seq) || m.seq < 0)
+          throw Error();
         if (m.type === "head") {
           this.lastResponse = Date.now();
           if (!this.guard.allows(m.seq) || m.seq < this.target)
@@ -320,7 +394,7 @@ export class Channel {
             m.frame.kind !== "change"
           )
             throw Error();
-          const payload = open(this.c, m.frame);
+          const payload = readChange(this.c, m.frame);
           if (!this.guard.advance(m.frame))
             return this.stop("Server history changed · sync held");
           this.hooks.change(payload, m.frame);

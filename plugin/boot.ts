@@ -30,8 +30,8 @@ function loadDevice(plugin: Plugin): string | null {
   const id = secretId(plugin);
   const saved = secrets.getSecret(id);
   if (saved) return saved;
-  const legacy = plugin.app.loadLocalStorage(legacyKey);
-  if (!legacy) return null;
+  const legacy: unknown = plugin.app.loadLocalStorage(legacyKey);
+  if (typeof legacy !== "string" || !legacy) return null;
   secrets.setSecret(id, legacy);
   if (secrets.getSecret(id) === legacy)
     plugin.app.saveLocalStorage(legacyKey, null);
@@ -48,7 +48,10 @@ export function saveDevice(plugin: Plugin, c: Record<string, unknown>) {
 // Commit the new epoch before accepting or producing any frames with it.
 export function saveEpoch(plugin: Plugin, c: Config) {
   const existing = loadDevice(plugin);
-  if (!existing || JSON.parse(existing).device !== c.device)
+  if (
+    !existing ||
+    (JSON.parse(existing) as { device?: unknown })?.device !== c.device
+  )
     throw Error("Wrong device");
   const { note, seed, root, ...saved } = c;
   const value = JSON.stringify(saved);
@@ -63,19 +66,21 @@ export async function boot(plugin: Plugin): Promise<Booted | string> {
   const oldId = "tandem-lab";
   const oldState = plugin.app.vault.configDir + "/plugins/" + oldId + "/state";
   const state = dir + "/state";
-  const plugins = (plugin.app as any).plugins;
+  const plugins = (plugin.app as { plugins?: { enabledPlugins?: Set<string> } })
+    .plugins;
   if (plugins?.enabledPlugins?.has(oldId))
     return `Disable Tandem and restart Obsidian before enabling ${productName}`;
   const saved = loadDevice(plugin);
-  let c: Config;
-  if (saved) c = JSON.parse(saved);
+  let raw: unknown;
+  if (saved) raw = JSON.parse(saved);
   else if (__COBALT_FIXTURES__) {
     const file = dir + "/device.json";
     if (!(await adapter.exists(file))) return notSetUp;
-    c = JSON.parse(await adapter.read(file));
+    raw = JSON.parse(await adapter.read(file));
   } else return notSetUp;
-  const problem = checkDevice(c);
+  const problem = checkDevice(raw);
   if (problem) return problem;
+  const c = raw as Config;
   if (!__COBALT_FIXTURES__ && (c.note !== undefined || c.seed !== undefined))
     return "Invalid device configuration";
   // Move the encrypted archive and unsent edits together on the first upgrade.

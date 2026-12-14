@@ -50,6 +50,7 @@ export function matchCode(link, request) {
 // challenges against the other side's displayed number.
 export const requestId = ({ device, key }) =>
   sha256Hex(bytes(["cobalt/pq2/request", device, key]));
+/** @param {typeof import("./crypto.mjs").generateKeyPair} generate */
 export function newRequest(generate) {
   const me = { device: id(), ...generate() };
   const key = me.publicKey;
@@ -83,7 +84,7 @@ export function acceptOffer(state, server, offer) {
   startScan(link, state.me);
   return link;
 }
-/** @param {any} c @param {any} made @param {{key:string,id:string}} [request] */
+/** @param {any} c @param {ReturnType<typeof import("./pairing.mjs").createInvite>} made @param {{key:string,id:string}} [request] */
 export function deviceInvite(c, made, request) {
   const kem = request && encapsulate(request.key);
   const secret = kem ? offerKey(kem.shared, request.id) : randomBytes(32),

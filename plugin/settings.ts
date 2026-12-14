@@ -28,6 +28,9 @@ export class Preferences extends PluginSettingTab {
     this.stopScan = undefined;
   }
   display() {
+    this.refresh();
+  }
+  refresh() {
     this.hide();
     const p = this.host,
       el = this.containerEl;
@@ -39,11 +42,11 @@ export class Preferences extends PluginSettingTab {
         el,
         (link) => {
           // Settings may be its own window; connect in the main one.
-          (p.app as any).setting?.close();
+          p.settingsWindow?.close();
           window.setTimeout(() => p.openLink(link), 50);
         },
         () => {
-          (p.app as any).setting?.close();
+          p.settingsWindow?.close();
           window.setTimeout(() => p.openRestore(), 50);
         },
       );

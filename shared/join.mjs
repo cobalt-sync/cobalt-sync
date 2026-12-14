@@ -78,6 +78,7 @@ async function call(http, path, body) {
  * @param {any} link
  * @param {Function} http
  * @param {string} [code] authenticator code, when the vault asks for approval
+ * @returns {Promise<{waiting?:string,grant?:{kind:string,role:string,name?:string,from:string}}>}
  */
 export async function preview(link, http, code) {
   const parsed = typeof link === "string" ? parseLink(link) : link;
@@ -177,7 +178,9 @@ export async function join(
   });
 }
 
-/** @param {string} server @param {Function} http @param {any} [source] */
+/** @param {string} server @param {Function} http
+ * @param {{server?:string, ticket?:string, until?:number, space?:string, epoch?:number}} [source]
+ * @returns {Promise<{space:string,epoch:number,wraps?:{credential:string,box:string}[], approvers?:string[]}>} */
 export async function recoveryState(server, http, source = undefined) {
   if (source?.server && source.server !== origin(server))
     throw Error("This kit belongs to another server.");
@@ -193,6 +196,14 @@ export async function recoveryState(server, http, source = undefined) {
     (state.space !== source.space || (state.epoch ?? 0) !== source.epoch)
   )
     throw Error("Use the latest recovery kit for this vault.");
+  if (
+    state.approvers !== undefined &&
+    (!Array.isArray(state.approvers) ||
+      !state.approvers.every(
+        (label) => typeof label === "string" && label.length <= 60,
+      ))
+  )
+    throw Error("Invalid device list.");
   return state;
 }
 /** @param {{ server: string, key: string, name?: string, label?: string, http: Function, autoLabel?:boolean, source?: any }} o */

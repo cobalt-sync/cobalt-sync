@@ -34,7 +34,7 @@ jobs:
         run: |
           test "$VERSION" = "$(node -p "require('./manifest.json').version")"
           test -s README.md && test -s LICENSE && test -s server/LICENSE
-      - run: npm ci && npm run build && npm test
+      - run: npm ci && npm run lint && npm run build && npm test
       - name: Verify the three installable files
         run: |
           cmp manifest.json dist/manifest.json

@@ -57,7 +57,8 @@ go.onclick=async()=>{
 </script>`;
 }
 
-/** @param {{space:string,epoch?:number,ids?:string[],open:(url:string)=>void,signal:AbortSignal}} options */
+/** @param {{space:string,epoch?:number,ids?:string[],open:(url:string)=>void,signal:AbortSignal}} options
+ * @returns {Promise<{credential:string,secret:Uint8Array}>} */
 export function localPasskey({ space, epoch = 0, ids = [], open, signal }) {
   if (!validId(space) || ids.length > 12 || !ids.every(credentialOK))
     throw Error("Invalid recovery options.");

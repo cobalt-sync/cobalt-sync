@@ -36,6 +36,7 @@ jobs:
           node-version: "22.20.0"
           cache: npm
       - run: npm ci
+      - run: npm run lint
       - run: npm run build
       - run: npm test
       - name: Check dashboard and passkeys

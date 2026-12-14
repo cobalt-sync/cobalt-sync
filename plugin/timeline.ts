@@ -246,7 +246,7 @@ class HistoryPane extends ItemView {
           },
           ...h.seeded,
         ]
-      : [...h.revisions.values()].filter((r) => r.file === record.file);
+      : [...h.revisions.values()].filter((r) => r.file === record!.file);
     // Group contiguous typing by author. Never group two concurrent branches,
     // a rename, or a saved whole-file replacement into one session.
     const groups: Group[] = [];
@@ -283,7 +283,7 @@ class HistoryPane extends ItemView {
       });
       return;
     }
-    const item = seed ? null : h.files.get(record.file);
+    const item = seed ? null : h.files.get(record!.file);
     const merged = item && item.bodies.size > 1 && h.collaborative(record);
     if (merged) {
       const info = el.createDiv({ cls: "th-combined" });
@@ -325,11 +325,12 @@ class HistoryPane extends ItemView {
       const isRemove = rev.kind === "remove";
       const text = readable.test(rev.path) && (rev.size ?? 0) < 262144;
       const bytes = () => (seed ? snapshots.get(rev.index!)! : h.bytes(rev.id));
-      const parent = first.parent && h.revisions.get(first.parent);
+      const parent = first.parent ? h.revisions.get(first.parent) : undefined;
       const prior = () => {
         if (first.kind === "create") return undefined;
         if (seed) return snapshots.get(first.index! - 1);
-        if (!parent || parent.size > 262144) return undefined;
+        if (!parent || parent.size === undefined || parent.size > 262144)
+          return undefined;
         return h.content({
           file: first.file,
           path: first.path,

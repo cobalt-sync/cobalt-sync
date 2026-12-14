@@ -3,14 +3,7 @@ import type { VaultSync } from "../shared/vault.mjs";
 import { bodyKey } from "../shared/history.mjs";
 import { textOf } from "../shared/notes.mjs";
 
-type Version = {
-  file: string;
-  path: string;
-  body: string;
-  name: string;
-  others?: string[];
-  aliases?: string[];
-};
+import type { Version } from "../shared/history.mjs";
 type Session = { room: Room; version: Version };
 
 export class Notebooks {
@@ -30,7 +23,7 @@ export class Notebooks {
       if (bodyKey(entry.version) !== bodyKey(after)) {
         const note = files.history.note(after);
         entry.room.apply(note.state);
-        if (entry.room.text.toString() !== textOf(note.bytes))
+        if (entry.room.text.toJSON() !== textOf(note.bytes))
           throw Error("Unexpected text projection");
         files.expect(after);
       }
@@ -77,7 +70,7 @@ export class Notebooks {
               entry.version = this.files.edit(
                 entry.version,
                 u,
-                entry.room.text.toString(),
+                entry.room.text.toJSON(),
               );
             } catch {
               this.fail("Could not save this note’s changes");
