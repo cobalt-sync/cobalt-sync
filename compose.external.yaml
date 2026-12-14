@@ -1,0 +1,60 @@
+# Optional: keep the event log in PostgreSQL and file pieces in S3-compatible
+# storage instead of the built-in SQLite + files. Use with:
+#
+#   docker compose -f compose.yaml -f compose.external.yaml up -d
+#
+# Already run Postgres or S3 elsewhere? Delete those services here and point
+# DATABASE_URL / BLOB_URL / S3_ENDPOINT at yours. Everything Cobalt Sync stores is
+# encrypted and signed on your devices first: the database and bucket only
+# ever hold ciphertext.
+#
+# Put the secrets in a .env file next to this one:
+#   COBALT_SYNC_DB_PASSWORD=...   COBALT_SYNC_S3_KEY=...   COBALT_SYNC_S3_SECRET=...
+services:
+  cobalt-sync:
+    environment:
+      DATABASE_URL: postgres://${COBALT_SYNC_DB_USER:-cobalt_sync}:${COBALT_SYNC_DB_PASSWORD:?set COBALT_SYNC_DB_PASSWORD}@db:5432/${COBALT_SYNC_DB_NAME:-cobalt_sync}
+      BLOB_URL: s3://${COBALT_SYNC_BUCKET:-cobalt-sync-pieces}
+      S3_ENDPOINT: http://s3:9000
+      S3_ACCESS_KEY_ID: ${COBALT_SYNC_S3_KEY:?set COBALT_SYNC_S3_KEY}
+      S3_SECRET_ACCESS_KEY: ${COBALT_SYNC_S3_SECRET:?set COBALT_SYNC_S3_SECRET}
+    depends_on:
+      db: { condition: service_healthy }
+      bucket: { condition: service_completed_successfully }
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${COBALT_SYNC_DB_USER:-cobalt_sync}
+      POSTGRES_DB: ${COBALT_SYNC_DB_NAME:-cobalt_sync}
+      POSTGRES_PASSWORD: ${COBALT_SYNC_DB_PASSWORD}
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${COBALT_SYNC_DB_USER:-cobalt_sync}", "-d", "${COBALT_SYNC_DB_NAME:-cobalt_sync}"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Any S3-compatible server works. RustFS is a small open-source one.
+  s3:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: ${COBALT_SYNC_S3_KEY}
+      RUSTFS_SECRET_KEY: ${COBALT_SYNC_S3_SECRET}
+    volumes: [pieces:/data]
+    restart: unless-stopped
+
+  bucket:
+    build: .
+    command: ["node", "server/create-bucket.mjs"]
+    environment:
+      BLOB_URL: s3://${COBALT_SYNC_BUCKET:-cobalt-sync-pieces}
+      S3_ENDPOINT: http://s3:9000
+      S3_ACCESS_KEY_ID: ${COBALT_SYNC_S3_KEY}
+      S3_SECRET_ACCESS_KEY: ${COBALT_SYNC_S3_SECRET}
+    depends_on: [s3]
+    restart: "no"
+
+volumes:
+  db:
+  pieces:

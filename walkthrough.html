@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cobalt Sync · Desktop lab and onboarding study</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font:14px/1.52 var(--font-sans,system-ui),sans-serif;color:var(--foreground,#27272b)}
+main{max-width:760px;margin:auto}
+nav{display:flex;align-items:center;gap:3px;border-bottom:1px solid var(--border,#ddd);margin-bottom:12px}
+button{font:inherit;cursor:pointer;appearance:none;color:inherit;background:none;border:0;border-radius:6px}
+nav button{padding:9px 12px;color:var(--muted-foreground,#686873);font-size:13px;font-weight:500;border-radius:0;border-bottom:2px solid transparent;margin-bottom:-1px}
+nav [aria-pressed=true]{border-color:#9373db;color:var(--foreground,#262628)}
+nav button:hover{background:var(--secondary,#f6f6f7)}
+button:focus-visible{outline:2px solid #8d78d8;outline-offset:3px}
+figure{margin:0}
+.capture{overflow:hidden;border-radius:var(--radius,9px);background:#fff;border:1px solid var(--border,#ddd)}
+img{width:100%;height:auto;display:block}
+#note img{max-width:576px;margin:auto}
+small,figcaption{display:block;font:12px/1.5 var(--font-sans,system-ui),sans-serif;color:var(--muted-foreground,#73737f);margin-top:9px}
+[hidden]{display:none!important}
+.stage{min-height:410px;display:grid;place-items:center;padding:20px 14px;background:var(--secondary,#f6f6f8);border-radius:var(--radius,10px)}
+.dialog{background:var(--card,#fff);color:var(--card-foreground,#25252b);box-shadow:0 6px 25px #15102d0b,0 0 0 1px #78738a1c;width:min(405px,100%);border-radius:13px;padding:26px}
+.brand,.identity,.primary,.hint{display:flex;align-items:center;gap:9px}
+.brand{font-size:13px;font-weight:600;letter-spacing:-.12px}
+.glyph{color:#8869cf}
+svg{flex:none;vertical-align:middle}
+h1{font-size:23px;line-height:1.25;letter-spacing:-.7px;margin:24px 0 8px;font-weight:630}
+p{margin:0 0 17px;color:var(--muted-foreground,#656572);font-size:14px}
+.identity{padding:12px 0;border-top:1px solid var(--border,#ececf0);margin:2px 0 10px;font-size:13px}
+.identity span+span{margin-left:auto;color:var(--muted-foreground,#676779)}
+.primary{background:#7051bf;color:white;font-size:14px;font-weight:550;justify-content:center;width:100%;padding:10px 13px}
+.primary:hover{background:#6345b0}
+.quiet{margin:7px auto 0;display:block;padding:5px 12px;font-size:13px;color:var(--muted-foreground,#62626a)}
+.quiet:hover{text-decoration:underline}
+.words{display:flex;gap:8px;margin:15px 0 20px}
+.words span{font-size:14px;flex:1;text-align:center;background:var(--secondary,#f5f4f8);border-radius:6px;padding:9px 3px}
+.hint{font-size:12px;color:var(--muted-foreground,#666);margin-top:18px}
+@media(max-width:490px){nav{justify-content:space-between;gap:0}nav button{padding:8px 4px;font-size:12px}.dialog{padding:20px}.stage{padding:10px;min-height:380px}.identity{font-size:12px}.words span{font-size:12px}}
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="Explore Cobalt Sync">
+<button data-tab="note" aria-pressed="true">Shared note</button>
+<button data-tab="settings" aria-pressed="false">Settings</button>
+<button data-tab="invite" aria-pressed="false">Try signup</button>
+<button data-tab="risk" aria-pressed="false">Sync check</button>
+</nav>
+<figure id="note">
+<div class="capture"><img src="evidence/image-embed.png" alt="Actual Obsidian desktop test. Leo’s emerald cursor selects north pier above the illustration that arrived from his plugin."></div>
+<figcaption>Desktop test · Leo selected “north pier” and inserted the image from a second plugin. This is Maya’s view.</figcaption>
+</figure>
+<figure id="settings" hidden>
+<div class="capture"><img src="evidence/settings.png" alt="Native Cobalt Sync settings in Obsidian with Maya’s account, a pause button and Leo’s presence."></div>
+<figcaption>Desktop test · Maya can hide her selection while staying visible in the page roster.</figcaption>
+</figure>
+<section id="study" hidden>
+<div class="stage">
+<div class="dialog">
+<div class="brand"><svg class="glyph" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5H8a6 6 0 0 0 0 12h1m-3-3 3 3-3 3"/><path d="M9 7h7a6 6 0 1 1 0 12h-3M18 4l-3 3 3 3" transform="translate(0 -2)"/></svg>Cobalt Sync</div>
+<div id="body" aria-live="polite"></div>
+</div>
+</div>
+<small>Interactive design study · Passkeys, pairing and migration are simulated. No account is created.</small>
+</section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const key='<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><circle cx="8" cy="8" r="5"/><path d="M12 12l9 9m-5-5 3-3m-1 5 3-3"/></svg>';
+const states={
+ invite:["Join a shared vault","You’ve been invited to edit. Use your device’s unlock method to sign in or create your account.","notes.example.org","Editor",key+"Continue with a passkey","approve","Use another method","other"],
+ other:["Another way to sign in","Use a security key or an existing account on this server to confirm who you are.","notes.example.org","Editor","Use a security key","approve","Back","invite"],
+ approve:["Confirm this device","Check that the person who invited you sees these same words before they approve your device.","","","Simulate owner approval","dest","The words don’t match","blocked"],
+ blocked:["Request canceled","No vault key was shared. Ask for a new invitation through a trusted channel.","","","Restart demo","invite"],
+ dest:["Open Coast notebook","Use a fresh local vault on this device. Your other vaults stay exactly as they are.","Coast notebook","Editor","Open in Obsidian","done","Use an existing folder","risk"],
+ risk:["LiveSync is enabled here","We paused before sending changes. A separate vault lets you keep your current setup.","Current folder","Field journal","Use a fresh vault","done","Check connection","check"],
+ check:["Is LiveSync still connected?","Open LiveSync settings for Field journal. Return here after disconnecting this folder. We’ll check again without changing any settings.","Field journal","Sync held","Simulate a clean recheck","compare","Keep this folder as it is","risk"],
+ compare:["Review before importing","241 files match. Two notes have edits on both devices. Keep all four versions for review. No files will be deleted.","Local changes","2 notes","Keep both versions","done","Back","risk"],
+ done:["Coast notebook is ready","Your first note and its image are available. The remaining files will download as you work.","This device","Encrypted","See the shared note","note","Restart demo","invite"]
+};
+function show(state){
+ if(state==="note"||state==="settings")return choose(state);
+ const [title,desc,name,role,main,next,second,back]=states[state];
+ $('#body').innerHTML='<h1>'+title+'</h1><p>'+desc+'</p>'+
+ (name?'<div class="identity"><span>'+name+'</span><span>'+role+'</span></div>':'')+
+ (state==="approve"?'<div class="words"><span>birch</span><span>lunar</span><span>meadow</span></div>':'')+
+ '<button class="primary">'+main+'</button>'+(second?'<button class="quiet">'+second+'</button>':'');
+ $('.primary').onclick=()=>show(next);
+ if(second)$('.quiet').onclick=()=>show(back);
+}
+function choose(tab){
+ document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===tab)));
+ $('#note').hidden=tab!=='note';$('#settings').hidden=tab!=='settings';
+ $('#study').hidden=tab==='note'||tab==='settings';
+ if(!$('#study').hidden)show(tab);
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>choose(b.dataset.tab));
+</script>
+</body>
+</html>

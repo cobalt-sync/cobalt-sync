@@ -1,0 +1,52 @@
+import { join, dirname } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+
+// Device-local state (encrypted archive, outbox, checkpoints) addressed by
+// POSIX-style keys relative to one home directory. Every write is durable
+// before it returns, so the returned promise is already settled.
+//
+// The same interface is implemented over Obsidian's async adapter for mobile,
+// where writes become durable later and callers await the promise.
+export class NodeStore {
+  constructor(home) {
+    this.home = home;
+    mkdirSync(home, { recursive: true });
+  }
+  path(key) {
+    return join(this.home, ...key.split("/"));
+  }
+  has(key) {
+    return existsSync(this.path(key));
+  }
+  read(key) {
+    return readFileSync(this.path(key), "utf8");
+  }
+  list(dir) {
+    const path = this.path(dir);
+    return existsSync(path) ? readdirSync(path).sort() : [];
+  }
+  write(key, text) {
+    const dest = this.path(key);
+    mkdirSync(dirname(dest), { recursive: true });
+    const tmp = dest + "." + process.pid + "." + Date.now() + ".tmp";
+    writeFileSync(tmp, text, { mode: 0o600, flag: "wx", flush: true });
+    renameSync(tmp, dest);
+    return Promise.resolve();
+  }
+  remove(key) {
+    const path = this.path(key);
+    if (existsSync(path)) unlinkSync(path);
+    return Promise.resolve();
+  }
+  settled() {
+    return Promise.resolve();
+  }
+}

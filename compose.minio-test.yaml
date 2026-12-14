@@ -1,0 +1,9 @@
+# Optional test overlay for a locally built MinIO image. Never used by the
+# regular server or the default external (RustFS) suite.
+services:
+  s3:
+    image: ${COBALT_SYNC_TEST_MINIO_IMAGE:?set the local MinIO image}
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ${COBALT_SYNC_S3_KEY}
+      MINIO_ROOT_PASSWORD: ${COBALT_SYNC_S3_SECRET}

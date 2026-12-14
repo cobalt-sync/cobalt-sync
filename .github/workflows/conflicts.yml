@@ -1,0 +1,47 @@
+name: Sync correctness
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: First schedule seed
+        default: "1"
+        required: true
+      cases:
+        description: Number of schedules
+        default: "128"
+        required: true
+  schedule:
+    - cron: "37 3 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.20.0"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Extended mixed-writer schedules
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          COBALT_SYNC_SEED: ${{ inputs.seed }}
+          COBALT_SYNC_CASES: ${{ inputs.cases || '128' }}
+        run: |
+          export COBALT_SYNC_SEED="${COBALT_SYNC_SEED:-$((GITHUB_RUN_NUMBER * 128))}"
+          echo "First seed $COBALT_SYNC_SEED, cases $COBALT_SYNC_CASES"
+          npm run test:schedules

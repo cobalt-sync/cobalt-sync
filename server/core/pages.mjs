@@ -1,0 +1,373 @@
+import { productName, commandName } from "../../shared/product.mjs";
+// The server's own small website: first-run setup and the dashboard.
+// Plain HTML and one script, no framework, strict CSP. Portable.
+
+const esc = (s) =>
+  String(s).replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+
+export const security = {
+  "content-security-policy":
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "cache-control": "no-store",
+};
+
+function layout(title, body) {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${esc(title)} · ${productName}</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head><body><main>
+<header><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none"><path fill="#2047D7" d="M12 54V29C12 -5 68 -5 68 29V34L50 46V30A10 10 0 0 0 30 30V42Z"/><path fill="#4084FF" d="M4 65 42 38 42 60 76 37 76 47C76 65 59 76 40 76 25 76 14 72 4 65Z"/></svg>${productName}</header>
+${body}
+</main></body></html>`;
+}
+
+export function setupForm(error = "") {
+  return layout(
+    "Set up",
+    `<h1>Set up this server</h1>
+<p class="lede">Enter the setup code from the server log. It looks like <code>ABCD-EFGH-JKMN-PQRS</code>.</p>
+<form method="post" action="/setup" class="card">
+  <label for="code">Setup code</label>
+  <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required placeholder="XXXX-XXXX-XXXX-XXXX">
+  ${error ? `<p class="error">${esc(error)}</p>` : ""}
+  <button type="submit">Continue</button>
+</form>
+<p class="fine">No code? On the server, run <code>docker exec ${commandName} ${commandName} setup</code> for a new one.</p>`,
+  );
+}
+
+export function setupReady({ link, qr, expires }) {
+  return layout(
+    "Connect Obsidian",
+    `<h1>Connect your first device</h1>
+<p class="lede">Enable <strong>${productName}</strong> in your Obsidian vault. Open the link here or scan the code with your phone.</p>
+<p>Keep this link private. The first device becomes the owner.</p>
+<div class="card qr">${qr}</div>
+<p class="actions"><a class="button" href="${esc(link)}">Open in Obsidian</a>
+<button type="button" data-copy="${esc(link)}">Copy link</button></p>
+<p class="fine">This link works once and expires at <time data-at="${expires}"></time>.</p>`,
+  );
+}
+
+export function dashboard() {
+  return layout(
+    "Dashboard",
+    `<div id="app" aria-live="polite"><p class="lede">Loading…</p></div>
+<template id="signed-out">
+  <h1>Sign in</h1>
+  <p class="lede">Open Obsidian, go to <strong>Settings → ${productName}</strong> and choose <strong>Open dashboard</strong>.</p>
+  <p class="passkey-only" hidden><button type="button" data-passkey-signin>Sign in with a passkey</button></p>
+  <p class="fine">Running the server yourself? <code>docker exec ${commandName} ${commandName} login</code> prints a one-time sign-in link.</p>
+</template>
+<template id="step-up">
+  <h1>Confirm it’s you</h1>
+  <p class="lede">Enter the 6-digit code from your authenticator app.</p>
+  <form class="card" data-code-form>
+    <label for="otp">Code</label>
+    <input id="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+    <p class="error" data-error></p>
+    <button type="submit">Continue</button>
+  </form>
+  <p class="passkey-only" hidden><button type="button" class="secondary" data-passkey-signin>Use a passkey</button></p>
+</template>`,
+  );
+}
+
+export function approve() {
+  return layout(
+    "Approve device",
+    `<div id="approve"><h1>Approve a new device</h1>
+<p class="lede">A device is joining your vault with an invite link. Approve it only if you just scanned or opened that link yourself.</p>
+<p><button type="button" data-approve>Approve with a passkey</button></p>
+<p class="error" data-error></p>
+<p class="fine">No passkey nearby? Enter the code from your authenticator app in Obsidian instead.</p></div>`,
+  );
+}
+
+export const css = `
+:root{--bg:#f7f6f3;--fg:#1f1e1c;--muted:#6b6862;--line:#e4e1da;--card:#fff;--accent:#2254cf;--bad:#c92a2a;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#191918;--fg:#ecebe8;--muted:#9c9a94;--line:#2e2d2b;--card:#222220;--accent:#7b93f2;--bad:#ff8787}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif}
+main{max-width:640px;margin:0 auto;padding:32px 20px 64px}
+header{display:flex;align-items:center;gap:10px;font-weight:600;margin-bottom:40px}
+.mark{width:30px;height:30px}
+h1{font-size:28px;line-height:1.2;margin:0 0 10px;letter-spacing:-.01em}
+h2{font-size:15px;margin:36px 0 10px;color:var(--muted);font-weight:600}
+.lede{color:var(--muted);margin:0 0 24px}
+.fine{color:var(--muted);font-size:14px}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--line);padding:2px 6px;border-radius:5px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+.qr{width:min(260px,100%);background:white;padding:14px;margin:8px 0 20px}.qr svg{display:block;width:100%;height:auto;border-radius:6px}
+label{display:block;font-weight:600;margin-bottom:8px}
+input{width:100%;font:18px ui-monospace,Menlo,monospace;letter-spacing:.08em;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+button,.button{display:inline-block;font:inherit;font-weight:600;border:0;border-radius:10px;padding:10px 16px;background:var(--accent);color:#fff;cursor:pointer;text-decoration:none;margin-top:14px}
+button.quiet{background:transparent;color:var(--bad);border:1px solid var(--line);padding:6px 12px;margin:0;font-size:14px}
+.actions{display:flex;gap:10px;flex-wrap:wrap}.actions button{background:var(--card);color:var(--fg);border:1px solid var(--line)}
+.error{color:var(--bad);margin:10px 0 0}
+.steps{padding-left:20px;margin:0 0 20px}.steps li{margin:6px 0}
+.list{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;padding:14px 16px;border-top:1px solid var(--line)}.row:first-child{border-top:0}
+.row .who,h1{overflow-wrap:anywhere}.row .who{flex:1;min-width:0}.row .sub{color:var(--muted);font-size:14px}
+.dot{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:600;font-size:14px;flex:none}
+.iris{background:#7048e8}.jade{background:#0ca678}
+.tag{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:1px 8px;margin-left:6px}
+[data-code-form],.verify{max-width:390px}
+#otp,#remove-code{display:block;width:14ch;letter-spacing:.18em}
+.verify form{margin-top:18px}
+button.danger{background:#b42318}
+button:disabled{opacity:.58;cursor:wait}
+@media(max-width:480px){.row{flex-wrap:wrap}.row .who{flex-basis:70%}.row button{margin-left:44px}main{padding:20px 16px}header{margin-bottom:28px}}
+.empty{padding:14px 16px;color:var(--muted)}
+button.link{background:none;color:var(--accent);padding:0;margin:0;font-weight:600}
+button.secondary{background:var(--card);color:var(--fg);border:1px solid var(--line)}
+.setup{margin-top:12px}.setup .qr{margin:12px 0}
+.ok{color:#2b8a3e;font-weight:600}
+[hidden]{display:none!important}
+`;
+
+// Dashboard client. Talks only to this origin; actions need a custom header
+// so other sites cannot trigger them (plus SameSite=Strict cookies).
+export const js = `
+const $ = (s) => document.querySelector(s);
+const api = (path, body) => fetch(path, body === undefined ? {} : {
+  method: "POST", headers: { "content-type": "application/json", "x-cobalt-sync": "1" }, body: JSON.stringify(body),
+}).then(async (r) => { const data = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(data.error || "Request failed"), { status: r.status }); return data; });
+const when = (t) => new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const ago = (t) => { if (!t) return "never"; const m = Math.round((Date.now() - t) / 60000); return m < 2 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : when(t); };
+function el(tag, attrs = {}, ...kids) { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) k === "class" ? (e.className = v) : k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v); for (const k of kids) if (k !== "" && k != null) e.append(k); return e; }
+const svg = (text) => new DOMParser().parseFromString(text, "image/svg+xml").documentElement;
+for (const t of document.querySelectorAll("time[data-at]")) t.textContent = when(Number(t.dataset.at));
+for (const b of document.querySelectorAll("[data-copy]")) b.addEventListener("click", async () => { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; });
+
+// WebAuthn: passkeys and security keys. JSON <-> ArrayBuffer by hand so this
+// works in every current browser.
+const dec = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), (c) => c.charCodeAt(0)).buffer;
+const enc = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+const passkeys = () => window.isSecureContext && "PublicKeyCredential" in window;
+async function createPasskey(o) {
+  o.challenge = dec(o.challenge); o.user.id = dec(o.user.id);
+  o.excludeCredentials = (o.excludeCredentials || []).map((c) => ({ ...c, id: dec(c.id) }));
+  const c = await navigator.credentials.create({ publicKey: o });
+  return { id: c.id, rawId: enc(c.rawId), type: c.type, clientExtensionResults: {}, authenticatorAttachment: c.authenticatorAttachment,
+    response: { clientDataJSON: enc(c.response.clientDataJSON), attestationObject: enc(c.response.attestationObject), transports: c.response.getTransports ? c.response.getTransports() : [] } };
+}
+async function usePasskey(path="/v1/auth/passkey/options",body={}) {
+  const o = await api(path,body);
+  o.challenge = dec(o.challenge);
+  o.allowCredentials = (o.allowCredentials || []).map((c) => ({ ...c, id: dec(c.id) }));
+  const c = await navigator.credentials.get({ publicKey: o });
+  return { id: c.id, rawId: enc(c.rawId), type: c.type, clientExtensionResults: {}, authenticatorAttachment: c.authenticatorAttachment,
+    response: { clientDataJSON: enc(c.response.clientDataJSON), authenticatorData: enc(c.response.authenticatorData), signature: enc(c.response.signature), userHandle: c.response.userHandle ? enc(c.response.userHandle) : undefined } };
+}
+async function passkeySignIn(where) {
+  try { await api("/v1/auth/passkey/verify", { response: await usePasskey(), purpose: "signin" }); load(); }
+  catch (e) { const err = where.querySelector("[data-error]"); if (err) err.textContent = e.message; else alert(e.message); }
+}
+async function showPasskeyOptions(root) {
+  const auth = await api("/v1/auth").catch(() => ({}));
+  const form=root.querySelector("[data-code-form]");
+  if(form && !auth.totp){
+    form.hidden=true;
+    root.querySelector(".lede").textContent=passkeys()?"Use your passkey to continue.":"Open this page over HTTPS to use a passkey.";
+  }
+  for (const p of root.querySelectorAll(".passkey-only")) p.hidden = !(auth.passkeys && passkeys());
+  for (const b of root.querySelectorAll("[data-passkey-signin]")) b.addEventListener("click", () => passkeySignIn(root));
+}
+
+async function load() {
+  const app = $("#app"); if (!app) return approvePage();
+  const token = location.hash.slice(1);
+  if (token) {
+    history.replaceState(null, "", location.pathname);
+    try { await api("/v1/session", { token }); }
+    catch (e) {
+      if (e.status !== 401) { app.replaceChildren(el("h1", {}, "Link expired"), el("p", { class: "lede" }, e.message)); return; }
+      app.replaceChildren($("#step-up").content.cloneNode(true));
+      await showPasskeyOptions(app);
+      $("[data-code-form]").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        try { await api("/v1/session", { token, code: $("#otp").value }); load(); }
+        catch (e) { $("[data-error]").textContent = e.message; $("#otp").select(); }
+      });
+      $("#otp").focus();
+      return;
+    }
+  }
+  let d; try { d = await api("/v1/admin"); } catch (e) { app.replaceChildren($("#signed-out").content.cloneNode(true)); await showPasskeyOptions(app); return; }
+  render(app, d);
+}
+
+function confirmRemoval(app,d,m){
+  const problem=el("p",{class:"error",role:"alert"});
+  const card=el("div",{class:"card verify"});
+  const cancel=el("button",{class:"secondary",onclick:load},"Cancel");
+  const submit=async(method)=>{
+    const buttons=card.querySelectorAll("button");
+    buttons.forEach(b=>b.disabled=true);
+    try {
+      const device=m.device;
+      const proof=method==="passkey"
+        ? {response:await usePasskey("/v1/admin/remove/options",{device})}
+        : {code:$("#remove-code").value.trim()};
+      await api("/v1/admin/remove",{device,...proof});
+      await load();
+    } catch(e) {
+      problem.textContent=e.name==="NotAllowedError"?"Passkey cancelled. Try again.":e.message;
+      buttons.forEach(b=>b.disabled=false);
+      $("#remove-code")?.select();
+    }
+  };
+  const s=d.security;
+  if(s.passkeys.length && passkeys())
+    card.append(el("button",{onclick:()=>submit("passkey")},"Remove with a passkey"));
+  if(s.totp){
+    const input=el("input",{id:"remove-code",inputmode:"numeric",autocomplete:"one-time-code",pattern:"[0-9]{6}",maxlength:"6",required:""});
+    card.append(el("form",{onsubmit:e=>{e.preventDefault();submit("code")}},
+      el("label",{for:"remove-code"},"6-digit authenticator code"),input,
+      el("button",{type:"submit",class:"danger"},"Remove device")));
+  } else if(!s.passkeys.length || !passkeys()) {
+    card.append(el("p",{},s.passkeys.length?"Open this page over HTTPS to use your passkey.":"Add a passkey or authenticator app under Sign-in security first."));
+  }
+  card.append(problem,cancel);
+  app.replaceChildren(el("h1",{},"Remove "+(m.label||"device")+"?"),
+    el("p",{class:"lede"},m.name+" · Added "+when(m.added)),
+    el("p",{},"This device will stop syncing. Files already on it will stay there. Unused invites will expire."),
+    el("p",{},"Open Obsidian on another owner device to finish and save a new recovery kit."),card);
+  $("#remove-code")?.focus();
+}
+
+async function addDevice(app,button) {
+  button.disabled=true;
+  try {
+    const {link,qr,until}=await api("/v1/admin/add-device",{});
+    const clock=el("p",{class:"fine"});
+    const copy=el("button",{class:"secondary",onclick:async()=>{try{await navigator.clipboard.writeText(link);copy.textContent="Copied";}catch{copy.textContent="Copy unavailable. Scan the code instead.";}}},"Copy link");
+    const card=el("div",{class:"card qr"},svg(qr));
+    const back=el("button",{class:"secondary",onclick:load},"Back");
+    app.replaceChildren(el("h1",{},"Add a device"),
+      el("p",{class:"lede"},"Scan with your new device, then follow the steps in Obsidian."),
+      card,clock,copy,back,
+      el("p",{class:"fine"},"Keep your recovery kit handy. Only enter your key in Obsidian."));
+    function tick(){
+      if(!clock.isConnected)return;
+      const seconds=Math.max(0,Math.ceil((until-Date.now())/1000));
+      clock.textContent=seconds?"Use once · Expires in "+Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0"):"This code expired.";
+      if(seconds)setTimeout(tick,500);
+      else {card.remove();copy.replaceWith(el("button",{onclick:e=>addDevice(app,e.currentTarget)},"Create new code"));}
+    }
+    tick();
+  }catch(e){button.disabled=false;button.after(el("p",{role:"alert"},e.message));}
+}
+function render(app, d) {
+  const active = d.members.filter((m) => !m.removed && m.device!==d.pending);
+  const owners=active.filter(m=>m.role==="owner");
+  const rows = active.map((m) => el("div", { class: "row" },
+    el("span", { class: "dot " + m.tone }, m.name.slice(0, 1).toUpperCase()),
+    el("div", { class: "who" }, el("div", {}, m.label || "Device", m.role === "owner" ? el("span", { class: "tag" }, "Owner") : "", m.device === d.me ? el("span", { class: "tag" }, "You") : ""),
+      el("div", { class: "sub" }, m.name + " · added " + when(m.added) + (m.seen ? " · Last seen " + ago(m.seen) : " · Hasn’t connected yet"))),
+    !d.owner || d.pending ? "" : (m.role==="owner" && owners.length===1)
+      ? el("span",{class:"sub"},"Only owner")
+      : el("button",{class:"quiet",onclick:()=>confirmRemoval(app,d,m)},"Remove device")));
+  const invites = d.invites.map((i) => el("div", { class: "row" },
+    el("div", { class: "who" }, el("div", {}, i.label || (i.role === "owner" ? "Your device" : "Someone new")), el("div", { class: "sub" }, "Expires " + when(i.expires))),
+    el("button", { class: "quiet", onclick: async () => { await api("/v1/admin/revoke", { id: i.id }); load(); } }, "Cancel invite")));
+  app.replaceChildren(
+    el("h1", {}, "Your vault"),
+    el("p", { class: "lede" }, "Your notes and attachments are encrypted on your devices."),
+    d.pending ? el("p",{class:"card",role:"status"},"Device disconnected. Sync will resume when an owner opens Obsidian to update the vault key.") :
+    d.epoch ? el("p",{class:"fine"},"After removing a device, save the latest recovery kit in Obsidian.") : "",
+    el("h2", {class:"stats"}, "Devices ("+active.length+")"), el("div", { class: "list" }, ...rows),
+    d.owner && !d.pending ? el("button",{onclick:e=>addDevice(app,e.currentTarget)},"Add a device"):"",
+    owners.length===1 && d.owner ? el("p",{class:"fine"},"Add another owner device before removing the last one.") : "",
+    el("h2", {}, "Pending invites"), el("div", { class: "list" }, ...(invites.length ? invites : [el("div", { class: "empty" }, "No pending invites. In Obsidian, go to Settings → ${productName} → Add a device.")])),
+    d.owner ? security(d.security) : "",
+    el("h2", {}, "Server"),
+    el("p", { class: "fine" }, d.storage.events.toLocaleString()+(d.storage.events===1?" change":" changes")+" stored · " + (d.storage.log==="postgres"?"PostgreSQL":"SQLite") + " · " + (d.storage.blobs==="s3"?"S3 storage":"Local files")),
+    el("button", { class: "secondary", onclick: async () => { await api("/v1/logout", {}); load(); } }, "Sign out"));
+  if(d.pending) setTimeout(()=>{if(app.querySelector(".stats")) load();},2500);
+}
+
+async function changeSecurity(s,path,data={}) {
+  let proof;
+  if (s.passkeys.length && passkeys()) {
+    try {
+      proof={response:await usePasskey("/v1/admin/security/options",{path,id:data.id})};
+    } catch (e) {
+      if (!s.totp || e.name!=="NotAllowedError") throw e;
+    }
+  }
+  if (!proof && s.totp) {
+    const code=prompt("Enter a fresh 6-digit code from your current authenticator app.");
+    if (code===null) return;
+    proof={code:code.trim()};
+  }
+  await api(path,{...data,proof});
+  await load();
+}
+function security(s) {
+  const on = s.totp || s.passkeys.length;
+  const keyRows = s.passkeys.map((k) => el("div", { class: "row" },
+    el("div", { class: "who" }, el("div", {}, k.name), el("div", { class: "sub" }, "Added " + when(k.created) + (k.used?" · Last used "+ago(k.used):" · Not used yet"))),
+    el("button", { class: "quiet", onclick: async () => { if (!confirm("Remove the passkey " + k.name + "?")) return; try { await changeSecurity(s,"/v1/admin/passkey/remove",{id:k.id}); } catch(e) { alert(e.message); } } }, "Remove")));
+  const addKey = el("div", { class: "row" },
+    el("div", { class: "who" }, el("div", {}, "Add a passkey or security key"),
+      el("div", { class: "sub" }, passkeys() ? "Face ID, Touch ID, Windows Hello, your phone, or a hardware key like YubiKey." : "Passkeys need HTTPS. Open this page through your HTTPS address.")),
+    el("button", { class: "secondary", ...(passkeys() ? {} : { disabled: "" }), onclick: async () => {
+      const name = prompt("Name this passkey", "Passkey"); if (name === null) return;
+      try { const o = await api("/v1/admin/passkey/options", {}); await changeSecurity(s,"/v1/admin/passkey/add",{response:await createPasskey(o),name}); }
+      catch (e) { if (e.name !== "NotAllowedError") alert(e.message); }
+    } }, "Add"));
+  const totpRow = s.totp
+    ? el("div", { class: "row" }, el("div", { class: "who" }, el("div", {}, "Authenticator app ", el("span", { class: "ok" }, "On")), el("div", { class: "sub" }, "6-digit codes from Google Authenticator, 1Password, Authy and others.")),
+        el("button", { class: "quiet", onclick: async () => { if (!confirm("Turn off authenticator codes?")) return; try { await changeSecurity(s,"/v1/admin/totp/remove"); } catch(e) { alert(e.message); } } }, "Turn off"))
+    : el("div", { class: "row" }, el("div", { class: "who" }, el("div", {}, "Authenticator app"), el("div", { class: "sub" }, "6-digit codes from Google Authenticator, 1Password, Authy and others."), el("div", { class: "setup", id: "totp-setup" })),
+        el("button", { class: "secondary", onclick: () => startTotp(s) }, "Set up"));
+  return el("div", {},
+    el("h2", {}, "Sign-in security"),
+    el("p", { class: "fine" }, on
+      ? "Invitations and dashboard sign-ins from Obsidian require verification. Recovery uses a separate key."
+      : "Add a passkey or an authenticator app. This protects invitations. Recovery uses a separate key."),
+    el("div", { class: "list" }, ...keyRows, addKey, totpRow));
+}
+async function startTotp(s) {
+  const t = await api("/v1/admin/totp/start", {});
+  const box = $("#totp-setup");
+  const input = el("input", { inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", placeholder: "123456" });
+  const error = el("p", { class: "error" });
+  box.replaceChildren(
+    el("p", { class: "fine" }, "Scan with your authenticator app, then enter the code it shows."),
+    el("div", { class: "card qr" }, svg(t.qr)),
+    el("p", { class: "fine" }, "Can’t scan? Enter this key: ", el("code", {}, t.secret)),
+    input, error,
+    el("button", { onclick: async () => { try { await changeSecurity(s,"/v1/admin/totp/confirm",{code:input.value.trim()}); } catch (e) { error.textContent = e.message; } } }, "Turn on"));
+  input.focus();
+}
+
+async function approvePage() {
+  const root = $("#approve"); if (!root) return;
+  const invite = location.hash.slice(1);
+  const button = root.querySelector("[data-approve]");
+  if (!passkeys()) { button.disabled = true; root.querySelector("[data-error]").textContent = "Passkeys need HTTPS. Use your authenticator code in Obsidian."; return; }
+  button.addEventListener("click", async () => {
+    try {
+      await api("/v1/auth/passkey/verify", { response: await usePasskey("/v1/auth/passkey/options",{purpose:"approve",invite}), purpose: "approve", invite });
+      root.replaceChildren(el("h1", {}, "Approved"), el("p", { class: "lede" }, "Return to Obsidian to finish connecting."));
+    } catch (e) { root.querySelector("[data-error]").textContent = e.message; }
+  });
+}
+window.addEventListener("hashchange",()=>{ if($("#app") && location.hash) load(); });
+load();
+`;

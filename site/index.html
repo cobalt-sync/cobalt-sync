@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Cobalt Sync — Self-hosted, encrypted sync for Obsidian</title>
+    <meta
+      name="description"
+      content="Sync your Obsidian vault through your own server. Edit together, keep working offline and recover earlier versions. End-to-end encrypted."
+    />
+    <meta name="theme-color" content="#edf6ff" />
+    <link rel="canonical" href="https://cobaltsync.app/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Cobalt Sync" />
+    <meta property="og:url" content="https://cobaltsync.app/" />
+    <meta property="og:title" content="Cobalt Sync — Switch devices. Keep writing." />
+    <meta
+      property="og:description"
+      content="Sync your Obsidian vault across devices. Edit together, work offline and keep your notes end-to-end encrypted."
+    />
+    <meta property="og:image" content="https://cobaltsync.app/cover.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Cobalt Sync — Switch devices. Keep writing." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="cobalt.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="directions.css" />
+    <script src="directions.js" defer></script>
+    <script src="lake.js" defer></script>
+    <script src="app.js" defer></script>
+  </head>
+  <body class="paper">
+    <a class="skip" href="#main">Skip to content</a>
+    <svg
+      width="0"
+      height="0"
+      style="position: absolute"
+      aria-hidden="true"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <symbol id="arrow" viewBox="0 0 24 24">
+        <path d="M4 12h16m-7-7 7 7-7 7" />
+      </symbol>
+      <symbol id="out" viewBox="0 0 24 24">
+        <path d="M5 19 19 5M6 5h13v13" />
+      </symbol>
+      <symbol id="lock" viewBox="0 0 24 24">
+        <rect x="4" y="10" width="16" height="12" rx="3" />
+        <path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2" />
+      </symbol>
+      <symbol id="check" viewBox="0 0 24 24">
+        <path d="m4 12 5 5L20 6" />
+      </symbol>
+      <symbol id="play" viewBox="0 0 24 24">
+        <path d="M6 4v16l13-8Z" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="pause" viewBox="0 0 24 24">
+        <path d="M8 5v14m8-14v14" stroke-width="3" />
+      </symbol>
+      <symbol id="git" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M12 .7a11.5 11.5 0 0 0-3.6 22.4c.58.1.78-.25.78-.55v-2.1c-3.2.7-3.87-1.35-3.87-1.35-.52-1.32-1.28-1.67-1.28-1.67-1.04-.71.08-.69.08-.69 1.15.08 1.76 1.19 1.76 1.19 1.02 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.55-.29-5.22-1.27-5.22-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.95 10.95 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.24 2.75.12 3.04.74.81 1.18 1.83 1.18 3.09 0 4.42-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.07c0 .3.2.66.79.55A11.5 11.5 0 0 0 12 .7Z"
+        />
+      </symbol>
+    </svg>
+    <main id="main">
+      <section class="hero" id="top" aria-labelledby="title">
+        <canvas id="lake" aria-hidden="true"></canvas>
+        <noscript
+          ><style>
+            #motion {
+              display: none;
+            }
+          </style></noscript
+        >
+        <header class="bar">
+          <a class="brand" href="#top"
+            ><img src="cobalt.svg" width="38" height="38" alt="" />Cobalt
+            Sync</a
+          >
+          <nav aria-label="Main">
+            <a href="#sync">Features</a><a href="#encryption">Encryption</a
+            ><a href="#questions">FAQ</a>
+          </nav>
+          <a
+            class="github"
+            href="https://github.com/cobalt-sync/cobalt-sync/tree/sync-lab"
+            ><svg><use href="#git" /></svg>GitHub<svg><use href="#out" /></svg
+          ></a>
+        </header>
+        <div class="intro">
+          <h1 id="title">Switch devices.<br /><em>Keep writing.</em></h1>
+          <p>
+            Pair your devices with a QR code. Your Obsidian vault stays in sync
+            and encrypted end to end.
+          </p>
+          <div class="actions">
+            <a href="#start" class="button"
+              >Self-host the alpha <svg><use href="#arrow" /></svg
+            ></a>
+            <a href="#encryption" class="text-link"
+              ><svg><use href="#lock" /></svg>How it works</a
+            >
+          </div>
+        </div>
+        <button id="motion" aria-label="Pause animation">
+          <svg><use href="#pause" /></svg><svg><use href="#play" /></svg>
+        </button>
+      </section>
+      <section id="sync" class="wrap feature">
+        <div>
+          <p class="eyebrow">For teams</p>
+          <h2>
+            Write together<br />
+            <em>in Obsidian.</em>
+          </h2>
+          <div id="options">
+            <button aria-pressed="true" data-scene="live">
+              Share a vault<span
+                >Invite a teammate with a link. See each other’s edits as you
+                type.</span
+              >
+            </button>
+            <button aria-pressed="false" data-scene="offline">
+              Work offline<span
+                >Keep writing. Changes sync when you reconnect.</span
+              >
+            </button>
+            <button aria-pressed="false" data-scene="history">
+              Go back in time<span
+                >Save an earlier version as a separate copy.</span
+              >
+            </button>
+          </div>
+        </div>
+        <div class="stage" aria-label="Example note" data-mode="live">
+          <div class="note">
+            <div class="crumb">
+              Field notes <span>/</span> Lake James <b>MC</b>
+            </div>
+            <div class="page">
+              <h3>Saturday on the lake</h3>
+              <p>
+                Meet at the south dock
+                <span class="cursor">at sunrise.<b>Maya</b></span>
+              </p>
+              <div
+                class="picture"
+                role="img"
+                aria-label="Blue ridges across the lake"
+              ></div>
+              <p id="change" aria-live="polite">
+                Bring coffee and the film camera.
+              </p>
+            </div>
+            <div class="notefoot">
+              <svg><use href="#check" /></svg
+              ><span id="status">Up to date</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="encryption">
+        <div class="wrap">
+          <p class="eyebrow">
+            <svg><use href="#lock" /></svg> End-to-end encryption
+          </p>
+          <h2>Even your server can’t read <em>your notes.</em></h2>
+          <p class="sub">
+            Your notes and attachments leave your device encrypted. <br />Your
+            server never gets the vault key.
+          </p>
+          <div class="demo">
+            <div>
+              <label for="sample">On your device</label
+              ><textarea
+                id="sample"
+                autocomplete="off"
+                maxlength="160"
+                rows="3"
+                spellcheck="false"
+              >
+Meet at the south dock at sunrise.</textarea>
+            </div>
+            <span class="seal" aria-hidden="true"
+              ><svg><use href="#lock" /></svg
+            ></span>
+            <div>
+              <span>On your server</span
+              ><output for="sample" id="cipher" aria-live="off"
+                >Encrypted content</output
+              >
+            </div>
+          </div>
+          <p id="hint">
+            Edit the sample to try AES-256-GCM in this browser. Nothing here is
+            sent or saved.
+          </p>
+          <details>
+            <summary>How are my notes protected?</summary>
+            <p>
+              Every note and attachment is encrypted with AES-256-GCM. The new
+              alpha uses post-quantum cryptography to pair devices, rotate keys
+              and sign changes. It’s still awaiting independent review.
+            </p>
+          </details>
+          <details>
+            <summary>What stays visible?</summary>
+            <p>
+              The server sees device names, public keys, message sizes and
+              timing. Your local vault stays readable by Obsidian and its
+              plugins. This alpha hasn’t had an independent security review.
+            </p>
+          </details>
+        </div>
+      </section>
+      <section id="questions" class="wrap faq">
+        <h2>Good to <em>know.</em></h2>
+        <div>
+          <details>
+            <summary>Do I need an account to self-host?</summary>
+            <p>
+              No. Start the server with Docker, then connect your first device
+              in Obsidian. To add another, scan the QR code and approve the
+              matching number on your first device.
+            </p>
+          </details>
+          <details>
+            <summary>What can a teammate see?</summary>
+            <p>
+              Teammates can read and edit the whole vault and see earlier
+              versions. Keep personal notes in a separate vault.
+            </p>
+          </details>
+          <details>
+            <summary>Can you host it for me?</summary>
+            <p>
+              We’re planning a hosted option for individuals and teams. For now,
+              the private alpha runs on your own server.
+            </p>
+          </details>
+          <details>
+            <summary>What if I lose a device?</summary>
+            <p>
+              Remove it from another device or the dashboard. Open Obsidian on a
+              remaining owner device to change the key and save a new recovery
+              kit. Files already on the lost device stay there.
+            </p>
+          </details>
+          <details>
+            <summary>Can I use this on my phone?</summary>
+            <p>
+              The phone layout has been tested in desktop emulation. Real iPhone
+              and Android testing is still ahead.
+            </p>
+          </details>
+          <details>
+            <summary>Can I use my everyday vault?</summary>
+            <p>
+              Use a disposable test vault for now. Keep separate backups and use
+              only one sync tool per vault.
+            </p>
+          </details>
+        </div>
+      </section>
+      <section id="start">
+        <div class="wrap">
+          <p class="eyebrow">Private alpha</p>
+          <h2>Start with a <em>test vault.</em></h2>
+          <p>For testers with repository access. Use sample notes only.</p>
+          <button class="button" id="open">
+            Setup instructions <svg><use href="#arrow" /></svg>
+          </button>
+          <noscript
+            ><a
+              href="https://github.com/cobalt-sync/cobalt-sync/blob/sync-lab/SELF-HOSTING.md"
+              >Read the guide</a
+            ></noscript
+          >
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="brand" href="#top"
+        ><img src="cobalt.svg" width="30" height="30" alt="" />Cobalt Sync</a
+      ><span>By Cobalt · © HDS Studios LLC</span
+      ><a href="#top">Back to top ↑</a>
+    </footer>
+    <dialog aria-labelledby="steps">
+      <form method="dialog"><button aria-label="Close">×</button></form>
+      <h3 id="steps">Try Cobalt Sync</h3>
+      <p>
+        Use a new, empty test vault. You’ll need Docker, Git, Node.js 22.20+ and
+        access to the private repository.
+      </p>
+      <ol>
+        <li>Build the plugin and start a local server.</li>
+      </ol>
+      <div class="terminal">
+        <pre id="cmd">
+git clone -b sync-lab https://github.com/cobalt-sync/cobalt-sync.git
+cd cobalt-sync
+npm ci
+npm run build
+docker compose up -d --build
+docker compose logs cobalt-sync</pre>
+        <button id="copy">Copy commands</button>
+      </div>
+      <ol start="2">
+        <li>
+          Copy the three files from <code>dist/</code> to
+          <code>.obsidian/plugins/cobalt-sync/</code> in the test vault. Restart
+          Obsidian and enable Cobalt Sync.
+        </li>
+        <li>
+          Open
+          <a
+            href="http://localhost:8787"
+            target="_blank"
+            rel="noopener noreferrer"
+            >localhost:8787</a
+          >
+          and enter the private code from the server log. Connect the plugin and
+          save your recovery kit outside the vault.
+        </li>
+      </ol>
+      <a
+        class="guide"
+        href="https://github.com/cobalt-sync/cobalt-sync/blob/sync-lab/SELF-HOSTING.md"
+        >Full setup and upgrade guide ↗</a
+      >
+    </dialog>
+  </body>
+</html>

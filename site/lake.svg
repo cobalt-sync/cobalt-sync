@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none">
+  <title>Cobalt Sync</title>
+  <path fill="#1232A4" d="M5 30 27 21 41 24V43L24 55H5Z"/>
+  <path fill="#2853FF" d="M5 26Q5 22 9 20L38 4Q41 2 45 4L75 21 56 32 41 24 5 44Z"/>
+  <path fill="#497EFF" d="M41 24 56 32 75 21 60 13Z"/>
+  <path fill="#2853FF" d="M5 44 41 64 75 45V58Q75 61 72 63L45 78Q41 80 37 78L9 62Q5 60 5 56Z"/>
+  <path fill="#6CADFF" d="m5 44 19-11 17 10 15-8 19 10-34 19Z"/>
+  <path fill="#153FCF" d="M41 64 75 45V58Q75 61 72 63L45 78Q43 79 41 79Z"/>
+</svg>

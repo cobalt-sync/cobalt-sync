@@ -1,0 +1,161 @@
+// Desktop only. The browser must never run server-provided code with PRF access.
+// The loopback origin is unique to this vault. A random URL fragment protects
+// the one-shot, encrypted response to the plugin, even from another browser tab.
+import { randomBytes, decrypt, sha256Hex } from "../shared/crypto.mjs";
+import { credentialOK } from "../shared/recovery.mjs";
+import { validId } from "../shared/wire.mjs";
+import { productName } from "../shared/product.mjs";
+
+const b64 = (bytes) => Buffer.from(bytes).toString("base64url");
+
+function page(nonce, options) {
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>${productName} recovery</title>
+<style nonce="${nonce}">body{font:17px/1.6 system-ui;max-width:26rem;margin:12vh auto;padding:1rem;color:#17233e;background:#fafaff}h1{line-height:1.2;font-size:1.75rem}button{background:#224ed8;color:white;border:0;border-radius:9px;font:inherit;padding:.55em 1em}button:disabled{opacity:.55}</style>
+<main><strong>${productName} · On this computer</strong>
+<h1>${options.ids.length ? "Unlock your recovery kit" : "Create a recovery passkey"}</h1>
+<p id="message">${options.ids.length ? "Use a recovery passkey you saved in Obsidian." : "Your browser may ask you twice. Save a passkey, then use it to confirm recovery works."}</p>
+<button id="go">Continue</button></main>
+<script nonce="${nonce}">
+const settings=${JSON.stringify(options)};
+const secret=location.hash.slice(1);
+history.replaceState(null,"","/");
+const go=document.querySelector("#go"), statusText=document.querySelector("#message");
+const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
+const random=n=>crypto.getRandomValues(new Uint8Array(n));
+const encode=a=>btoa(String.fromCharCode(...new Uint8Array(a)));
+go.onclick=async()=>{
+ go.disabled=true;
+ try{
+  const key=await crypto.subtle.importKey("raw",bytes(secret),"AES-GCM",false,["encrypt"]);
+  let ids=settings.ids.map(bytes);
+  if(!ids.length){
+   const registered=await navigator.credentials.create({publicKey:{
+    rp:{name:"${productName} recovery"},user:{id:random(32),name:"Vault "+settings.name,displayName:"Vault "+settings.name},
+    challenge:random(32),pubKeyCredParams:[-7,-257].map(alg=>({type:"public-key",alg})),
+    authenticatorSelection:{userVerification:"required",residentKey:"preferred"},timeout:60000,extensions:{prf:{}}
+   }});
+   if(!registered?.getClientExtensionResults().prf?.enabled)throw Error("unsupported");
+   ids=[registered.rawId];
+  }
+  const c=await navigator.credentials.get({publicKey:{
+   challenge:random(32),allowCredentials:ids.map(id=>({type:"public-key",id})),timeout:60000,
+   userVerification:"required",extensions:{prf:{eval:{first:bytes(settings.salt)}}}
+  }});
+  const output=c?.getClientExtensionResults().prf?.results?.first;
+  if(output?.byteLength!==32)throw Error("unsupported");
+  const iv=random(12), encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:c.rawId},key,output);
+  new Uint8Array(output).fill(0);
+  const result=await fetch("/complete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:encode(c.rawId),iv:encode(iv),box:encode(encrypted)})});
+  if(!result.ok)throw Error("expired");
+  statusText.textContent="Return to Obsidian to finish. You can close this tab.";go.remove();
+ }catch(e){
+   statusText.textContent=e.message==="unsupported"?"This passkey or browser doesn’t support recovery. Use another provider or your text kit.":"Couldn’t confirm your passkey. Try again in Obsidian or use your text kit.";
+   go.disabled=false;
+ }
+};
+</script>`;
+}
+
+/** @param {{space:string,epoch?:number,ids?:string[],open:(url:string)=>void,signal:AbortSignal}} options */
+export function localPasskey({ space, epoch = 0, ids = [], open, signal }) {
+  if (!validId(space) || ids.length > 12 || !ids.every(credentialOK))
+    throw Error("Invalid recovery options.");
+  // Keep Node APIs off the mobile execution path.
+  const { createServer } = require("node:http");
+  const host = "cobalt-" + space + ".localhost",
+    key = randomBytes(32),
+    nonce = b64(randomBytes(16));
+  const salt = b64(
+    Buffer.from(sha256Hex("cobalt/pq2/prf|", space, "|", String(epoch)), "hex"),
+  );
+  return new Promise((resolve, reject) => {
+    let origin,
+      finished = false;
+    const listener = createServer(async (req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; script-src 'nonce-" +
+          nonce +
+          "'; style-src 'nonce-" +
+          nonce +
+          "'",
+      );
+      const deny = () => {
+        res.writeHead(403);
+        res.end();
+      };
+      if (finished || "http://" + req.headers.host !== origin) return deny();
+      if (req.method === "GET" && req.url === "/") {
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        return res.end(page(nonce, { ids, salt, name: space.slice(0, 8) }));
+      }
+      if (
+        req.method !== "POST" ||
+        req.url !== "/complete" ||
+        req.headers.origin !== origin ||
+        req.headers["content-type"] !== "application/json"
+      )
+        return deny();
+      try {
+        let text = "";
+        for await (const chunk of req) {
+          text += chunk;
+          if (text.length > 2048) return deny();
+        }
+        const data = JSON.parse(text),
+          raw = Buffer.from(data.id, "base64"),
+          credential = b64(raw);
+        const iv = Buffer.from(data.iv, "base64"),
+          box = Buffer.from(data.box, "base64");
+        if (
+          finished ||
+          !credentialOK(credential) ||
+          (ids.length && !ids.includes(credential)) ||
+          iv.length !== 12 ||
+          box.length !== 48
+        )
+          return deny();
+        const secret = decrypt(key, iv, raw, box);
+        res.writeHead(204, { Connection: "close" });
+        res.end();
+        finish({ credential, secret });
+      } catch {
+        deny();
+      }
+    });
+    const cancel = () => finish();
+    const timer = setTimeout(cancel, 150000);
+    function finish(result) {
+      if (finished) return;
+      finished = true;
+      key.fill(0);
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+      listener.close();
+      listener.closeIdleConnections();
+      if (result) resolve(result);
+      else
+        reject(
+          Error(
+            "Passkey setup closed or timed out. Try again or use your text kit.",
+          ),
+        );
+    }
+    if (signal?.aborted) return cancel();
+    signal?.addEventListener("abort", cancel, { once: true });
+    listener.on("error", cancel);
+    listener.listen(0, "127.0.0.1", () => {
+      if (finished) return listener.close();
+      origin = "http://" + host + ":" + listener.address().port;
+      try {
+        open(origin + "/#" + b64(key));
+      } catch {
+        cancel();
+      }
+    });
+  });
+}

@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none">
+<title>Cobalt Sync — Orbit</title>
+<defs><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#8cfaff"/><stop offset="1" stop-color="#6085ff"/></linearGradient></defs>
+<g stroke="url(#a)" stroke-width="7.6" stroke-linecap="round"><path d="M65 21A31.2 31.2 0 1 0 65 59"/><path d="M54 31A17 17 0 1 0 54 49"/></g><circle cx="69" cy="40" r="6.4" fill="#77eaff"/></svg>

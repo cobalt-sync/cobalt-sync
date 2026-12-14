@@ -1,0 +1,488 @@
+import { open, seal } from "./box.mjs";
+import {
+  batchSize,
+  describe,
+  History,
+  saveFrame,
+  bodyKey,
+  nameKey,
+  parents,
+} from "./history.mjs";
+import { supported, digest } from "./files.mjs";
+import { id } from "./wire.mjs";
+import { validPhoto } from "./profile.mjs";
+import { importable, delta, importChange, encodeText } from "./notes.mjs";
+
+function batches(ops, send) {
+  let size = 0,
+    group = [];
+  for (const op of ops) {
+    const cost = Buffer.byteLength(JSON.stringify(op));
+    if (group.length && (size + cost > 1950000 || group.length === batchSize)) {
+      send({ type: "files", ops: group });
+      group = [];
+      size = 0;
+    }
+    size += cost;
+    group.push(op);
+  }
+  if (group.length) send({ type: "files", ops: group });
+}
+
+// The projection checkpoint describes what was actually on this device.
+// Never derive the base for a local edit from the newest remote revision.
+export class VaultSync {
+  disk = new Map();
+  missing = new Set();
+  held = new Set();
+  // Open editors own their own save schedule. Acknowledge those saves
+  // against the version the editor actually displayed, even if they arrive late.
+  echoes = new Map();
+  /** @type {((before:any,after:any)=>boolean)|undefined} */
+  present;
+  pending = false;
+  backlog = [];
+  get scanning() {
+    return this.backlog.length > 0;
+  }
+  // store: device-local state (sync API, see node-store.mjs).
+  // disk: the vault itself, always async (read, scan, replace).
+  constructor(c, store, disk, enqueue) {
+    this.c = c;
+    this.store = store;
+    this.io = disk;
+    this.history = new History(c, store);
+    this.state = "projection.json";
+    if (store.has(this.state)) {
+      const frame = JSON.parse(store.read(this.state));
+      const data = open(c, frame);
+      if (
+        frame.device !== c.device ||
+        frame.kind !== "change" ||
+        data.type !== "projection" ||
+        data.count > this.history.count
+      )
+        throw Error("Invalid local projection");
+      for (const row of data.rows) {
+        if (
+          !supported(row.path) ||
+          [...parents(row), row.name, ...(row.aliases ?? [])].some(
+            (id) => this.history.revisions.get(id)?.file !== row.file,
+          )
+        )
+          throw Error("Unrecognized revision");
+        this.disk.set(row.path, row);
+      }
+    }
+    this.send = (payload) => {
+      const frame = enqueue(payload);
+      this.accept(frame);
+      return frame.id;
+    };
+    this.pending = this.history.count > 0;
+  }
+  accept(frame) {
+    if (this.history.add(frame)) this.pending = true;
+  }
+  // Vault I/O is async on mobile. Serialize every operation that reads or
+  // writes the vault so a scan can never interleave with a projection.
+  lock = Promise.resolve();
+  serial(run) {
+    const next = this.lock.then(run, run);
+    this.lock = next.catch(() => {});
+    return next;
+  }
+  save() {
+    saveFrame(
+      this.store,
+      this.state,
+      seal(this.c, "change", {
+        type: "projection",
+        count: this.history.count,
+        rows: [...this.disk.values()],
+      }),
+    );
+  }
+  hash(row) {
+    if (row.others?.length && this.history.textBodies(row))
+      return digest(this.history.content(row));
+    return this.history.revisions.get(row.body).hash;
+  }
+  expect(row) {
+    let versions = this.echoes.get(row.file);
+    if (!versions) this.echoes.set(row.file, (versions = new Map()));
+    const hash = this.hash(row);
+    versions.set(hash, row);
+    if (versions.size > 128) versions.delete(versions.keys().next().value);
+  }
+  setPhoto(pixels) {
+    if (!validPhoto(pixels)) throw Error("Invalid thumbnail");
+    const current = this.history.profiles.get(this.c.device);
+    if ((current?.pixels ?? null) === pixels) return;
+    const sequence = (current?.sequence ?? 0) + 1;
+    if (!Number.isSafeInteger(sequence)) throw Error("Invalid profile counter");
+    this.send({ type: "profile", sequence, pixels });
+  }
+  edit(row, update, text) {
+    const current = this.disk.get(row.path);
+    if (
+      !current ||
+      current.file !== row.file ||
+      !this.history.collaborative(row)
+    )
+      throw Error("Unbound note");
+    const bytes = encodeText(text, this.history.note(row).crlf);
+    const op = {
+      id: id(),
+      kind: "edit",
+      at: Date.now(),
+      path: row.path,
+      file: row.file,
+      parent: row.body,
+      others: row.others,
+      ...delta(update, bytes),
+    };
+    batches([op], this.send);
+    const next = { ...current, body: op.id, others: undefined };
+    this.expect(next);
+    return next;
+  }
+  // Obsidian supplies oldPath even for directory renames. Derive moves only
+  // from explicit events, never by matching hashes of similarly named files.
+  rename(moves, dirty) {
+    const moved = new Map();
+    for (const [from, to] of moves) {
+      for (const [path, row] of [...this.disk]) {
+        if (path !== from && !path.startsWith(from + "/")) continue;
+        const dest = to + path.slice(from.length);
+        if (!supported(dest) || this.disk.has(dest)) continue;
+        this.disk.delete(path);
+        this.missing.delete(path);
+        this.held.delete(path);
+        this.disk.set(dest, { ...row, path: dest });
+        moved.set(row.file, {
+          id: id(),
+          file: row.file,
+          parent: row.name,
+          others: row.aliases,
+          kind: "move",
+          path: dest,
+          at: Date.now(),
+        });
+        dirty.add(dest);
+      }
+    }
+    batches([...moved.values()], this.send);
+    for (const op of moved.values()) {
+      const row = this.disk.get(op.path);
+      row.name = op.id;
+      delete row.aliases;
+    }
+    return moved.size > 0;
+  }
+  async capture(dirty) {
+    const ops = [];
+    let matches,
+      adopted = false;
+    for (const path of dirty) {
+      if (!supported(path)) continue;
+      let bytes;
+      try {
+        bytes = await this.io.read(path);
+      } catch {
+        this.held.add(path);
+        continue;
+      }
+      // Read the projection after the await: a live editor may have
+      // advanced this row while the bytes were loading.
+      const row = this.disk.get(path);
+      this.held.delete(path);
+      if (!bytes) {
+        if (row) this.missing.add(path);
+        continue;
+      }
+      this.missing.delete(path);
+      const hash = digest(bytes);
+      const versions = row && this.echoes.get(row.file);
+      const echo = versions?.get(hash);
+      if (echo) {
+        this.disk.set(path, { ...row, body: echo.body, others: echo.others });
+        for (const key of versions.keys()) {
+          versions.delete(key);
+          if (key === hash) break;
+        }
+        adopted = true;
+        this.pending = true;
+        continue;
+      }
+      if (row && this.hash(row) === hash) continue;
+      // An interrupted run may have installed the correct bytes but missed
+      // the projection checkpoint. Adopt that verified version once.
+      if (this.history.files.size) {
+        matches ??= new Map(
+          [...this.history.targets().values()].map((target) => [
+            target.path,
+            target,
+          ]),
+        );
+        const known = matches.get(path);
+        if (
+          known &&
+          (!row || row.file === known.file) &&
+          hash === this.hash(known)
+        ) {
+          this.disk.set(path, known);
+          adopted = true;
+          continue;
+        }
+      }
+      const rev = id();
+      const text = importable(path, bytes);
+      let change;
+      if (row && text && this.history.collaborative(row)) {
+        change = importChange(this.history.note(row), bytes);
+      } else change = { text: !row && text, data: describe(bytes, this.send) };
+      ops.push({
+        id: rev,
+        file: row?.file ?? rev,
+        parent: row?.body,
+        others: row?.others,
+        kind: row ? "edit" : "create",
+        path,
+        at: Date.now(),
+        ...change,
+      });
+    }
+    batches(ops, this.send);
+    for (const op of ops) {
+      this.disk.set(op.path, {
+        file: op.file,
+        name: this.disk.get(op.path)?.name ?? op.id,
+        aliases: this.disk.get(op.path)?.aliases,
+        body: op.id,
+        path: op.path,
+      });
+    }
+    return adopted || ops.length > 0;
+  }
+  /** @param {{all?:boolean, paths?:string[], moves?:[string,string][], busy?:Set<string>, project?:boolean, budget?:number}} [options] */
+  sync(options) {
+    return this.serial(() => this.syncNow(options));
+  }
+  async syncNow({
+    all = false,
+    paths = [],
+    moves = [],
+    busy = new Set(),
+    project = true,
+    budget = Infinity,
+  } = {}) {
+    const dirty = new Set(paths);
+    let changed = this.rename(moves, dirty);
+    if (all) {
+      const found = await this.io.scan();
+      this.backlog = [...new Set([...this.disk.keys(), ...found])];
+    }
+    if (this.scanning)
+      for (const path of this.backlog.splice(0, budget * 6)) dirty.add(path);
+    if (await this.capture(dirty)) changed = true;
+    if (changed) this.save();
+    if (this.scanning || !project || (!this.pending && !this.held.size)) return;
+    await this.project(busy, budget);
+    if (this.pending && !Number.isFinite(budget))
+      await this.project(busy, budget);
+  }
+  async project(busy, budget) {
+    const targets = this.history.targets();
+    const desired = new Map(
+      [...targets.values()].map((row) => [row.path, row]),
+    );
+    this.pending = false;
+    const skip = new Set();
+    const plan = [];
+    let changed = false;
+    for (const path of [...busy, ...this.missing]) {
+      const tracked = this.disk.get(path);
+      if (tracked) skip.add(tracked.file);
+    }
+    for (const path of new Set([...desired.keys(), ...this.disk.keys()])) {
+      const before = this.disk.get(path),
+        after = desired.get(path);
+      if (
+        busy.has(path) &&
+        before &&
+        after &&
+        before.file === after.file &&
+        !this.missing.has(path) &&
+        this.history.collaborative(after) &&
+        this.present?.(before, after)
+      ) {
+        if (
+          (bodyKey(before) !== bodyKey(after) ||
+            nameKey(before) !== nameKey(after)) &&
+          this.hash(before) === this.hash(after)
+        ) {
+          this.disk.set(path, after);
+          changed = true;
+        }
+        this.held.delete(path);
+        continue;
+      }
+      if (
+        before &&
+        after &&
+        bodyKey(before) === bodyKey(after) &&
+        nameKey(before) === nameKey(after)
+      )
+        continue;
+      const hold = () => {
+        if (before) skip.add(before.file);
+        if (after) skip.add(after.file);
+      };
+      if (this.missing.has(path)) {
+        if (!after && before && !targets.has(before.file)) {
+          // Another device already removed this same missing file.
+          this.missing.delete(path);
+          this.disk.delete(path);
+          this.save();
+        } else hold();
+        continue;
+      }
+      if (busy.has(path)) {
+        this.held.add(path);
+        hold();
+        continue;
+      }
+      if (plan.length >= budget) {
+        this.pending = true;
+        break;
+      }
+      try {
+        const bytes = await this.io.read(path);
+        if (this.disk.get(path) !== before) {
+          // Changed underneath us (live edit or rename). Plan again.
+          this.pending = true;
+          continue;
+        }
+        if (!bytes && before) {
+          this.missing.add(path);
+          hold();
+          continue;
+        }
+        if (bytes && (!before || digest(bytes) !== this.hash(before))) {
+          // Capture an unreported write against the prior disk version
+          // before a remote update can overwrite it.
+          if (!before && after && digest(bytes) === this.hash(after)) {
+            this.disk.set(path, after);
+            this.held.delete(path);
+            this.save();
+            continue;
+          }
+          if (await this.capture([path])) this.save();
+          this.pending = true;
+          return;
+        }
+        this.held.delete(path);
+        plan.push({ path, before, after });
+      } catch {
+        this.held.add(path);
+        hold();
+      }
+    }
+    // Install destinations before removing old names. Never remove a source
+    // on a failed destination write. Every revision remains in the archive.
+    plan.sort((a, b) => Number(!a.after) - Number(!b.after));
+    const cache = {};
+    for (const { path, before, after } of plan) {
+      if (skip.has(before?.file) || skip.has(after?.file)) continue;
+      if (this.disk.get(path) !== before) {
+        this.pending = true;
+        continue;
+      }
+      const expected = before && this.hash(before);
+      try {
+        if (!after || this.hash(after) !== expected) {
+          const bytes = after && this.history.content(after, cache);
+          await this.io.replace(path, expected, bytes);
+        }
+        if (after) this.disk.set(path, after);
+        else this.disk.delete(path);
+        this.held.delete(path);
+        changed = true;
+      } catch {
+        this.held.add(path);
+        if (before) skip.add(before.file);
+        if (after) skip.add(after.file);
+      }
+    }
+    if (changed) this.save();
+  }
+  confirmDelete(path, body) {
+    return this.serial(() => this.confirmDeleteNow(path, body));
+  }
+  async confirmDeleteNow(path, body) {
+    const row = this.disk.get(path);
+    if (
+      !this.missing.has(path) ||
+      row?.body !== body ||
+      (await this.io.read(path)) !== undefined ||
+      this.disk.get(path) !== row
+    )
+      throw Error("The file changed. Review it again.");
+    batches(
+      [
+        {
+          id: id(),
+          file: row.file,
+          kind: "remove",
+          path,
+          parent: row.body,
+          others: row.others,
+          at: Date.now(),
+        },
+      ],
+      this.send,
+    );
+    this.disk.delete(path);
+    this.missing.delete(path);
+    this.save();
+  }
+  undoMissing(path, body) {
+    return this.serial(() => this.undoMissingNow(path, body));
+  }
+  async undoMissingNow(path, body) {
+    const row = this.disk.get(path);
+    if (!this.missing.has(path) || row?.body !== body)
+      throw Error("The file changed. Review it again.");
+    await this.io.replace(path, undefined, this.history.content(row));
+    this.missing.delete(path);
+    this.pending = true;
+  }
+  restore(rev) {
+    const op = this.history.revisions.get(rev);
+    const bytes = this.history.bytes(rev);
+    return this.saveCopy(op.path, bytes);
+  }
+  saveCopy(path, bytes, alwaysCopy = false) {
+    return this.serial(() => this.saveCopyNow(path, bytes, alwaysCopy));
+  }
+  async saveCopyNow(path, bytes, alwaysCopy) {
+    let dest = path;
+    const reserved = new Set(
+      [...this.history.targets().values()].map((row) => row.path),
+    );
+    const occupied = async (path) =>
+      this.disk.has(path) ||
+      reserved.has(path) ||
+      (await this.io.read(path)) !== undefined;
+    for (let i = 1; (alwaysCopy && i === 1) || (await occupied(dest)); i++)
+      dest = path.replace(
+        /(\.[^.]+)$/,
+        " (restored" + (i > 1 ? " " + i : "") + ")$1",
+      );
+    await this.io.replace(dest, undefined, bytes);
+    await this.capture([dest]);
+    this.save();
+    return dest;
+  }
+}

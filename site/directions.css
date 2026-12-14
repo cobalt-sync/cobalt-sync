@@ -1,0 +1,441 @@
+/* The private design comparison uses the same interactive page and setup flow. */
+.hero h1 {
+  font-size: clamp(50px, 6.3vw, 110px);
+}
+@media (max-width: 760px) {
+  .hero h1 {
+    font-size: 6.55vw;
+  }
+}
+@media (max-width: 560px) {
+  .hero h1 {
+    font-size: clamp(37px, 11.1vw, 62px);
+  }
+  .hero h1 em {
+    font-size: 1.1em;
+  }
+}
+:is(.orbit, .paper) #lake {
+  display: none;
+}
+:is(.orbit, .paper) .hero {
+  height: clamp(680px, 55vw, 900px);
+}
+:is(.orbit, .paper) .intro {
+  width: min(1260px, 89%);
+  margin: clamp(105px, 10vw, 165px) auto 0;
+  text-align: left;
+}
+:is(.orbit, .paper) .intro h1 {
+  font-size: clamp(54px, 5.06vw, 84px);
+  text-wrap: initial;
+}
+:is(.orbit, .paper) .intro p {
+  margin-left: 0;
+  max-width: min(39vw, 480px);
+  font-size: clamp(17px, 1.4vw, 23px);
+}
+:is(.orbit, .paper) .actions {
+  justify-content: start;
+}
+.alternate {
+  position: absolute;
+  top: 54%;
+  left: 74%;
+  width: min(43vw, 690px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  z-index: -1;
+}
+.orbit {
+  --ink: #eef4ff;
+  --muted: #b2bed4;
+  background: #070e20;
+  --line: #25314e;
+  --blue: #90deff;
+}
+.orbit .hero {
+  background:
+    radial-gradient(ellipse at 80% 52%, #15295b99, transparent 58%), #060b19;
+}
+.orbit .hero:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(#92a8d34a 0.8px, transparent 1px);
+  background-size: 21px 21px;
+  mask-image: linear-gradient(90deg, transparent 14%, black);
+  z-index: -2;
+}
+.orbit .github {
+  border-color: #ffffff42;
+  background: #151f37;
+}
+.orbit .github:hover {
+  background: #213562;
+}
+.orbit .button {
+  background: #a7edff;
+  color: #031027;
+  border-color: transparent;
+  box-shadow: 0 4px 26px #4cd4fe2b;
+}
+.orbit .intro p {
+  color: #bdcce8;
+}
+.orbit .intro h1 em {
+  display: block;
+  font-family: Manrope, Arial, sans-serif;
+  font-style: normal;
+  font-weight: 660;
+  letter-spacing: -0.067em;
+  background: linear-gradient(95deg, #94eeff, #8c9cff 31%);
+  background-clip: text;
+  color: transparent;
+  font-size: 1em;
+  line-height: 1.14;
+}
+.orbit #start,
+.orbit .stage {
+  background: #102348;
+}
+.orbit dialog {
+  color: #0a1d40;
+}
+.orbit dialog .guide,
+.orbit dialog li a {
+  color: #194ad7;
+}
+.orbit .terminal {
+  background: #0a1d40;
+}
+.orbit .alternate {
+  transform: translate(-50%, -50%) rotate(-28deg);
+  display: grid;
+  place-items: center;
+}
+.ring {
+  position: absolute;
+  width: calc(54% + var(--i) * 3.7%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: rotate(calc(var(--i) * 12deg)) scaleY(0.63);
+  border: 1px solid #6fa4ff6b;
+  box-shadow:
+    0 0 6px #324efd40,
+    0 0 27px #204fbe23 inset;
+}
+.ring i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  animation: travel calc(14s + var(--i) * 1.6s) linear infinite;
+  animation-delay: calc(-4s * var(--i));
+}
+.ring i:before {
+  content: "";
+  display: block;
+  width: 2.3%;
+  aspect-ratio: 1;
+  position: absolute;
+  top: -1%;
+  left: 50%;
+  background: #c8f7ff;
+  border-radius: 50%;
+  box-shadow:
+    0 0 7px 3px #46c5ffbd,
+    0 0 24px 6px #488cfb7a;
+}
+.ring:nth-child(even) i:before {
+  background: #9a9aff;
+  box-shadow: 0 0 12px 4px #865dffa6;
+}
+.core {
+  width: 21%;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  transform: rotate(28deg);
+  color: #edfbff;
+  border-radius: 33%;
+  border: 1px solid #97cdff;
+  background: radial-gradient(ellipse at top left, #5ba3ff, #13398b 85%);
+  box-shadow:
+    0 0 55px #3288ff,
+    0 0 150px 55px #1849af99,
+    inset 0 0 19px #acc9ff99;
+}
+.core svg {
+  width: 48%;
+  height: 48%;
+  stroke-width: 1.5;
+}
+@keyframes travel {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.paper .hero {
+  background: linear-gradient(145deg, #fffdf4, #fff6e5);
+  color: #202a46;
+}
+.paper .intro h1 {
+  font-family: Georgia, serif;
+  letter-spacing: -0.06em;
+  font-weight: 400;
+  line-height: 1.09;
+  font-size: clamp(55px, 5.35vw, 91px);
+}
+.paper .intro h1 em {
+  color: #1c47d5;
+}
+.paper .github,
+.paper .button {
+  border-radius: 8px;
+}
+.paper .button {
+  background: #1a41d4;
+}
+.paper .intro p {
+  color: #3f4d67;
+}
+.paper .stage,
+.paper #start {
+  background: #fff4dc;
+}
+.paper #motion {
+  background: #f4e8ce;
+  border-color: #dcc494;
+  color: #132344;
+}
+.paperstack {
+  position: absolute;
+  inset: 12% 18%;
+  transform: rotate(5deg);
+  container-type: inline-size;
+  animation: hovering 6s ease-in-out infinite;
+}
+.slip {
+  position: absolute;
+  inset: 0;
+  border: 1px solid #59360014;
+  box-shadow: 0 17px 45px #37270c23;
+  border-radius: 5cqw;
+}
+.back {
+  background: #f7804b;
+  transform: rotate(-19deg) translate(-4%, 1%);
+}
+.middle {
+  background: #244cea;
+  transform: rotate(-10deg) translate(-1%, 0);
+}
+.front {
+  background: #fffefb;
+  padding: 10cqw 8cqw;
+  color: #162a4a;
+  overflow: hidden;
+}
+.front .date {
+  font-size: 3cqw;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #6b7490;
+}
+.front strong {
+  display: block;
+  margin: 0.14em 0 0.45em;
+  font-size: 11cqw;
+  letter-spacing: -0.055em;
+}
+.sheetpic {
+  width: 100%;
+  aspect-ratio: 2;
+  background: #dfeeff url(lake.webp) center bottom / cover;
+  border-radius: 2cqw;
+}
+.hand {
+  font:
+    italic 8cqw Instrument,
+    Georgia,
+    serif;
+  margin: 4cqw 0 2cqw;
+  color: #234bc6;
+}
+.task,
+.ticket {
+  display: flex;
+  align-items: center;
+  gap: 2cqw;
+  font-size: 4.3cqw;
+  font-weight: 700;
+}
+.task svg,
+.ticket svg {
+  width: 5cqw;
+  height: 5cqw;
+  stroke-width: 3;
+}
+.task svg {
+  color: #137652;
+}
+.ticket {
+  position: absolute;
+  right: -13%;
+  bottom: 8%;
+  padding: 3cqw 6cqw;
+  background: #fefaed;
+  border-radius: 20cqw;
+  box-shadow: 0 6px 25px #28261f26;
+  transform: rotate(-11deg);
+  border: 1px solid #efe5cc;
+  animation: tilt 6s ease-in-out infinite;
+}
+.ticket svg {
+  background: #1c47d5;
+  color: white;
+  border-radius: 50%;
+  padding: 0.95cqw;
+  stroke-width: 2.3;
+}
+@keyframes hovering {
+  50% {
+    transform: rotate(3deg) translateY(-2%);
+  }
+}
+@keyframes tilt {
+  50% {
+    transform: rotate(-7deg) translateY(-14%);
+  }
+}
+.still .alternate *,
+.offscreen * {
+  animation-play-state: paused;
+}
+@media (max-width: 980px) {
+  :is(.orbit, .paper) .intro h1 {
+    font-size: 5.1vw;
+  }
+  .paper .intro h1 {
+    font-size: 5.5vw;
+  }
+  :is(.orbit, .paper) .intro p {
+    max-width: 43vw;
+  }
+  :is(.orbit, .paper) .actions {
+    gap: 16px;
+  }
+  :is(.orbit, .paper) .actions a {
+    font-size: 14px;
+  }
+}
+@media (max-width: 760px) {
+  :is(.orbit, .paper) .hero {
+    height: clamp(790px, 149vw, 1020px);
+  }
+  :is(.orbit, .paper) .intro {
+    margin: 42px auto 0;
+    text-align: center;
+    width: 94%;
+  }
+  :is(.orbit, .paper) .intro h1 {
+    font-size: clamp(38px, 9.1vw, 64px);
+  }
+  .paper .intro h1 {
+    font-size: clamp(41px, 10.25vw, 65px);
+  }
+  .paper .intro h1 em {
+    display: inline;
+  }
+  :is(.orbit, .paper) .intro p {
+    margin: 18px auto 22px;
+    max-width: min(92%, 415px);
+    font-size: 16px;
+  }
+  :is(.orbit, .paper) .actions {
+    justify-content: center;
+  }
+  .alternate {
+    top: 74%;
+    left: 50%;
+    width: min(92vw, 470px);
+  }
+  .paper .alternate {
+    width: min(86vw, 435px);
+  }
+}
+@media (max-width: 370px) {
+  :is(.orbit, .paper) .intro p {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 560px) {
+  body:not(.orbit, .paper) .intro p {
+    max-width: 90%;
+    text-wrap: balance;
+  }
+  body:not(.orbit, .paper) .intro p br {
+    display: none;
+  }
+}
+.lake .intro p {
+  max-width: min(90%, 620px);
+  text-wrap: balance;
+}
+.paper .intro h1 em {
+  white-space: nowrap;
+}
+.paper .intro h1 {
+  font-size: clamp(44px, 5.5vw, 89px);
+}
+@media (max-width: 760px) {
+  .paper .intro h1 {
+    font-size: clamp(38px, 10.9vw, 64px);
+  }
+  .paper .alternate {
+    top: 73%;
+  }
+  .lake .intro p {
+    max-width: min(89%, 480px);
+  }
+}
+.coauthor {
+  position: relative;
+  background: #d8e7ff;
+  border-right: 0.5cqw solid #2652d7;
+  animation: highlight 7s ease-in-out infinite;
+}
+@keyframes highlight {
+  0%,
+  25%,
+  100% {
+    background: #d8e7ff;
+  }
+  55%,
+  80% {
+    background: #d8e7ff00;
+  }
+}
+.still .alternate * {
+  animation-play-state: paused;
+}
+@media (max-width: 400px) {
+  :is(.orbit, .paper) .actions {
+    gap: 14px;
+  }
+  :is(.orbit, .paper) .actions a {
+    font-size: 13px;
+  }
+  :is(.orbit, .paper) .actions a.button {
+    padding: 13px 14px;
+  }
+}
+@media (max-width: 352px) {
+  :is(.orbit, .paper) .actions {
+    gap: 11px;
+  }
+  :is(.orbit, .paper) .actions a {
+    font-size: 12px;
+  }
+}

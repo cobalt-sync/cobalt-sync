@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Container version="2">
+  <Name>cobalt-sync</Name>
+  <Repository>ghcr.io/cobalt-sync/cobalt-sync:pq-alpha</Repository>
+  <Registry>https://ghcr.io</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/cobalt-sync/cobalt-sync/issues</Support>
+  <Project>https://github.com/cobalt-sync/cobalt-sync</Project>
+  <Overview>Sync Obsidian notes and attachments through your own server. Your devices handle end-to-end encryption. Private alpha for disposable test vaults.</Overview>
+  <Description>Use a local pool for app data. Open the WebUI and enter the one-time code from the container log, then follow the link in Obsidian. Keep the log and recovery kit private. Use a trusted LAN or HTTPS proxy.</Description>
+  <Category>Productivity: Tools:Utilities</Category>
+  <WebUI>http://[IP]:[PORT:8787]/</WebUI>
+  <Icon>https://raw.githubusercontent.com/cobalt-sync/cobalt-sync/sync-lab/site/cobalt.png</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/cobalt-sync/cobalt-sync/sync-lab/templates/cobalt-sync.xml</TemplateURL>
+  <Beta>true</Beta>
+  <ExtraParams>--user=99:100 --read-only --tmpfs=/tmp --cap-drop=ALL --security-opt=no-new-privileges:true --init</ExtraParams>
+  <Config Name="Server port" Target="8787" Default="8787" Mode="tcp" Description="Open the WebUI on a trusted network. Do not forward this port to the internet." Type="Port" Display="always" Required="true" Mask="false">8787</Config>
+  <Config Name="Server data" Target="/data" Default="/mnt/cache/appdata/cobalt-sync-pq" Mode="rw" Description="Choose a local pool folder writable by UID 99 and GID 100. Keep it off network shares and /mnt/user." Type="Path" Display="always" Required="true" Mask="false">/mnt/cache/appdata/cobalt-sync-pq</Config>
+  <Config Name="Server address" Target="PUBLIC_URL" Default="" Mode="" Description="Optional HTTPS address used in setup links and QR codes." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Hours between SQLite backups" Target="BACKUP_HOURS" Default="24" Mode="" Description="Copy file pieces separately for a complete backup." Type="Variable" Display="advanced" Required="false" Mask="false">24</Config>
+  <Config Name="SQLite backups to keep" Target="BACKUP_KEEP" Default="7" Mode="" Description="Number of SQLite snapshots to retain." Type="Variable" Display="advanced" Required="false" Mask="false">7</Config>
+</Container>

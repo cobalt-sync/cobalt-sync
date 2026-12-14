@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CommunityApplications>
+  <Profile>Cobalt maintains Cobalt Sync, an independent self-hosted sync service for Obsidian. See the project repository for setup and support.</Profile>
+  <Icon>https://raw.githubusercontent.com/cobalt-sync/cobalt-sync/sync-lab/site/cobalt.png</Icon>
+  <WebPage>https://github.com/cobalt-sync/cobalt-sync</WebPage>
+</CommunityApplications>

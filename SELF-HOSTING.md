@@ -1,0 +1,178 @@
+# Self-hosting Cobalt Sync
+
+Use disposable vaults with synthetic data. Cobalt Sync has not had an independent security review. You need Docker Compose on the server, Node 22.20 or newer to build the plugin, and Obsidian 1.13 or newer on each device.
+
+**PQ2 is a separate private alpha.** Use a new test vault, a new Compose project, fresh storage and the matching plugin. [Keep previous installations separate](#upgrade-from-tandem).
+
+## 1. Install the plugin
+
+From this checkout, run `npm ci` and `npm run build`. Copy `main.js`, `manifest.json` and `styles.css` from `dist/` into `.obsidian/plugins/cobalt-sync/` in each test vault. Restart Obsidian and enable Cobalt Sync under **Settings → Community plugins**. Use the same version on every device and on the server.
+
+## 2. Start the server
+
+Compose builds the local image `cobalt-sync:local` from this checkout.
+
+```sh
+docker compose up -d --build
+docker compose logs cobalt-sync
+```
+
+Open `http://localhost:8787` on the host and enter the setup code from the log. If the server is elsewhere, use its address. With `PUBLIC_URL` set, the log also includes a QR code and link. Keep these private. A code works once within five minutes while the server has no owner.
+
+Open **Settings → Cobalt Sync → Scan QR code** and point the camera at the code. You can also use your phone’s Camera app or choose **Paste link** in Cobalt Sync. If the camera is unavailable in Obsidian, choose a photo of the code. Keep the photo private and delete it after setup. QR codes are read on the device. Enter your name, give the device a recognizable name and select **Set up**. The first device becomes the owner and creates the vault key locally.
+
+Choose **Download kit** to save a plain text file, or print the key. Keep it outside all synced folders. Anyone with the kit and access to the server can restore as an owner. The kit restores access to data you still have on the server. It contains no notes or attachments.
+
+On a new device choose **Settings → Cobalt Sync → Use recovery kit**. Choose the latest text file, or enter your server address and key. Check the address and choose an empty vault if you do not want to share existing files.
+
+## 3. Protect sign-in
+
+Open **Settings → Cobalt Sync → Open dashboard → Sign-in security**. Add a passkey, an authenticator app or both. Passkeys need HTTPS or localhost. After setup, new devices need approval even with a valid invite. Opening the dashboard from Obsidian also requires verification.
+
+## 4. Add a device or invite someone
+
+**With an owner device nearby** choose **Settings → Cobalt Sync → Add a device**. Leave the window open. Enable the plugin in an empty vault on the new device. Scan the QR code or paste its link within five minutes. Confirm with a passkey or authenticator if asked. Compare the numbers on both screens. Select **Match and approve** only if they agree. Otherwise cancel and start again. If Obsidian shows **Join**, review the vault and files first.
+
+**From the dashboard** sign in as an owner and choose **Add a device**. Scan the QR or copy the link to the new device within five minutes. In Obsidian check the server, then choose your recovery file, enter the key or use a previously enrolled recovery passkey on desktop. The dashboard never needs your recovery key. If the code expires, make a new one or choose **Use recovery kit**.
+
+**Optional desktop recovery passkeys** are separate from dashboard sign-in. In **Recovery kit**, choose **Add recovery passkey** on a connected owner device. Continue in a compatible browser on the same computer. Confirm the new passkey twice if prompted, then check for confirmation in Obsidian. Repeat for each spare. This experimental feature requires WebAuthn PRF, a browser that supports vault-specific localhost addresses, the same server address, and access to the same credential. A new passkey in the same account cannot unlock a previous kit. Use the text kit if the computer, browser or security key does not support this flow.
+
+ **Invite someone** creates a single-use link valid for three days. Invitees can read and edit the entire vault and its retained history.
+
+## 5. Remove a device
+
+In **Settings → Cobalt Sync → Devices**, select **Remove** next to the device. In the dashboard, select **Remove device** and confirm with a fresh passkey or authenticator code. Add a sign-in method first if you have none. Once one is in place, changing sign-in methods also requires a fresh passkey or code. The last owner device must stay.
+
+The device disconnects immediately. Local files stay on it. Open Obsidian on a remaining owner device to finish changing the vault key. Sync waits until then. Other devices catch up on reconnect. Unused invites expire.
+
+**Print or save the new recovery kit.** Your previous kit and recovery passkeys stop working. Enroll each recovery passkey again. If you dismiss the prompt, open **Settings → Cobalt Sync → Recovery kit** on a remaining owner device.
+
+## Settings
+
+Compose forwards `PUBLIC_URL`, `TRUST_PROXY` and `SETUP_LOG` from your environment or `.env` file. Set `COBALT_SYNC_PORT`, `COBALT_SYNC_DATA`, `COBALT_SYNC_BACKUP_HOURS` and `COBALT_SYNC_BACKUP_KEEP` on the host. The table shows settings inside the container.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PUBLIC_URL` | — | How devices reach the server, e.g. `https://notes.example.com`. Used in setup links, QR codes and passkeys. |
+| `TRUST_PROXY` | off | Set `1` behind NGINX, Caddy or Traefik so rate limits apply per visitor. |
+| `SETUP_LOG` | on | Set `0` to keep setup codes out of logs; use `docker exec cobalt-sync cobalt-sync setup` instead. |
+| `DATA_DIR` | `/data` | Database, file pieces and backups. Must be a local disk. |
+| `BACKUP_HOURS` / `BACKUP_KEEP` | 24 / 7 | Built-in SQLite backups. |
+| `DATABASE_URL`, `BLOB_URL`, `S3_*` | — | Optional PostgreSQL and S3-compatible storage. See the [storage settings](#bring-your-own-database-or-object-storage). |
+
+## Behind NGINX (custom domain)
+
+Nothing special beyond WebSockets. Set `PUBLIC_URL=https://notes.example.com` and `TRUST_PROXY=1`, then:
+
+```nginx
+server {
+  server_name notes.example.com;
+  listen 443 ssl http2;
+  # ssl_certificate … (Let's Encrypt, etc.)
+  client_max_body_size 8m;
+
+  location / {
+    proxy_pass http://127.0.0.1:8787;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;     # live sync uses WebSockets
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_read_timeout 1h;
+  }
+}
+```
+
+Caddy does the same, with certificates included:
+
+```caddy
+notes.example.com {
+  reverse_proxy 127.0.0.1:8787
+}
+```
+
+Passkeys belong to the domain in `PUBLIC_URL`. If you move to a new domain, add your passkeys again there.
+
+**No domain?** On a home network or [Tailscale](https://tailscale.com), plain `http://192.168.x.x:8787` or `http://100.x.x.x:8787` works: notes are end-to-end encrypted either way. Cobalt Sync refuses plain HTTP to public addresses. Passkeys need HTTPS; `tailscale serve` provides it.
+
+## Commands
+
+Run inside the container. Shell access to the server is what authorizes them.
+
+```sh
+docker exec cobalt-sync cobalt-sync status          # set up? how many devices?
+docker exec cobalt-sync cobalt-sync setup           # new one-time setup link (empty server only)
+docker exec cobalt-sync cobalt-sync login           # one-time dashboard sign-in link
+docker exec cobalt-sync cobalt-sync reset-security  # lost every passkey and authenticator
+```
+
+## Private alpha builds
+
+The [private build workflow](https://github.com/cobalt-sync/cobalt-sync/actions/workflows/alpha.yml?query=branch%3Async-lab) packages the plugin and server together. Use a successful run for the same revision on both sides. For a fresh local test you can skip the compiler and image build.
+
+1. Download the artifact from that run and extract it. Verify the checksum of `cobalt-sync.zip` against `SHA256SUMS`. Extract the inner ZIP into the test vault’s `.obsidian/plugins/` folder. Restart Obsidian and enable Cobalt Sync.
+2. Authenticate Docker to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry) with package read access. Keep tokens out of Compose files and shell history.
+3. Download [compose.alpha.yaml](compose.alpha.yaml). Set `COBALT_SYNC_IMAGE` to `ghcr.io/cobalt-sync/cobalt-sync:sha-<full commit from the run>` to pin an exact version. The default `pq-alpha` tag follows the latest successful build. Start the stack in a new directory.
+
+```sh
+docker compose -f compose.alpha.yaml up -d
+docker compose -f compose.alpha.yaml logs cobalt-sync
+```
+
+Open [localhost:8787](http://localhost:8787) on the Docker host and continue with step 2 above. This template listens on loopback and uses its own test volume. For access from other devices, configure a trusted HTTPS reverse proxy and set `PUBLIC_URL` to the address they can reach. Keep your setup code private. Stop the test stack with `docker compose -f compose.alpha.yaml down`. Keep the volume for your next run.
+
+## Unraid
+
+The [Unraid template](templates/cobalt-sync.xml) is for private testing. See the [release checklist](ALPHA.md#unraid-community-applications) before submission.
+
+Use a fresh local pool folder such as `/mnt/cache/appdata/cobalt-sync-pq` for `/data`. The template runs as UID 99 and GID 100. Give that identity write access to the new directory. Keep the database off network shares and `/mnt/user`. Use the plugin ZIP and image from the same commit. Keep port 8787 private. For passkey sign-in use HTTPS and set `PUBLIC_URL` to the exact origin your devices can reach.
+
+Before using real notes, run the [personal trial](ALPHA.md#personal-trial) on a disposable vault. Verify a new device can restore old and new files after removal, then restore a separate copy of the database and file pieces on an isolated host.
+
+## Back up
+
+Save a consistent SQLite snapshot from `backups/` or run `pg_dump` for PostgreSQL. Then copy `blobs/` or the matching object bucket. Database snapshots alone omit large attachments. Protect backups and server logs. Device names and authenticator secrets can be present even though note content is encrypted. Test restoration on an isolated server. An older backup may also restore access for removed devices.
+
+## Upgrade from Tandem
+
+This experimental build cannot upgrade a classical vault in place. Keep the old plugin, matching image, data, recovery kit and backups together. Use the instructions bundled with the old release to open or export that vault.
+
+For a PQ2 trial, start from an empty directory and new volumes, database and bucket. Give it a separate server address or port. Copy only disposable sample notes and attachments to a new vault. Do not copy plugin state or pair an existing installation. Save the new kit. Old history stays with the old build. Fresh encryption cannot retroactively protect captured copies.
+
+## Server storage
+
+The server keeps one folder, `/data` in the container:
+
+| Path | Contents |
+| --- | --- |
+| `events.sqlite` | Append-only log: sequence, frame id, SHA-256, size, and frames up to 64 KiB |
+| `blobs/<ab>/<id>-<sha256>.frame` | Larger frames (encrypted file pieces), written durably before the row commits. Named by content, so a forged retry can never overwrite one |
+| `backups/events-<time>.sqlite` | Compacted copies of the database, every `BACKUP_HOURS` (24), keeping `BACKUP_KEEP` (7) |
+
+Every stored frame is checked against its hash when read, so a damaged or missing piece is reported (and `/health` returns 503) instead of served. Unfinished pieces from a crash are removed at start. Earlier lab databases upgrade in place. A database written by a newer server is refused.
+
+The database must be on a local disk. On Linux the server reads the mount table and refuses NFS, SMB and similar network filesystems (override with `ALLOW_NETWORK_DATABASE=1` at your own risk), and warns on union mounts such as Unraid's `/mnt/user`. Use `/mnt/cache/appdata/cobalt-sync-pq` or a pool path. Pieces may live anywhere: set `BLOB_DIR` and mount a larger drive or share there.
+
+Compose settings: `COBALT_SYNC_DATA` (host path), `COBALT_SYNC_VOLUME` (Docker volume name), `COBALT_SYNC_UID`/`COBALT_SYNC_GID` (Unraid: 99/100), `COBALT_SYNC_BACKUP_HOURS`, `COBALT_SYNC_BACKUP_KEEP`. Back up `/data` with the database first; pieces are immutable once written, and the database also holds device metadata and authentication records. Protect it as sensitive data.
+
+### Bring your own database or object storage
+
+The default needs nothing else. To use services you already run, set either or both:
+
+| Setting | Effect |
+| --- | --- |
+| `DATABASE_URL=postgres://user:pass@host/db` | Event log and device records in PostgreSQL. Built-in backups turn off; use `pg_dump`. |
+| `BLOB_URL=s3://bucket/prefix` with `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | File pieces in AWS S3, Cloudflare R2, Backblaze B2, MinIO, RustFS or Garage. Leave `S3_ENDPOINT` empty for AWS. |
+
+Any secret can be read from a file instead: `DATABASE_URL_FILE`, `S3_ACCESS_KEY_ID_FILE`, `S3_SECRET_ACCESS_KEY_FILE`. Logs never print passwords. [compose.external.yaml](compose.external.yaml) runs the server with its own Postgres and RustFS:
+
+```sh
+docker compose -f compose.yaml -f compose.external.yaml up -d
+```
+
+The fixed lab roster used by the e2e suites lives in [compose.lab.yaml](compose.lab.yaml); real servers use setup and invite links instead.
+
+Every backend gets the same guarantees: gapless sequences committed in order (Postgres inserts take one advisory lock), pieces durable before their row, and hashes checked on every read. `npm test` runs the storage contract on SQLite and local files. Set `COBALT_SYNC_TEST_PG=postgres://…` and `COBALT_SYNC_TEST_S3=http://key:secret@host:port/bucket` to run it against Postgres, S3 and both together. `COBALT_SYNC_STORAGE=external npm run e2e:docker` runs the whole Obsidian suite on Postgres + S3 and scans the raw database dump and bucket for plaintext.
+
+Code layout: [config](server/config.mjs) · [filesystem check](server/filesystem.mjs) · [storage](server/storage/index.mjs) ([SQLite](server/storage/sqlite-log.mjs), [Postgres](server/storage/postgres-log.mjs), [files](server/storage/local-blobs.mjs), [S3](server/storage/s3-blobs.mjs)) · [backups](server/backups.mjs) · [protocol](server/sync-server.mjs) · [entry](server/main.mjs).

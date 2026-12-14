@@ -1,0 +1,315 @@
+import { productName } from "../shared/product.mjs";
+import { Modal, Notice, Setting, setIcon } from "obsidian";
+import { renderSVG } from "uqr";
+import { matchCode, approveScan } from "../shared/scan.mjs";
+import { parseLink } from "../shared/pairing.mjs";
+import { invite } from "../shared/join.mjs";
+import type CobaltSync from "./main";
+
+export type Member = {
+  device: string;
+  name: string;
+  label: string;
+  role: "owner" | "member";
+  tone: string;
+  added: number;
+  removed?: number;
+};
+
+// Adding devices and people, from a device that already holds the vault key.
+// The QR code carries a one-time link; the secret part never reaches the
+// server, and the link stops working once used or expired.
+export class InviteModal extends Modal {
+  private known: Set<string>;
+  /** The current link, for tests and the copy button. */
+  link = "";
+  constructor(
+    private host: CobaltSync,
+    private kind: "device" | "person",
+  ) {
+    super(host.app);
+    this.known = new Set(host.members.map((m) => m.device));
+  }
+  onOpen() {
+    this.modalEl.addClass("cobalt-sync-invite");
+    this.titleEl.setText(
+      this.kind === "device" ? "Add a device" : "Invite someone",
+    );
+    if (this.kind === "person") return this.askName();
+    void this.show();
+  }
+  private askName() {
+    let name = "";
+    this.contentEl.createEl("p", {
+      cls: "cobalt-sync-connect-lede",
+      text: "They’ll be able to read and edit everything in this vault.",
+    });
+    new Setting(this.contentEl)
+      .setName("Their name")
+      .addText((t) => t.setPlaceholder("Name").onChange((v) => (name = v)))
+      .addButton((b) =>
+        b
+          .setCta()
+          .setButtonText("Create link")
+          .onClick(() => void this.show(name)),
+      );
+  }
+  private async show(name?: string) {
+    const { contentEl } = this;
+    contentEl.empty();
+    const role = this.host.members.find(
+      (m) => m.device === this.host.c.device,
+    )?.role;
+    const made = invite(this.host.c, { kind: this.kind, name, role });
+    const reply = await this.host.channel.request({
+      type: "invite",
+      invite: made.record,
+    });
+    if (!reply.ok) {
+      contentEl.createEl("p", {
+        cls: "cobalt-sync-connect-error",
+        text: reply.error ?? "Could not create the invite",
+      });
+      return;
+    }
+    if (this.closed) {
+      if (this.kind === "device")
+        void this.host.channel.request({ type: "revoke", id: made.record.id });
+      return;
+    }
+    this.link = made.link;
+    contentEl.createEl("p", {
+      cls: "cobalt-sync-connect-lede",
+      text:
+        this.kind === "device"
+          ? `Enable ${productName} in the other vault, then scan this code or paste the link in Settings.`
+          : "Anyone you invite can read and edit this entire vault.",
+    });
+    const qr = contentEl.createDiv({ cls: "cobalt-sync-qr" });
+    // uqr returns a self-contained SVG string built from the link only.
+    qr.appendChild(
+      new DOMParser().parseFromString(
+        renderSVG(made.link, { border: 1 }),
+        "image/svg+xml",
+      ).documentElement,
+    );
+    const row = contentEl.createDiv({ cls: "cobalt-sync-invite-actions" });
+    const copy = row.createEl("button", { text: "Copy link" });
+    copy.onclick = async () => {
+      await navigator.clipboard.writeText(made.link);
+      copy.setText("Copied");
+    };
+    const expiry = contentEl.createEl("p", {
+      cls: "setting-item-description",
+      text:
+        this.kind === "device"
+          ? "Keep this window open. This code expires in five minutes."
+          : "Use once within 3 days. Keep this link private.",
+    });
+    this.status = contentEl.createDiv({ cls: "cobalt-sync-invite-status" });
+    setIcon(this.status.createSpan(), "loader");
+    this.status.createSpan({ text: "Waiting for the device to join…" });
+    if (this.kind === "device") {
+      this.activeId = made.record.id;
+      this.recipient = "";
+      const tick = () => {
+        if (this.closed || !this.activeId) return;
+        const remaining = Math.ceil((made.expires - Date.now()) / 1000);
+        if (remaining <= 0) {
+          window.clearTimeout(this.timer);
+          this.link = "";
+          this.titleEl.setText("This code expired");
+          contentEl.empty();
+          contentEl.createEl("button", { text: "Create a new code" }).onclick =
+            () => {
+              this.close();
+              this.host.openInvite("device");
+            };
+          return;
+        }
+        expiry.setText(
+          "Keep this window open. Expires in " +
+            Math.floor(remaining / 60) +
+            ":" +
+            String(remaining % 60).padStart(2, "0"),
+        );
+        this.clock = window.setTimeout(tick, 500);
+      };
+      tick();
+      const check = async () => {
+        if (this.closed) return;
+        const result = await this.host.channel.request({
+          type: "pairing",
+          id: made.record.id,
+        });
+        if (this.closed || !this.status || Date.now() >= made.expires) return;
+        if (!result.ok) {
+          this.status.setText(result.error ?? "Create a new code.");
+          return;
+        }
+        if (!result.scan) {
+          this.timer = window.setTimeout(check, 1250);
+          return;
+        }
+        const request = result.scan;
+        let code;
+        try {
+          code = matchCode(parseLink(made.link), request);
+        } catch {
+          this.status.setText(
+            "This request doesn’t match. Close this window and start again.",
+          );
+          return;
+        }
+        this.recipient = request.device;
+        this.titleEl.setText("Do the numbers match?");
+        contentEl.empty();
+        contentEl.createEl("p", {
+          text: "Approve only if you see this number on the device you’re adding.",
+        });
+        contentEl.createDiv({ cls: "cobalt-sync-match", text: code });
+        contentEl.appendChild(expiry);
+        this.status = contentEl.createDiv({ cls: "cobalt-sync-invite-status" });
+        new Setting(contentEl)
+          .addButton((b) =>
+            b.setButtonText("Cancel").onClick(() => this.close()),
+          )
+          .addButton((b) =>
+            b
+              .setCta()
+              .setButtonText("Match and approve")
+              .onClick(async () => {
+                if (this.closed || !this.status) return;
+                b.setDisabled(true);
+                try {
+                  const packet = approveScan(this.host.c, made, request);
+                  const approved = await this.host.channel.request({
+                    type: "pairing",
+                    id: made.record.id,
+                    packet,
+                  });
+                  if (!approved.ok)
+                    throw Error(approved.error || "Create a new QR code.");
+                  this.activeId = "";
+                  expiry.remove();
+                  if (!this.status.hasClass("is-done"))
+                    this.status.setText(
+                      "Approved. Waiting for the device to connect…",
+                    );
+                } catch (e) {
+                  this.status.setText((e as Error).message);
+                }
+              }),
+          );
+      };
+      void check();
+    }
+  }
+  private timer?: number;
+  private clock?: number;
+  private closed = false;
+  private recipient = "";
+  private activeId = "";
+  private status?: HTMLElement;
+  /** Called when the roster changes. */
+  update(members: Member[]) {
+    const joined = members.find(
+      (m) =>
+        (this.kind === "device"
+          ? this.recipient === m.device
+          : !this.known.has(m.device)) && !m.removed,
+    );
+    if (!joined || !this.status) return;
+    this.status.empty();
+    this.status.addClass("is-done");
+    setIcon(this.status.createSpan(), "check-circle");
+    this.status.createSpan({
+      text: "Device list updated",
+    });
+    setTimeout(() => this.close(), 2500);
+  }
+  onClose() {
+    this.contentEl.empty();
+    this.closed = true;
+    window.clearTimeout(this.timer);
+    window.clearTimeout(this.clock);
+    if (this.activeId)
+      void this.host.channel.request({ type: "revoke", id: this.activeId });
+    if (this.host.inviting === this) this.host.inviting = undefined;
+  }
+}
+
+class RemoveDevice extends Modal {
+  constructor(
+    private host: CobaltSync,
+    private member: Member,
+  ) {
+    super(host.app);
+  }
+  onOpen() {
+    const m = this.member;
+    this.modalEl.addClass("cobalt-sync-remove");
+    this.titleEl.setText("Remove " + m.label + "?");
+    this.contentEl.createEl("p", {
+      text: m.name + " · Added " + new Date(m.added).toLocaleString(),
+    });
+    this.contentEl.createEl("p", {
+      text: "This device will stop syncing. Files already on it will stay there. Unused invites will expire. Save a new recovery kit after removal.",
+    });
+    const error = this.contentEl.createEl("p", {
+      cls: "cobalt-sync-connect-error",
+    });
+    new Setting(this.contentEl)
+      .addButton((b) => b.setButtonText("Cancel").onClick(() => this.close()))
+      .addButton((b) =>
+        b
+          .setWarning()
+          .setButtonText("Remove device")
+          .onClick(async () => {
+            b.setDisabled(true);
+            const result = await this.host.channel.request({
+              type: "remove",
+              device: m.device,
+            });
+            if (result.ok) {
+              this.close();
+              new Notice(m.label + " disconnected");
+            } else {
+              error.setText(result.error ?? "Could not remove this device.");
+              b.setDisabled(false);
+            }
+          }),
+      );
+  }
+}
+
+export function deviceList(el: HTMLElement, host: CobaltSync) {
+  const me = host.members.find((m) => m.device === host.c.device);
+  const owner = me?.role === "owner";
+  const list = el.createDiv({ cls: "cobalt-sync-devices" });
+  for (const m of host.members.filter((x) => !x.removed)) {
+    const self = m.device === host.c.device;
+    const setting = new Setting(list)
+      .setName(m.label + (self ? " · This device" : ""))
+      .setDesc(m.name + (m.role === "owner" ? " · Owner" : ""));
+    if (!self && owner)
+      setting.addButton((b) =>
+        b
+          .setButtonText("Remove")
+          .onClick(() => new RemoveDevice(host, m).open()),
+      );
+  }
+  const actions = new Setting(el);
+  actions.addButton((b) =>
+    b
+      .setCta()
+      .setButtonText("Add a device")
+      .onClick(() => host.openInvite("device")),
+  );
+  if (owner)
+    actions.addButton((b) =>
+      b
+        .setButtonText("Invite someone")
+        .onClick(() => host.openInvite("person")),
+    );
+}

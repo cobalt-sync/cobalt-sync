@@ -1,0 +1,381 @@
+import type { Store } from "./io";
+import { advanceEpoch, createRotation } from "../shared/rotation.mjs";
+import { FeedGuard } from "../shared/feed.mjs";
+import { open, seal } from "../shared/box.mjs";
+import { signature, proof, validId } from "../shared/wire.mjs";
+
+export type Person = { name: string; tone: "jade" | "iris" };
+export type Config = {
+  space: string;
+  device: string;
+  people: Record<string, Person>;
+  privateKey: string;
+  keys: Record<string, string>;
+  port?: number;
+  // Full WebSocket URL. Phones reach the server over the network; the desktop
+  // lab defaults to loopback on `port`.
+  relay?: string;
+  // HTTPS address for joining and the dashboard. Absent in lab vaults.
+  server?: string;
+  secret: string;
+  ownerRoot?: string;
+  epoch?: number;
+  history?: string;
+  root: string;
+  note: string;
+  seed: string;
+};
+type Frame = {
+  epoch?: number;
+  device: string;
+  id: string;
+  kind: string;
+  sig: string;
+  box: string;
+  space: string;
+};
+type Hooks = {
+  change: (payload: any, frame: Frame) => void;
+  presence: (payload: any, device: string) => void;
+  state: () => void;
+  saveEpoch?: (config: Config) => void;
+  members?: (list: unknown[]) => void;
+};
+type Reply = {
+  count?: number;
+  scan?: { device: string; key: string; mac: string };
+  ok: boolean;
+  error?: string;
+  token?: string;
+};
+
+// A local ciphertext outbox survives loss of the process between send and receipt.
+// Lab scale: replay from zero on restart. Never infer deletes from a missing file.
+export class Channel {
+  private socket?: WebSocket;
+  private reconnect?: number;
+  private out = new Map<string, Frame>();
+  // Only frames already durable in local storage may leave the device.
+  private durable = new Set<string>();
+  private filenames = new Map<string, string>();
+  private serial = 0;
+  private sent = new Set<string>();
+  private pulling = false;
+  private cursor = 0;
+  private guard: FeedGuard;
+  private target = 0;
+  private attempt = 0;
+  private disposed = false;
+  private lastCheck = 0;
+  private lastResponse = 0;
+  private ref = 0;
+  private replies = new Map<number, (r: Reply) => void>();
+  rotating = false;
+  online = false;
+  paused = false;
+  error = "";
+  get pending() {
+    return this.out.size;
+  }
+  get caughtUp() {
+    return (
+      this.online &&
+      !this.rotating &&
+      !this.pulling &&
+      this.cursor === this.target &&
+      !this.error
+    );
+  }
+  get current() {
+    return (
+      this.online &&
+      !this.rotating &&
+      !this.pulling &&
+      this.cursor === this.target &&
+      !this.pending &&
+      !this.error
+    );
+  }
+  constructor(
+    private c: Config,
+    private store: Store,
+    private hooks: Hooks,
+  ) {
+    this.guard = new FeedGuard(c, store);
+    for (const file of store.list("outbox")) {
+      const match = /^(\d{12})-([0-9a-f]{48})\.json$/.exec(file);
+      if (!match) continue;
+      this.serial = Math.max(this.serial, Number(match[1]));
+      const f = JSON.parse(store.read("outbox/" + file));
+      if (f.device !== c.device || match[2] !== f.id || f.kind !== "change")
+        throw Error("Unexpected local entry");
+      hooks.change(open(c, f), f);
+      this.filenames.set(f.id, "outbox/" + file);
+      this.out.set(f.id, f);
+      this.durable.add(f.id);
+    }
+  }
+  enqueue(payload: unknown) {
+    const f = seal(this.c, "change", payload) as Frame;
+    const dest =
+      "outbox/" +
+      String(++this.serial).padStart(12, "0") +
+      "-" +
+      f.id +
+      ".json";
+    this.filenames.set(f.id, dest);
+    this.out.set(f.id, f);
+    this.store.write(dest, JSON.stringify(f)).then(
+      () => {
+        this.durable.add(f.id);
+        this.flush();
+        this.hooks.state();
+      },
+      () => this.stop("Unable to save the local queue"),
+    );
+    this.flush();
+    this.hooks.state();
+    return f;
+  }
+  /** Ask the server to manage the vault: invite, revoke, remove, dashboard. */
+  request(
+    message: Record<string, unknown>,
+    duringLogin = false,
+  ): Promise<Reply> {
+    if ((!this.online && !duringLogin) || this.socket?.readyState !== 1)
+      return Promise.resolve({
+        ok: false,
+        error: "Connect to the server first",
+      });
+    const ref = ++this.ref;
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        this.replies.delete(ref);
+        resolve({ ok: false, error: "The server did not answer" });
+      }, 10000);
+      this.replies.set(ref, (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+      this.send({ ...message, ref });
+    });
+  }
+  presence(data: unknown) {
+    if (
+      this.online &&
+      !this.rotating &&
+      !this.error &&
+      this.socket?.readyState === 1 &&
+      this.socket.bufferedAmount < 65536
+    )
+      this.send({ type: "push", frame: seal(this.c, "presence", data) });
+  }
+  private send(data: unknown) {
+    if (this.socket?.readyState === 1) this.socket.send(JSON.stringify(data));
+  }
+  private flush() {
+    if (
+      this.rotating ||
+      !this.online ||
+      this.pulling ||
+      this.error ||
+      this.cursor < this.target
+    )
+      return;
+    for (const [key, frame] of this.out) {
+      if (this.sent.size >= 4) break;
+      // Preserve order: never send past a frame that is not yet durable.
+      if (!this.durable.has(key)) break;
+      if (this.sent.has(key)) continue;
+      // The feed has caught up, so this id has no receipt yet. Keep the
+      // durable local original and history references intact across retries.
+      const outgoing =
+        (frame.epoch ?? 0) === (this.c.epoch ?? 0)
+          ? frame
+          : seal(this.c, "change", open(this.c, frame), frame.id);
+      this.send({ type: "push", frame: outgoing });
+      this.sent.add(key);
+    }
+  }
+  private catchUp() {
+    if (this.cursor < this.target && !this.pulling) {
+      this.pulling = true;
+      this.send({ type: "pull", after: this.cursor });
+    }
+    this.flush();
+  }
+  heartbeat() {
+    if (!this.socket) return;
+    const now = Date.now();
+    if (now - this.lastResponse > 14000) {
+      this.disconnect();
+      this.hooks.state();
+      this.connect();
+    } else if (this.online && now - this.lastCheck >= 4000) {
+      this.lastCheck = now;
+      this.send({ type: "check" });
+    }
+  }
+  connect() {
+    if (this.disposed || this.paused || this.error || this.socket) return;
+    clearTimeout(this.reconnect);
+    const ws = (this.socket = new WebSocket(
+      this.c.relay ?? "ws://127.0.0.1:" + this.c.port + "/v1",
+    ));
+    this.lastResponse = Date.now();
+    let challenged = false;
+    ws.onmessage = (e) => {
+      if (ws !== this.socket || this.paused || this.disposed) return;
+      try {
+        const m = JSON.parse(e.data);
+        if (!challenged) {
+          if (m.type !== "challenge" || !validId(m.nonce)) throw Error();
+          challenged = true;
+          this.send({
+            type: "login",
+            space: this.c.space,
+            device: this.c.device,
+            sig: signature(
+              this.c.privateKey,
+              proof(this.c.space, m.nonce, this.c.device),
+            ),
+          });
+          return;
+        }
+        if (m.type === "members") {
+          if (!this.hooks.members) throw Error();
+          const next = advanceEpoch(this.c, m.rotations ?? [], m.members);
+          this.rotating = Boolean(m.pending);
+          if (next !== this.c) {
+            if (!this.hooks.saveEpoch) throw Error();
+            this.hooks.saveEpoch(next);
+            Object.assign(this.c, next);
+          }
+          this.hooks.members(m.members);
+          if (
+            m.pending &&
+            m.members.some(
+              (member: any) =>
+                member.device === this.c.device &&
+                member.role === "owner" &&
+                !member.removed,
+            )
+          ) {
+            const rotation = createRotation(this.c, m.members, m.pending);
+            // A login roster arrives before head. The socket is authenticated
+            // already and the rotation must not wait for uploads to resume.
+            void this.request({ type: "rotate", rotation }, true).then(
+              (reply) => {
+                if (!reply.ok && this.rotating && ws === this.socket)
+                  this.stop(reply.error ?? "Reconnect to update the vault key");
+              },
+            );
+          }
+          this.flush();
+          this.hooks.state();
+          return;
+        }
+        if (m.type === "reply") {
+          const done = this.replies.get(m.ref);
+          if (!done) throw Error();
+          this.replies.delete(m.ref);
+          done({
+            ok: m.ok === true,
+            scan: m.scan,
+            error: typeof m.error === "string" ? m.error : undefined,
+            token: typeof m.token === "string" ? m.token : undefined,
+          });
+          return;
+        }
+        if (m.type === "presence") {
+          if ((m.frame.epoch ?? 0) !== (this.c.epoch ?? 0)) return;
+          if (m.frame.kind !== "presence") throw Error();
+          this.hooks.presence(open(this.c, m.frame), m.frame.device);
+          return;
+        }
+        if (!Number.isSafeInteger(m.seq) || m.seq < 0) throw Error();
+        if (m.type === "head") {
+          this.lastResponse = Date.now();
+          if (!this.guard.allows(m.seq) || m.seq < this.target)
+            return this.stop("Server history moved backwards");
+          this.online = true;
+          this.attempt = 0;
+        } else if (m.type === "event") {
+          if (
+            !this.pulling ||
+            m.seq !== this.cursor + 1 ||
+            m.frame.kind !== "change"
+          )
+            throw Error();
+          const payload = open(this.c, m.frame);
+          if (!this.guard.advance(m.frame))
+            return this.stop("Server history changed · sync held");
+          this.hooks.change(payload, m.frame);
+          ++this.cursor;
+          // Keep unconfirmed changes until they return on the ordered, authenticated feed.
+          if (m.frame.device === this.c.device && this.out.has(m.frame.id)) {
+            const filename = this.filenames.get(m.frame.id)!;
+            this.filenames.delete(m.frame.id);
+            void this.store.remove(filename);
+            this.sent.delete(m.frame.id);
+            this.out.delete(m.frame.id);
+            this.durable.delete(m.frame.id);
+          }
+          return;
+        } else if (m.type === "end") {
+          if (!this.pulling || m.seq < this.cursor) throw Error();
+          this.guard.commit();
+          this.pulling = false;
+        } else if (m.type !== "receipt" || !this.sent.has(m.id)) throw Error();
+        this.target = Math.max(this.target, m.seq);
+        this.catchUp();
+        this.hooks.state();
+      } catch {
+        this.stop("Could not verify or apply a change");
+      }
+    };
+    ws.onclose = (e) => {
+      if (ws !== this.socket) return;
+      this.socket = undefined;
+      this.online = false;
+      this.sent.clear();
+      this.pulling = false;
+      if (e.code === 1008) this.error = "The server refused this device.";
+      if (e.code === 4003)
+        this.error = "This device was removed from the vault";
+      for (const done of this.replies.values())
+        done({ ok: false, error: "Disconnected" });
+      this.replies.clear();
+      if (!this.disposed && !this.paused && !this.error)
+        this.reconnect = window.setTimeout(
+          () => this.connect(),
+          Math.min(8000, 350 * 2 ** this.attempt++) + Math.random() * 200,
+        );
+      this.hooks.state();
+    };
+  }
+  pause(value: boolean) {
+    this.paused = value;
+    if (value) this.disconnect();
+    else this.connect();
+    this.hooks.state();
+  }
+  private disconnect() {
+    clearTimeout(this.reconnect);
+    const ws = this.socket;
+    this.socket = undefined;
+    this.online = false;
+    this.sent.clear();
+    this.pulling = false;
+    ws?.close();
+  }
+  stop(reason: string) {
+    this.error = reason;
+    this.disconnect();
+    this.hooks.state();
+  }
+  dispose() {
+    this.disposed = true;
+    this.disconnect();
+  }
+}
