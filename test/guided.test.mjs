@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { config } from "../server/config.mjs";
 import { fixture, env } from "./setup-proxy.mjs";
 import { join, recover } from "../shared/join.mjs";
-import { recoveryKey, setupLink } from "../shared/pairing.mjs";
+import { recoveryKey, setupLink, serverAddress } from "../shared/pairing.mjs";
 
 test("Tailscale setup requires explicit identity, proxy and HTTPS configuration", () => {
   assert.equal(config(env).setupLog, false);
@@ -138,4 +138,42 @@ test("a trusted device opens the dashboard and the recovery key restores without
       403,
     );
   }
+});
+
+test("manual server entry accepts a hostname or dashboard, never a secret, invalid link or arbitrary URL", () => {
+  for (const entry of [
+    "notes.example.com:8788",
+    "https://Notes.Example.com:8788/dashboard/",
+    " https://notes.example.com:8788/ ",
+  ])
+    assert.equal(serverAddress(entry), "https://notes.example.com:8788");
+  assert.equal(serverAddress("http://localhost:8787"), "http://localhost:8787");
+  for (const entry of [
+    "",
+    "not a server",
+    "user:secret@notes.example.com",
+    "http://public.example.com",
+    "https://bad.test/path",
+    "https://notes.example.com/dashboard#token",
+    "notes.example.com?token=abc",
+    "javascript:alert(1)",
+    "obsidian://cobalt-sync?setup=oops",
+    "https://a.test:65536",
+  ])
+    assert.equal(serverAddress(entry), "");
+});
+
+test("requesting an introduction is scoped to this origin and a fresh passkey proof", async (t) => {
+  const { send } = await fixture(t);
+  const setup = await send("/v1/setup/without-passkey", {});
+  await join(setup.json.link, { name: "Alex", label: "Mac", http: send });
+  const verify = (headers, extra = {}) =>
+    send("/v1/auth/passkey/verify", { purpose: "connect", ...extra }, headers);
+  assert.equal(
+    (await verify({ origin: "https://other.example.test" })).status,
+    403,
+  );
+  assert.equal((await verify({ "x-cobalt-sync": "" })).status, 403);
+  assert.equal((await verify({}, { invite: "other" })).status, 400);
+  assert.equal((await send("/v1/admin")).status, 401);
 });

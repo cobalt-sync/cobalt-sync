@@ -12,7 +12,12 @@ import { Channel, type Config, type DeviceRequest } from "./channel";
 import { SyncLimitError } from "../shared/files.mjs";
 import type { Store } from "./io";
 import { boot, notSetUp, saveDevice, saveEpoch, type Booted } from "./boot";
-import { ConnectModal, RestoreModal, type Joined } from "./connect";
+import {
+  ConnectModal,
+  RestoreModal,
+  type Joined,
+  type RecoveryChoice,
+} from "./connect";
 import { RecoveryKit } from "./kit";
 import { InviteModal, type Member } from "./devices";
 import { applyMembers } from "../shared/join.mjs";
@@ -208,12 +213,12 @@ export default class CobaltSync extends Plugin {
       this.finishConnect(config, link.kind === "setup"),
     ).open();
   }
-  openRestore(direct = false) {
+  openRestore(choice?: RecoveryChoice) {
     new RestoreModal(
       this.app,
       (config) => this.finishConnect(config),
       undefined,
-      direct,
+      choice,
     ).open();
   }
   private async finishConnect(config: Joined, first = false) {

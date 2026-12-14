@@ -91,6 +91,25 @@ export function privateHost(host) {
     (a === 100 && b >= 64 && b <= 127)
   );
 }
+// Only manual entries get a default scheme. Never reinterpret a malformed
+// invite, a credential-bearing URL or an arbitrary path as a server.
+export function serverAddress(input) {
+  const text = input.trim();
+  if (
+    !/^(?:https?:\/\/)?(?:\[[0-9a-f:]+\]|[^\s\\/?#@:]+)(?::\d+)?(?:\/dashboard)?\/?$/i.test(
+      text,
+    )
+  )
+    return "";
+  const url = /^https?:\/\//i.test(text) ? text : "https://" + text;
+  const root = url.replace(/\/dashboard\/?$/, "");
+  if (!serverAllowed(root)) return "";
+  const host = new URL(root).hostname;
+  if (!host.includes(".") && !privateHost(host) && !/^https?:\/\//i.test(text))
+    return "";
+  return origin(root);
+}
+
 export const origin = (server) => new URL(server).origin;
 export const socketUrl = (server) =>
   origin(server).replace(/^http/, "ws") + "/v1";

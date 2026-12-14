@@ -269,10 +269,11 @@ export async function openVault({ records, roster, guided = false }) {
     },
 
     // ---- Recovery: every device lost, recovery key in hand ----------------
-    async recoveryTicket() {
+    async recoveryTicket(proof) {
       dynamic();
       unlocked();
       if (!space) fail(409, "Set up this server first.");
+      if (proof) await factors.signIn(proof);
       const ticket = newId(),
         until = Date.now() + 5 * minute,
         epoch = chain.length;

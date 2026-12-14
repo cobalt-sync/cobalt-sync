@@ -2,7 +2,12 @@ import { newRequest, acceptOffer } from "../shared/scan.mjs";
 import { generateKeyPair } from "../shared/crypto.mjs";
 import { renderSVG } from "uqr";
 import { scanView } from "./scan";
-import { productName, productId, destination } from "../shared/product.mjs";
+import {
+  productName,
+  productId,
+  destination,
+  cloudConnectUrl,
+} from "../shared/product.mjs";
 import {
   App,
   Modal,
@@ -22,7 +27,7 @@ import {
 import { join, preview, recover, recoveryState } from "../shared/join.mjs";
 import {
   parseLink,
-  origin,
+  serverAddress,
   parseRecoveryKey,
   serverAllowed,
 } from "../shared/pairing.mjs";
@@ -367,6 +372,8 @@ export class ConnectModal extends Modal {
   }
 }
 
+export type RecoveryChoice = { server: string; method: "kit" | "passkey" };
+
 /** Dashboard links identify the vault. Recovery material stays in the plugin. */
 export class RestoreModal extends Modal {
   private closed = false;
@@ -380,7 +387,7 @@ export class RestoreModal extends Modal {
     app: App,
     private done: (config: Joined) => Promise<void>,
     private link?: RestoreLink,
-    private direct = false,
+    private choice?: RecoveryChoice,
   ) {
     super(app);
   }
@@ -390,11 +397,13 @@ export class RestoreModal extends Modal {
       "cobalt-sync-connect",
       "cobalt-sync-restore",
     );
-    this.server = this.link?.server ?? "";
+    this.server = this.link?.server ?? this.choice?.server ?? "";
     this.source = this.link;
     if (!this.link)
-      return this.direct && localPasskey && Platform.isDesktopApp
-        ? this.address()
+      return this.choice?.method === "passkey" &&
+        localPasskey &&
+        Platform.isDesktopApp
+        ? this.unlock()
         : this.file();
     const remaining = Number(this.link.until) - Date.now();
     if (remaining <= 0) return this.expire();
@@ -574,44 +583,16 @@ export class RestoreModal extends Modal {
     );
     this.button("Use recovery kit instead", () => this.file(), true);
   }
-  private address() {
-    const previous = this.server;
-    this.server = "";
-    this.source = undefined;
-    this.screen(
-      "Use recovery passkey",
-      "Enter the address you used when you saved your passkey in Obsidian.",
-    );
-    const address = this.field(
-      "Server address",
-      "url",
-      "https://notes.example.com",
-    );
-    address.value = previous;
-    const next = this.button("Continue", () => {
-      const url = address.value.trim();
-      if (!serverAllowed(url))
-        return this.problem("Check your server address.");
-      this.server = origin(url);
-      void this.unlock();
-    });
-    address.onkeydown = (e) => {
-      if (e.key === "Enter") next.click();
-    };
-    this.button("Use recovery kit instead", () => this.file(), true);
-    address.focus();
-  }
   private async unlock() {
     if (!localPasskey) return this.file();
     const link = this.link;
     const prompt = (this.prompt = new AbortController());
-    const retry = () => (link ? this.passkey() : this.address());
     this.screen("Confirm in your browser", "Return here when you’re done.");
     this.button(
       "Cancel",
       () => {
         prompt.abort();
-        retry();
+        this.passkey();
       },
       true,
     );
@@ -670,13 +651,13 @@ export class RestoreModal extends Modal {
       }
     } catch (e) {
       if (this.closed || prompt.signal.aborted) return;
-      retry();
+      this.passkey();
       this.problem((e as Error).message);
     }
   }
   private file() {
     this.source = this.link;
-    this.server = this.link?.server ?? "";
+    this.server = this.link?.server ?? this.choice?.server ?? "";
     this.screen(
       this.link ? "Add this device" : "Restore your vault",
       this.link
@@ -694,7 +675,7 @@ export class RestoreModal extends Modal {
       "file-text",
     );
     this.button("Enter key instead", () => this.manual(), true);
-    if (this.wraps.length)
+    if (this.wraps.length || this.choice?.method === "passkey")
       this.button("Back to recovery passkey", () => this.passkey(), true);
     picker.onchange = async () => {
       const file = picker.files?.[0];
@@ -714,8 +695,15 @@ export class RestoreModal extends Modal {
             parsed.epoch !== link.epoch)
         )
           throw Error("Choose the latest kit for this vault.");
+        if (
+          this.choice &&
+          parsed.server &&
+          this.choice.server !== parsed.server
+        )
+          throw Error("This kit belongs to another server.");
         this.source = link ?? parsed;
-        this.server = link?.server ?? parsed.server ?? "";
+        this.server =
+          link?.server ?? this.choice?.server ?? parsed.server ?? "";
         if (!this.server) return this.manual(parsed.key);
         await this.ready(parsed.key);
       } catch (e) {
@@ -739,19 +727,19 @@ export class RestoreModal extends Modal {
   }
   private manual(key = "") {
     this.source = this.link;
-    this.server = this.link?.server ?? "";
+    this.server = this.link?.server ?? this.choice?.server ?? "";
     this.screen(
       "Enter recovery key",
       "You’ll find it in your latest recovery kit.",
     );
 
-    const address = this.link
+    const address = this.server
       ? null
       : this.field("Server address", "url", "https://notes.example.com");
     const input = this.field("Recovery key", "password", "Recovery key");
     input.value = key;
     const next = this.button("Continue", () => {
-      if (address) this.server = address.value.trim().replace(/\/+$/, "");
+      if (address) this.server = serverAddress(address.value);
       if (!serverAllowed(this.server))
         return this.problem("Check your server address.");
       if (!parseRecoveryKey(input.value))
@@ -816,7 +804,7 @@ export class RestoreModal extends Modal {
 export function connectView(
   el: HTMLElement,
   open: (link: string) => void,
-  restore: (direct?: boolean) => void,
+  restore: (choice?: RecoveryChoice) => void,
 ) {
   const panel = el.createDiv({ cls: "cobalt-sync-start" });
   let stop: (() => void) | undefined;
@@ -826,60 +814,100 @@ export function connectView(
     panel.empty();
     panel.createEl("h2", { text: title });
   }
+  function action(text: string, click: () => void, quiet = false) {
+    const button = panel.createEl("button", { text });
+    if (quiet) button.addClass("cobalt-sync-restore-link");
+    button.onclick = click;
+    return button;
+  }
+  function browserLink(text: string, url: string) {
+    return panel.createEl("a", {
+      cls: "cobalt-sync-dashboard-link",
+      text,
+      href: url,
+      attr: {
+        target: "_blank",
+        rel: "noopener noreferrer",
+        referrerpolicy: "no-referrer",
+      },
+    });
+  }
   function home() {
     reset("Connect this vault");
-    panel.createEl("p", {
-      cls: "setting-item-description",
-      text: "Use the QR code or link from your other device or server.",
+    const cloud = cloudConnectUrl();
+    if (cloud) browserLink("Continue with Cobalt Cloud", cloud);
+    else
+      panel.createEl("p", {
+        cls: "setting-item-description",
+        text: "Use a code from another device or enter your server address.",
+      });
+    const scan = action("", () => {
+      reset("Scan QR code");
+      stop = scanView(panel, open, home, () => enter());
     });
-    const scan = panel.createEl("button", { cls: "mod-cta" });
+    if (!cloud) scan.addClass("mod-cta");
     setIcon(scan.createSpan(), "scan-qr-code");
     scan.createSpan({ text: "Scan QR code" });
-    scan.onclick = () => {
-      reset("Scan QR code");
-      stop = scanView(panel, open, home, paste);
-    };
-    panel.createEl("button", { text: "Paste link" }).onclick = paste;
-    if (localPasskey && Platform.isDesktopApp)
-      panel.createEl("button", { text: "Use recovery passkey" }).onclick = () =>
-        restore(true);
-    panel.createEl("button", {
-      cls: "cobalt-sync-restore-link",
-      text: "Use recovery kit",
-    }).onclick = () => restore();
+    action("Enter address or link", () => enter());
+    action("Use recovery kit", () => restore(), true);
   }
-  function paste() {
-    reset("Paste link");
+  function serverOptions(server: string) {
+    reset(destination(server));
+    const canRecover = localPasskey && Platform.isDesktopApp;
+    panel.createEl("p", {
+      cls: "setting-item-description",
+      text: canRecover
+        ? "A recovery passkey unlocks your vault here. For setup or approval from another device, open your browser."
+        : "Continue in your browser to set up this server or add this device.",
+    });
+    if (canRecover)
+      action("Use recovery passkey", () =>
+        restore({ server, method: "passkey" }),
+      ).addClass("mod-cta");
+    const link = browserLink(
+      "Open server in browser",
+      server + "/dashboard?connect",
+    );
+    if (canRecover) link.addClass("cobalt-sync-secondary");
+    action("Use recovery kit", () => restore({ server, method: "kit" }), true);
+    action("Back", () => enter(server), true);
+  }
+  function enter(previous = "") {
+    reset("Server address or link");
     const input = panel.createEl("input", {
       type: "text",
       attr: {
-        placeholder: `obsidian://${productId}?…`,
-        "aria-label": "Setup or invite link",
+        placeholder: "notes.example.com",
+        "aria-label": "Server address or link",
         autocomplete: "off",
         autocapitalize: "off",
+        autocorrect: "off",
         spellcheck: "false",
       },
     });
+    input.value = previous;
     const error = panel.createDiv({
       cls: "cobalt-sync-connect-error",
       attr: { role: "alert" },
     });
-    const next = panel.createEl("button", { cls: "mod-cta", text: "Continue" });
-    next.onclick = () => {
+    const next = action("Continue", () => {
       const value = input.value.trim();
-      if (!parseLink(value)) {
-        error.setText(
-          `Paste the full ${productName} link, starting with obsidian://.`,
-        );
+      if (parseLink(value)) {
+        input.value = "";
+        open(value);
         return;
       }
-      input.value = "";
-      open(value);
-    };
+      const server = serverAddress(value);
+      if (server) return serverOptions(server);
+      error.setText(
+        "Enter your server address or paste the full Cobalt Sync link.",
+      );
+    });
+    next.addClass("mod-cta");
     input.onkeydown = (e) => {
-      if (e.key === "Enter") next.click();
+      if (e.key === "Enter" && !e.isComposing) next.click();
     };
-    panel.createEl("button", { text: "Back" }).onclick = home;
+    action("Back", home, true);
     input.focus();
   }
   home();

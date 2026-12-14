@@ -23,7 +23,7 @@ docker compose logs cobalt-sync
 
 Open `http://localhost:8787` on the host and enter the setup code from the log. Compose listens only on the server’s loopback interface. For other devices, set up an HTTPS proxy on the server and set `PUBLIC_URL` to its address before pairing. With `PUBLIC_URL` set, the log also includes a QR code and link. Keep these private. A code works once within five minutes while the server has no owner.
 
-Open **Settings → Cobalt Sync → Scan QR code** and point the camera at the code. You can also use your phone’s Camera app or choose **Paste link** in Cobalt Sync. If the camera is unavailable in Obsidian, choose a photo of the code. Keep the photo private and delete it after setup. QR codes are read on the device. Enter your name, give the device a recognizable name and select **Set up**. The first device becomes the owner and creates the vault key locally.
+Open **Settings → Cobalt Sync → Scan QR code** and point the camera at the code. You can also use your phone’s Camera app or choose **Enter address or link** in Cobalt Sync. If the camera is unavailable in Obsidian, choose a photo of the code. Keep the photo private and delete it after setup. QR codes are read on the device. Enter your name, give the device a recognizable name and select **Set up**. The first device becomes the owner and creates the vault key locally.
 
 Choose **Download kit** to save a plain text file, or print the key. Keep it outside all synced folders. Anyone with the kit and access to the server can restore as an owner. The kit restores access to data you still have on the server. It contains no notes or attachments.
 
@@ -56,6 +56,8 @@ Cobalt shows the kit once during first setup. It closes after 30 seconds or when
 
 **With an owner device nearby** choose **Settings → Cobalt Sync → Add a device**. Leave the window open. Enable the plugin on the new device. Use an empty vault or [review an existing one](RECOVERY.md#first-sync). Scan the QR code or paste its link within five minutes. Read the eight digits on the new device. Enter them in Obsidian on the original device and select **Approve device**. If prompted, verify on the original device. The new device needs neither a browser nor a recovery key. After three mistakes or a cancellation, create a new link. If Obsidian shows **Join**, review the vault and files first.
 
+**Without a camera**, choose **Enter address or link** and paste an invitation or enter the server address. For an address, choose **Open server in browser → Use sign-in passkey → Open in Obsidian**. Choose **Approve on another device**. If you haven’t set up a sign-in passkey, send a link from a connected device or choose **Use recovery kit**.
+
 **From the dashboard** choose **Add a device**. On the new device open the link in Obsidian or scan the code within five minutes. Choose **Approve on another device**.
 
 1. Open Obsidian on any connected owner device. Tap **Review request** in the notification or in **Settings → Cobalt Sync**. If you don’t see it, choose **Show QR code** on the new device and scan it with the owner device. The code opens the request. It cannot authorize it.
@@ -67,7 +69,7 @@ Cobalt shows the kit once during first setup. It closes after 30 seconds or when
 
 - **Set up once per vault.** On a connected owner computer, open **Settings → Cobalt Sync → Add recovery passkey**. Give it a name you’ll recognize, like **Blue YubiKey**. Vault owners can see this name. Save and test the new passkey in your browser. If Obsidian asks for approval, use your existing sign-in passkey or authenticator code. Wait for Obsidian to confirm that the passkey was saved and verified.
 - **Rename a key.** In the dashboard, choose **Recovery passkeys → Rename**. This changes the name in Cobalt only.
-- **Restore on another computer.** Open **Settings → Cobalt Sync → Use recovery passkey**, enter the original server address and confirm in your browser. Choose **Start syncing**. You need access to the same credential, either through your passkey provider or on your hardware key. No camera, dashboard sign-in or other paired device is needed.
+- **Restore on another computer.** Open **Settings → Cobalt Sync → Enter address or link**, enter the original server address, choose **Use recovery passkey** and confirm in your browser. Choose **Start syncing**. You need access to the same credential, either through your passkey provider or on your hardware key. No camera, dashboard sign-in or other paired device is needed.
 - **Older servers** require a dashboard link. Choose **Add a device** in the dashboard and open the link in Obsidian. Select **Use recovery passkey**. After upgrading the server, enroll a new recovery passkey to use the address-only flow.
 
 **Invite someone** creates a single-use link valid for three days. Invitees can read and edit the entire vault and its retained history.

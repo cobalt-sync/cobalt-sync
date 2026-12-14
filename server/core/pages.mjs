@@ -26,7 +26,7 @@ function layout(title, body) {
 <meta name="robots" content="noindex">
 <title>${esc(title)} · ${productName}</title>
 <link rel="stylesheet" href="/app.css?v=4">
-<script src="/app.js?v=5" defer></script>
+<script src="/app.js?v=6" defer></script>
 </head><body><main>
 <header><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none"><path fill="#2047D7" d="M10 55.3333V29C10 -5 70 -5 70 29V32.6667L47 48V28A7 7 0 0 0 33 28V40Z"/><path fill="#4084FF" d="M10 63.7463 40 43.7463 40 61.0796 70 41.0796 70 47C70 63 57 76 40 76 25 76 16 72 10 63.7463Z"/></svg>${productName}</header>
 ${body}
@@ -101,6 +101,19 @@ export function setupReady({ link, qr, expires }) {
 <p class="actions"><a class="button" href="${esc(link)}">Open in Obsidian</a>
 <button type="button" data-copy="${esc(link)}">Copy link</button></p>
 <p class="fine">This link works once and expires at <time data-at="${expires}"></time>.</p>`,
+  );
+}
+
+export function connect(hasPasskey) {
+  return layout(
+    "Connect this device",
+    `<section id="connect-device" aria-live="polite">
+  <h1>Connect this device</h1>
+  ${hasPasskey
+    ? '<p class="lede">Use your sign-in passkey here. Then approve the request on a device that already syncs.</p><button id="request-link">Use sign-in passkey</button><p class="error" role="alert"></p>'
+    : '<p class="lede">On a connected device, open Settings → ' + productName + ' → Add a device. Send the link to this device and open it in Obsidian.</p>'}
+  <p class="fine">Lost your other devices? Choose <strong>Use recovery kit</strong> in Obsidian.</p>
+</section>`,
   );
 }
 
@@ -362,6 +375,40 @@ function showFirstDevice({ link, qr, expires }, withoutPasskey = false) {
   check();
 }
 if ($("#welcome")) setupPage();
+function connectDevice(root) {
+  const button = $("#request-link");
+  if (!button) return;
+  const error = root.querySelector("[role=alert]");
+  if (!passkeys()) {
+    button.hidden = true;
+    root.querySelector(".lede").textContent = "Use HTTPS in a browser that supports passkeys, or send a link from a connected device.";
+    return;
+  }
+  button.onclick = async () => {
+    button.disabled = true;
+    error.textContent = "";
+    try {
+      const purpose = "connect";
+      const response = await usePasskey("/v1/auth/passkey/options", { purpose });
+      const {link, until} = await api("/v1/auth/passkey/verify", { purpose, response });
+      const open = el("a", { class:"button", href:link }, "Open in Obsidian");
+      const hint = el("p", { class:"lede" }, "Choose “Approve on another device” in Obsidian. This link expires in five minutes.");
+      root.replaceChildren(el("h1", {}, "Continue in Obsidian"), hint, open);
+      const expire = () => {
+        if (Date.now() < until) return false;
+        open.removeAttribute("href");
+        root.replaceChildren(el("h1", {}, "Link expired"),
+          el("button", {onclick:()=>location.reload()}, "Try again"));
+        return true;
+      };
+      open.onclick = e => { if (expire()) e.preventDefault(); };
+      setTimeout(expire, Math.max(0, until-Date.now()));
+    } catch(e) {
+      button.disabled = false;
+      error.textContent = e.name === "NotAllowedError" ? "Sign-in cancelled. Try again when you’re ready." : e.message;
+    }
+  };
+}
 async function passkeySignIn(where) {
   try { await api("/v1/auth/passkey/verify", { response: await usePasskey(), purpose: "signin" }); load(); }
   catch (e) { const err = where.querySelector("[data-error]"); if (err) err.textContent = e.message; else alert(e.message); }
@@ -378,6 +425,7 @@ async function showPasskeyOptions(root) {
 }
 
 async function load() {
+  if ($("#connect-device")) return connectDevice($("#connect-device"));
   if ($("#owner-check")) return ownerPage();
   const app = $("#app"); if (!app) return approvePage();
   const token = location.hash.slice(1);

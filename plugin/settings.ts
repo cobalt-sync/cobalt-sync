@@ -52,9 +52,9 @@ export class Preferences extends PluginSettingTab {
           p.settingsWindow?.close();
           window.setTimeout(() => p.openLink(link), 50);
         },
-        (direct) => {
+        (choice) => {
           p.settingsWindow?.close();
-          window.setTimeout(() => p.openRestore(direct), 50);
+          window.setTimeout(() => p.openRestore(choice), 50);
         },
       );
       return;

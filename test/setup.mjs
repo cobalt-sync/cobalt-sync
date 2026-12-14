@@ -193,12 +193,28 @@ try {
     ),
   );
   const settings = await openSettings(a);
-  assert.equal(
-    await settings
-      .getByRole("button", { name: "Use recovery passkey", exact: true })
-      .count(),
-    desktopRecovery ? 1 : 0,
-  );
+  async function byAddress(view, desktop) {
+    await view.getByRole("button", { name: "Enter address or link" }).click();
+    const address = view.getByLabel("Server address or link");
+    await address.fill("not a server");
+    const next = view.getByRole("button", { name: "Continue", exact: true });
+    await next.click();
+    await view.locator(".cobalt-sync-start [role=alert]").waitFor();
+    await address.fill(base + "/dashboard");
+    await next.click();
+    const panel = view.locator(".cobalt-sync-start");
+    const webLink = panel.getByRole("link", { name: "Open server in browser" });
+    assert.equal(
+      await webLink.getAttribute("href"),
+      base + "/dashboard?connect",
+    );
+    const useKey = panel.getByRole("button", { name: "Use recovery passkey" });
+    assert.equal(await useKey.count(), desktop ? 1 : 0);
+    return useKey;
+  }
+  await byAddress(settings, desktopRecovery);
+  await settings.locator(".cobalt-sync-start").getByText("Back").click();
+  await settings.locator(".cobalt-sync-start").getByText("Back").click();
   // Desktop uses the default webcam, without a phone lens preference.
   await settings.evaluate(() => {
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
@@ -413,6 +429,9 @@ try {
   const qr = await a.locator(".cobalt-sync-qr").screenshot();
   const phoneSettings = await openSettings(b);
   const start = phoneSettings.locator(".cobalt-sync-start");
+  await byAddress(phoneSettings, false);
+  await start.getByText("Back").click();
+  await start.getByText("Back").click();
   const scan = start.getByRole("button", { name: "Scan QR code" });
   await scan.waitFor();
   for (const [theme, color] of [
@@ -995,7 +1014,7 @@ try {
     };
   });
   await newSettings
-    .getByRole("button", { name: "Paste link", exact: true })
+    .getByRole("button", { name: "Enter address or link", exact: true })
     .click();
   await newSettings
     .locator(".cobalt-sync-settings input[type=text]")
@@ -1402,15 +1421,7 @@ try {
     }
     await context.clearCookies();
     const fresh = await openSettings(c);
-    await fresh
-      .getByRole("button", { name: "Use recovery passkey", exact: true })
-      .click();
-    const address = restore.getByLabel("Server address");
-    await address.fill("not a server");
-    const next = restore.getByRole("button", { name: "Continue", exact: true });
-    await next.click();
-    await restore.getByRole("alert").waitFor();
-    await address.fill(base);
+    const next = await byAddress(fresh, true);
     await passkeyFromObsidian(c, next);
     await restore.getByRole("button", { name: "Start syncing" }).waitFor();
     assert.equal(await restore.locator("input").count(), 0);

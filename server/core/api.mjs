@@ -34,6 +34,7 @@ import * as pages from "./pages.mjs";
 // a dashboard login, or approval for a different invitation.
 function passkeyPurpose({ purpose = "signin", invite }) {
   if (purpose === "signin" && invite === undefined) return "signin";
+  if (purpose === "connect" && invite === undefined) return "connect";
   if (purpose === "approve" && validId(invite)) return "approve:" + invite;
   throw new VaultError(400, "Invalid passkey request");
 }
@@ -182,6 +183,10 @@ export function api({
         if (!setupOwner) return html(pages.setupRestricted(), 403);
         return html(pages.setupWelcome(await vault.factors.enabled()));
       }
+      if (url.searchParams.has("connect"))
+        return html(
+          pages.connect((await vault.factors.summary()).passkeys.length > 0),
+        );
       return html(pages.dashboard());
     }
     if (
@@ -346,6 +351,28 @@ export function api({
     if (method === "POST" && pathname === "/v1/auth/passkey/verify") {
       limited();
       const { response, purpose, invite } = await body(request);
+      // This assertion only requests an introduction. No dashboard session
+      // or vault access. The owner must still approve the new device.
+      if (purpose === "connect") {
+        const place = passkeyPlace(request);
+        if (
+          request.headers.get("origin") !== place.origin ||
+          request.headers.get("x-cobalt-sync") !== "1" ||
+          !serverAllowed(place.origin)
+        )
+          throw new VaultError(403, "Open this server in your browser.");
+        if (!allowTicket(client))
+          throw new VaultError(429, "Too many requests. Wait a minute.");
+        const ticket = await vault.recoveryTicket({
+          response,
+          ...place,
+          purpose: passkeyPurpose({ purpose, invite }),
+        });
+        return json(200, {
+          link: recoveryLink(place.origin, ticket),
+          until: ticket.until,
+        });
+      }
       await vault.serialize(() =>
         vault.factors.signIn({
           response,
