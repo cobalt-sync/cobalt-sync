@@ -19,6 +19,7 @@ import {
   type RecoveryChoice,
 } from "./connect";
 import { RecoveryKit } from "./kit";
+import { RequestCard } from "./request-card";
 import { InviteModal, type Member } from "./devices";
 import { applyMembers } from "../shared/join.mjs";
 import { parseLink } from "../shared/pairing.mjs";
@@ -75,12 +76,24 @@ export default class CobaltSync extends Plugin {
   request?: DeviceRequest;
   private incomingId?: string;
   private requestTimer?: number;
-  private prompt?: Notice;
+  private prompt?: RequestCard;
+  showRequest() {
+    if (
+      !this.loaded ||
+      !this.request ||
+      this.inviting ||
+      this.request.until <= Date.now()
+    )
+      return;
+    this.prompt ??= new RequestCard(this.request, () => this.reviewRequest());
+    this.prompt.show(this.tab?.requestSlot);
+  }
   private deepLink?: { id: string; server: string };
   private updateRequest(id?: string) {
     if (this.incomingId === id) return;
     this.incomingId = id;
-    this.prompt?.hide();
+    this.prompt?.dispose();
+    this.prompt = undefined;
     this.request = undefined;
     window.clearTimeout(this.requestTimer);
     this.tab?.refreshDevices();
@@ -94,7 +107,8 @@ export default class CobaltSync extends Plugin {
     // The first roster arrives before the head message on reconnect.
     void this.channel
       .request({ type: "requester", id }, true)
-      .then(({ request }) => {
+      .then(({ request, retryable }) => {
+        if (retryable && this.incomingId === id) this.incomingId = undefined;
         if (
           !this.loaded ||
           this.incomingId !== id ||
@@ -116,19 +130,15 @@ export default class CobaltSync extends Plugin {
           this.reviewRequest();
           return;
         }
-        const content = createFragment((f) => {
-          f.createDiv({ text: "Connect " + request.label + " to this vault?" });
-          f.createEl("button", { text: "Review request" }).onclick = () =>
-            this.reviewRequest();
-        });
-        this.prompt = new Notice(content, 15000);
+        this.showRequest();
       });
   }
   reviewRequest() {
     if (!this.request || this.request.until <= Date.now())
       return new Notice("This request expired.");
     if (this.inviting) return new Notice("Finish the open invitation first.");
-    this.prompt?.hide();
+    this.prompt?.dispose();
+    this.prompt = undefined;
     this.inviting = new InviteModal(this, "device", this.request);
     this.inviting.open();
   }
@@ -541,8 +551,8 @@ export default class CobaltSync extends Plugin {
     }
   }
   onunload() {
-    this.tab?.hide();
     this.loaded = false;
+    this.tab?.hide();
     this.updateRequest();
     this.firstSync?.dispose();
     this.inviting?.close();

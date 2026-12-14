@@ -421,6 +421,29 @@ test("authenticator codes: RFC 6238 vector, clock drift, and no reuse", () => {
   assert.equal(totpCheck(secret, "08180", 0, at), 0);
 });
 
+test("a QR code survives a fast device clock without extending the server deadline", async (t) => {
+  const s = await setup(t);
+  const serverTime = Date.now();
+  let now = serverTime + 40_000;
+  t.mock.method(Date, "now", () => now);
+  const original = invite(s.owner, { kind: "device" });
+  const fixed = invite(s.owner, { kind: "device", serverTime });
+  const later = invite(s.owner, { kind: "device", serverTime: now + 40_000 });
+  assert.equal(later.expires, now + 300_000);
+  assert.equal(fixed.expires, serverTime + 300_000);
+  assert.equal(parseLink(fixed.link).until, fixed.record.expires);
+  now = serverTime;
+  await assert.rejects(
+    s.r.vault.invite(s.owner.device, original.record),
+    /fresh device/,
+  );
+  await s.r.vault.invite(s.owner.device, fixed.record);
+  const link = await approveDevice(s, fixed);
+  const phone = await join(link, { label: "Phone", http: s.http });
+  assert.equal(phone.secret, s.owner.secret);
+  assert.notEqual(phone.privateKey, s.owner.privateKey);
+});
+
 test("personal pairing requires the issuing device’s exact signed grant even with sign-in security on", async (t) => {
   const s = await setup(t);
   await withTotp(s);

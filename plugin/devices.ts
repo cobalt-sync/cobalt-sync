@@ -1,5 +1,5 @@
 import { productName } from "../shared/product.mjs";
-import { Modal, Notice, Setting, setIcon } from "obsidian";
+import { Modal, Notice, Setting, requestUrl, setIcon } from "obsidian";
 import { renderSVG } from "uqr";
 import type { DeviceRequest } from "./channel";
 import { matchCode, approveScan, requestId } from "../shared/scan.mjs";
@@ -17,6 +17,16 @@ export type Member = {
   added: number;
   removed?: number;
 };
+
+async function serverTime(server: string) {
+  try {
+    const { headers } = await requestUrl({ url: server + "/health" });
+    return Date.parse(headers.date ?? headers.Date);
+  } catch {
+    // A reverse proxy may not expose /health. The server still checks expiry.
+    return undefined;
+  }
+}
 
 // Adding devices and people, from a device that already holds the vault key.
 // The QR code carries a one-time link; the secret part never reaches the
@@ -89,6 +99,15 @@ export class InviteModal extends Modal {
       text: message,
       attr: { role: "alert" },
     });
+    if (
+      this.incoming &&
+      (this.incoming.until <= Date.now() ||
+        this.host.request?.id !== this.incoming.id)
+    ) {
+      this.contentEl.createEl("button", { text: "Close" }).onclick = () =>
+        this.close();
+      return;
+    }
     this.contentEl.createEl("button", {
       text: "Try again",
       cls: "mod-cta",
@@ -106,12 +125,28 @@ export class InviteModal extends Modal {
     const role = this.host.members.find(
       (m) => m.device === this.host.c.device,
     )?.role;
+    const server = this.host.c.server;
+    const now =
+      this.kind === "device" && !this.incoming && server
+        ? await serverTime(server)
+        : undefined;
+    if (this.closed) return;
     const made = invite(this.host.c, {
+      serverTime: now,
       kind: this.kind,
       name,
       role,
       request: this.incoming,
     });
+    if (made.expires <= Date.now()) {
+      this.showError(
+        name,
+        this.incoming
+          ? "This request expired. Start again on the new device."
+          : "Check the time on this device and your server, then try again.",
+      );
+      return;
+    }
     if (this.kind === "device") this.activeId = made.record.id;
     const message = {
       type: "invite",
@@ -130,7 +165,12 @@ export class InviteModal extends Modal {
     if (this.closed) return;
     if (!reply.ok) {
       this.revokeActive();
-      this.showError(name, reply.error || "Couldn’t create the invitation.");
+      this.showError(
+        name,
+        reply.error === "Create a fresh device QR code"
+          ? "Couldn’t verify this invitation. Check the time on this device and your server, then try again."
+          : reply.error || "Couldn’t create the invitation.",
+      );
       return;
     }
     contentEl.empty();
@@ -399,7 +439,10 @@ export class InviteModal extends Modal {
     window.clearTimeout(this.timer);
     window.clearTimeout(this.clock);
     this.revokeActive();
-    if (this.host.inviting === this) this.host.inviting = undefined;
+    if (this.host.inviting === this) {
+      this.host.inviting = undefined;
+      this.host.showRequest();
+    }
   }
 }
 
@@ -471,12 +514,13 @@ export function deviceList(el: HTMLElement, host: CobaltSync) {
       );
   }
   const actions = new Setting(el);
-  actions.addButton((b) =>
-    b
-      .setCta()
-      .setButtonText("Add a device")
-      .onClick(() => host.openInvite("device")),
-  );
+  if (!host.request)
+    actions.addButton((b) =>
+      b
+        .setCta()
+        .setButtonText("Add a device")
+        .onClick(() => host.openInvite("device")),
+    );
   if (owner)
     actions.addButton((b) =>
       b

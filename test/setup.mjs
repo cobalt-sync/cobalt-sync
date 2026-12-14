@@ -1130,12 +1130,27 @@ try {
   const incoming = await until("owner sees request", () =>
     plugin(a, (t) => t.request?.id),
   );
+  const card = b.locator(".cobalt-sync-request-notice .cobalt-sync-request");
+  await card.waitFor({ timeout: 5000 });
+  const countdown = await card.getByRole("timer").innerText();
+  await delay(16_000); // Outlast the old 15-second toast.
+  assert(await card.isVisible());
+  assert.notEqual(await card.getByRole("timer").innerText(), countdown);
   const received = await openSettings(b);
   await received
     .locator(".cobalt-sync-settings")
     .getByRole("button", { name: "Review request" })
     .waitFor({ timeout: 5000 });
+  assert.equal(await card.count(), 0);
+  assert.equal(
+    await received
+      .locator(".cobalt-sync-settings")
+      .getByRole("button", { name: "Add a device" })
+      .count(),
+    0,
+  );
   await plugin(b, (t) => t.app.setting.close());
+  await card.waitFor({ timeout: 5000 });
   await plugin(
     a,
     (t, id) => {
@@ -1147,6 +1162,7 @@ try {
   await until("owner starts approval", () =>
     plugin(a, (t) => t.inviting?.activeId),
   );
+  await card.waitFor({ state: "detached", timeout: 5000 });
   await approveMatching(freshModal);
   await until("empty vault pairs after number match without another form", () =>
     plugin(d, (t) => t.setUp && !!t.c),

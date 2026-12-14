@@ -275,9 +275,12 @@ export async function recover({
  * Invite another of your devices (kind "device") or someone else ("person").
  * Returns the link to show as a QR code, and the record for the server.
  * @param {any} c
- * @param {{kind:string, name?:string,role?:string,request?:{id:string,key:string,until:number}}} options
+ * @param {{kind:string, name?:string,role?:string,serverTime?:number,request?:{id:string,key:string,until:number}}} options
  */
-export function invite(c, { kind, name, role = "owner", request = undefined }) {
+export function invite(
+  c,
+  { kind, name, role = "owner", serverTime = undefined, request = undefined },
+) {
   const me = c.people[c.device];
   const mine = kind === "device";
   // Your own devices get your role; people you invite are members.
@@ -297,6 +300,10 @@ export function invite(c, { kind, name, role = "owner", request = undefined }) {
     mine ? 5 / 60 : 24 * 3,
   );
   const label = mine ? "Your device" : cleanText(name, 60) || "Someone new";
+  // The server rejects QR codes even a millisecond beyond its five-minute
+  // window. Only shorten the deadline, before binding it to the handshake.
+  if (mine && Number.isFinite(serverTime))
+    made.record.expires = Math.min(made.record.expires, serverTime + 300_000);
   if (request)
     made.record.expires = Math.min(made.record.expires, request.until);
   const issued = mine

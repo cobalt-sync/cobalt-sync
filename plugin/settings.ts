@@ -22,7 +22,15 @@ export class Preferences extends PluginSettingTab {
     this.icon = "cloud-check";
   }
   private stopScan?: () => void;
+  requestSlot?: HTMLElement;
+  private visible = false;
   hide() {
+    this.visible = false;
+    this.requestSlot = undefined;
+    this.host.showRequest();
+    this.cleanup();
+  }
+  private cleanup() {
     this.stopPasskey?.();
     this.stopPasskey = undefined;
     this.stopDashboard?.();
@@ -31,10 +39,12 @@ export class Preferences extends PluginSettingTab {
     this.stopScan = undefined;
   }
   display() {
+    this.visible = true;
     this.refresh();
   }
   refresh() {
-    this.hide();
+    if (!this.visible) return;
+    this.cleanup();
     const p = this.host,
       el = this.containerEl;
     this.last = "";
@@ -81,6 +91,8 @@ export class Preferences extends PluginSettingTab {
       (pixels) => p.setPhoto(pixels),
     );
     this.badge = title.createSpan({ cls: "cobalt-sync-summary" });
+    this.requestSlot = el.createDiv({ cls: "cobalt-sync-request-slot" });
+    p.showRequest();
     new Setting(el)
       .setName("Live sync")
       .setDesc("Edit notes together. Offline edits sync when you reconnect.")
@@ -149,19 +161,6 @@ export class Preferences extends PluginSettingTab {
   refreshDevices() {
     if (!this.devices?.isConnected) return;
     this.devices.empty();
-    const request = this.host.request;
-    if (request)
-      new Setting(this.devices)
-        .setName("Connect " + request.label + "?")
-        .setDesc("Review only if you started this request.")
-        .addButton((b) =>
-          b
-            .setCta()
-            .setButtonText("Review request")
-            .onClick(() => {
-              this.host.reviewRequest();
-            }),
-        );
     deviceList(this.devices, this.host);
   }
   refreshStatus() {
