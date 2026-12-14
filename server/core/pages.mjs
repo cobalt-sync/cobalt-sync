@@ -28,7 +28,7 @@ function layout(title, body) {
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
 </head><body><main>
-<header><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none"><path fill="#2047D7" d="M12 54V29C12 -5 68 -5 68 29V34L50 46V30A10 10 0 0 0 30 30V42Z"/><path fill="#4084FF" d="M4 65 42 38 42 60 76 37 76 47C76 65 59 76 40 76 25 76 14 72 4 65Z"/></svg>${productName}</header>
+<header><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none"><path fill="#2047D7" d="M12 54V29C12 -5 68 -5 68 29V34L47 48V28A7 7 0 0 0 33 28V40Z"/><path fill="#4084FF" d="M4 67.7463 40 43.7463 40 61.0796 76 37.0796 76 47C76 65 59 76 40 76 25 76 14 73 4 67.7463Z"/></svg>${productName}</header>
 ${body}
 </main></body></html>`;
 }

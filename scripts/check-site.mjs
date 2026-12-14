@@ -33,6 +33,31 @@ try {
     ),
   );
   const logo = readFileSync("site/cobalt.svg", "utf8").match(/<path [^>]+>/g);
+  // Both diagonal slots have the same normal width as the vertical slot.
+  const [x0, y0, x1, y1, x2, y2, x3, y3] = logo[1]
+    .split('d="M')[1]
+    .split("C")[0]
+    .split(" ")
+    .map(Number);
+  // The shackle tips lie on 2x + 3y = 186 (left) and 238 (right).
+  assert(
+    logo[0].includes("M12 54V29") &&
+      logo[0].includes("V34L47 48V28") &&
+      logo[0].includes("33 28V40Z"),
+  );
+  const gap = 47 - x1;
+  assert.equal(x1 - x0, x3 - x2);
+  assert.equal(x1, 40);
+  assert.equal(x1, x2);
+  assert.equal(gap, 7);
+  for (const [x, y, intercept] of [
+    [x0, y0, 186],
+    [x1, y1, 186],
+    [x2, y2, 238],
+    [x3, y3, 238],
+  ]) {
+    assert(Math.abs((2 * x + 3 * y - intercept) / Math.sqrt(13) - gap) < 0.001);
+  }
   const dashboard = readFileSync("server/core/pages.mjs", "utf8");
   assert(logo.length && logo.every((path) => dashboard.includes(path)));
   for (const width of [320, 375, 390, 540, 561, 720, 768, 1024, 1440]) {
