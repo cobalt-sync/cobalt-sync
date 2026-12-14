@@ -297,7 +297,11 @@ export default class CobaltSync extends Plugin {
       this.files,
       this.room,
       (p) => {
-        if (this.members.some((m) => m.device !== c.device && !m.removed))
+        // A fixed roster may not send membership updates.
+        if (
+          !this.members.length ||
+          this.members.some((m) => m.device !== c.device && !m.removed)
+        )
           this.channel?.presence(p);
       },
       () => this.draw(),
