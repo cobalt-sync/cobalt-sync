@@ -21,7 +21,7 @@ import {
   approveScan,
   matchCode,
 } from "../shared/scan.mjs";
-import { generateKeyPair } from "../shared/crypto.mjs";
+import { generateKeyPair, sha256Hex } from "../shared/crypto.mjs";
 import { id, proof, signature } from "../shared/wire.mjs";
 import { createRotation, advanceEpoch } from "../shared/rotation.mjs";
 import { seal, open } from "../shared/box.mjs";
@@ -431,7 +431,7 @@ test("personal pairing requires the issuing device’s exact signed grant even w
   const first = await preview(link, s.http);
   assert.match(first.waiting, /^\d{4} \d{4}$/);
   assert.equal(first.grant, undefined);
-  await assert.rejects(v.approveInvite(link.id), /Compare the numbers/);
+  await assert.rejects(v.approveInvite(link.id), /Enter the code/);
   await assert.rejects(
     join(link, { label: "Mac", http: s.http }),
     /matching code/,
@@ -478,10 +478,10 @@ test("person invites still need the configured factor and cannot be presented as
 
 test("approval: five wrong codes end the invite", async (t) => {
   const s = await setup(t);
-  await withTotp(s);
   const maya = await connect(s.base, s.owner);
   const made = invite(s.owner, { kind: "person" });
   await maya.request({ type: "invite", invite: made.record });
+  await withTotp(s);
   for (let i = 0; i < 4; i++)
     await assert.rejects(
       join(made.link, { label: "x", http: s.http, code: "000000" }),
@@ -1299,4 +1299,183 @@ test("personal pairing expires before or after positive approval, including requ
   await assert.rejects(v.approveInvite(link.id), /expired/);
   assert.equal((await s.http("/v1/join", submission)).status, 404);
   assert.equal(v.roster().length, 1);
+});
+
+const ownerHeaders = { "x-cobalt-sync": "1" };
+test("owner lock: one authenticator proof authorizes exactly one kit reveal on the requesting device", async (t) => {
+  const s = await setup(t);
+  const phone = await addDevice(s, "Phone");
+  const client = await connect(s.base, s.owner);
+  const other = await connect(s.base, phone);
+  t.after(() => {
+    client.ws.close();
+    other.ws.close();
+  });
+  const begin = { type: "ownerCheck", action: "kit", target: "", epoch: 0 };
+  const kit = { type: "kit", epoch: 0 };
+  assert.equal((await client.request(begin)).unprotected, true);
+  const secret = await withTotp(s);
+  const { token } = await client.request(begin);
+  assert(token);
+  const attempt = { ...kit, verification: token };
+  assert.equal((await client.request(attempt)).ok, false);
+  const verify = (code) =>
+    s.http("/v1/owner/verify", { token, code }, ownerHeaders);
+  assert.equal((await verify("bad")).status, 403);
+  const ok = await verify(totpCode(secret, now30()));
+  assert.equal(ok.status, 200);
+  assert.equal(ok.res.headers.get("set-cookie"), null);
+  assert.equal((await verify(totpCode(secret, now30()))).status, 409);
+  assert.equal((await other.request(attempt)).ok, false);
+  assert.equal(
+    (
+      await client.request({
+        type: "remove",
+        device: phone.device,
+        verification: token,
+      })
+    ).ok,
+    false,
+  );
+  assert.equal((await client.request(attempt)).reveal, true);
+  assert.equal((await client.request(attempt)).ok, false);
+  assert.equal((await client.request(kit)).ok, false);
+  const cancelled = await client.request(begin);
+  await client.request({
+    type: "ownerCheck",
+    token: cancelled.token,
+    cancel: true,
+  });
+  assert.equal(
+    (await s.http("/v1/owner/info", { token: cancelled.token }, ownerHeaders))
+      .status,
+    403,
+  );
+});
+
+test("owner lock: raw device commands cannot bypass a configured factor", async (t) => {
+  const s = await setup(t),
+    v = s.r.vault;
+  const phone = await addDevice(s, "Phone");
+  const c = await connect(s.base, s.owner);
+  t.after(() => c.ws.close());
+  await withTotp(s);
+  const made = invite(s.owner, { kind: "device" });
+  assert.equal(
+    (await c.request({ type: "invite", invite: made.record })).ok,
+    true,
+  );
+  const link = parseLink(made.link);
+  await preview(link, s.http);
+  const { scan } = await c.request({ type: "pairing", id: made.record.id });
+  const packet = approveScan(s.owner, made, scan);
+  const record = protectRoot(
+    s.owner,
+    Buffer.from(id()).toString("base64url"),
+    Buffer.alloc(32, 17),
+  );
+  for (const message of [
+    { type: "kit", epoch: 0 },
+    { type: "pairing", id: made.record.id, packet },
+    { type: "invite", invite: invite(s.owner, { kind: "person" }).record },
+    { type: "remove", device: phone.device },
+    { type: "recoveryPasskey", record, epoch: 0 },
+    { type: "replaceKit", rotation: createRotation(s.owner, v.roster(), null) },
+  ]) {
+    const reply = await c.request(message);
+    assert.equal(reply.ok, false);
+    assert.match(reply.error, /Verification/);
+  }
+  assert.equal(v.epoch, 0);
+  assert(v.key(phone.device));
+  assert.equal((await v.securitySummary()).recovery.length, 0);
+  assert((await preview(link, s.http)).waiting);
+});
+
+test("replacing a compromised kit keeps devices and history, revokes old recovery and binds the exact rotation", async (t) => {
+  const s = await setup(t),
+    v = s.r.vault;
+  const phone = await addDevice(s, "Phone");
+  const old = seal(phone, "change", { note: "before" });
+  const oldKey = recoveryKey(s.owner.ownerRoot);
+  const c = await connect(s.base, s.owner);
+  t.after(() => c.ws.close());
+  const secret = await withTotp(s);
+  const rotation = createRotation(s.owner, v.roster(), null);
+  const target = sha256Hex(JSON.stringify(rotation));
+  const { token } = await c.request({
+    type: "ownerCheck",
+    action: "replaceKit",
+    epoch: 0,
+    target,
+  });
+  assert.equal(
+    (
+      await s.http(
+        "/v1/owner/verify",
+        { token, code: totpCode(secret, now30()) },
+        ownerHeaders,
+      )
+    ).status,
+    200,
+  );
+  const replace = { type: "replaceKit", verification: token, rotation };
+  assert.equal(
+    (
+      await c.request({
+        ...replace,
+        rotation: createRotation(s.owner, v.roster(), phone.device),
+      })
+    ).ok,
+    false,
+  );
+  assert.equal((await c.request(replace)).ok, true);
+  assert.equal(v.epoch, 1);
+  const updated = advanceEpoch(s.owner, [rotation], v.roster());
+  const caughtUp = advanceEpoch(phone, [rotation], v.roster());
+  assert.equal(updated.secret, caughtUp.secret);
+  assert.deepEqual(open(caughtUp, old), { note: "before" });
+  await assert.rejects(
+    recover({ server: s.base, key: oldKey, name: "Lost", http: s.http }),
+  );
+  const restored = await recover({
+    server: s.base,
+    key: recoveryKey(updated.ownerRoot),
+    name: "Maya",
+    http: s.http,
+  });
+  applyMembers(restored, v.roster());
+  assert.deepEqual(open(restored, old), { note: "before" });
+  assert.deepEqual(open(restored, seal(updated, "change", { note: "after" })), {
+    note: "after",
+  });
+});
+
+test("owner lock: expired requests and five bad proofs require starting over", async (t) => {
+  const s = await setup(t),
+    c = await connect(s.base, s.owner);
+  t.after(() => c.ws.close());
+  await withTotp(s);
+  const begin = { type: "ownerCheck", action: "kit", epoch: 0, target: "" };
+  const { token } = await c.request(begin);
+  for (let i = 0; i < 5; i++) {
+    assert.equal(
+      (await s.http("/v1/owner/verify", { token, code: "bad" }, ownerHeaders))
+        .status,
+      403,
+    );
+  }
+  assert.equal((await c.request({ type: "ownerCheck", token })).ok, false);
+  const second = await c.request(begin);
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 121000);
+  assert.equal(
+    (await c.request({ type: "ownerCheck", token: second.token })).ok,
+    false,
+  );
+  assert.equal(
+    (await s.http("/v1/owner/info", { token: second.token }, ownerHeaders))
+      .status,
+    403,
+  );
 });

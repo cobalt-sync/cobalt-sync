@@ -129,7 +129,7 @@ export class ConnectModal extends Modal {
       if (result.waiting) {
         this.titleEl.setText("Check your other device");
         intro.setText(
-          "On your other device, choose Match and approve only if you see this number.",
+          "Enter this code in Obsidian on your connected device. Don’t share it with anyone.",
         );
         if (!waiting)
           contentEl.createDiv({
@@ -239,7 +239,7 @@ export class ConnectModal extends Modal {
       text:
         method +
         (pair
-          ? " This older server requires verification before you can compare numbers."
+          ? " This older server requires verification before you can enter the code."
           : ""),
     });
     if (empty)

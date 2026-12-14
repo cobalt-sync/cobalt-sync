@@ -97,6 +97,8 @@ export function api({
   const allowTicket = limiter();
   // A device waiting for a number match polls this route. Keep those reads
   // separate from dashboard sign-in and device removal.
+  const allowOwner = limiter(60);
+  const allowOwnerProof = limiter(12);
   const allowInvite = limiter();
   const allowDeviceRequests = limiter(90);
   const allowRecovery = limiter(8);
@@ -152,6 +154,26 @@ export function api({
       return asset(pages.css, "text/css");
     if (method === "GET" && pathname === "/app.js")
       return asset(pages.js, "text/javascript");
+    if (method === "GET" && pathname === "/verify")
+      return html(pages.verifyOwner());
+    const ownerStep = /^\/v1\/owner\/(info|options|verify)$/.exec(
+      pathname,
+    )?.[1];
+    if (method === "POST" && ownerStep) {
+      if (request.headers.get("x-cobalt-sync") !== "1")
+        throw new VaultError(403, "Forbidden");
+      const allowed = ownerStep === "verify" ? allowOwnerProof : allowOwner;
+      if (!allowed(client))
+        throw new VaultError(429, "Too many attempts. Wait a minute.");
+      return json(
+        200,
+        await vault.verifyOwner(
+          await body(request),
+          ownerStep,
+          passkeyPlace(request),
+        ),
+      );
+    }
     if (method === "GET" && pathname === "/approve")
       return html(pages.approve());
     if (method === "GET" && (pathname === "/" || pathname === "/dashboard")) {

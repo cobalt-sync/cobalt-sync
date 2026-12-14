@@ -53,7 +53,11 @@ export type DeviceRequest = {
   key: string;
   until: number;
 };
-type Reply = {
+export type Reply = {
+  unprotected?: boolean;
+  protected?: boolean;
+  verified?: boolean;
+  reveal?: boolean;
   directRecovery?: boolean;
   retryable?: boolean;
   signIn?: string[];
@@ -66,7 +70,12 @@ type Reply = {
 };
 
 type Incoming =
-  | { type: "challenge"; nonce: string; keyNames?: boolean }
+  | {
+      type: "challenge";
+      nonce: string;
+      keyNames?: boolean;
+      ownerCheck?: boolean;
+    }
   | {
       type: "members";
       members: Member[];
@@ -151,6 +160,7 @@ export class Channel {
   private ref = 0;
   private replies = new Map<number, (r: Reply) => void>();
   supportsKeyNames = false;
+  supportsOwnerCheck = false;
   rotating = false;
   online = false;
   paused = false;
@@ -322,6 +332,7 @@ export class Channel {
           if (m.type !== "challenge" || !validId(m.nonce)) throw Error();
           challenged = true;
           this.supportsKeyNames = m.keyNames === true;
+          this.supportsOwnerCheck = m.ownerCheck === true;
           this.send({
             type: "login",
             space: this.c.space,
@@ -376,6 +387,10 @@ export class Channel {
           this.replies.delete(m.ref);
           done({
             ok: m.ok === true,
+            protected: m.protected,
+            unprotected: m.unprotected === true,
+            verified: m.verified === true,
+            reveal: m.reveal === true,
             scan: m.scan,
             request: m.request,
             signIn: m.signIn,

@@ -181,7 +181,7 @@
   flex-direction: column;
   align-items: stretch;
 }
-.cobalt-sync-settings .cobalt-sync-dashboard-link {
+:is(.cobalt-sync-settings, .cobalt-sync-verify-owner) .cobalt-sync-dashboard-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -543,7 +543,7 @@
 }
 
 .cobalt-sync-ui :is(.setting-item-control, .cobalt-sync-start, .cobalt-sync-invite-actions, .modal-content) > button,
-.cobalt-sync-settings a.cobalt-sync-dashboard-link {
+:is(.cobalt-sync-settings, .cobalt-sync-verify-owner) a.cobalt-sync-dashboard-link {
   border-radius: var(--button-radius);
   font-weight: var(--font-semibold, 600);
   white-space: normal;
@@ -553,7 +553,7 @@
 }
 
 .is-mobile .cobalt-sync-ui :is(.setting-item-control, .cobalt-sync-start, .cobalt-sync-invite-actions, .modal-content) > button,
-.is-mobile .cobalt-sync-settings a.cobalt-sync-dashboard-link {
+.is-mobile :is(.cobalt-sync-settings, .cobalt-sync-verify-owner) a.cobalt-sync-dashboard-link {
   min-height: 44px;
   font-size: var(--font-ui-medium);
 }
@@ -565,7 +565,7 @@
 }
 
 .cobalt-sync-ui button.mod-cta:not(.mod-warning, .mod-destructive),
-.cobalt-sync-settings a.cobalt-sync-dashboard-link {
+:is(.cobalt-sync-settings, .cobalt-sync-verify-owner) a.cobalt-sync-dashboard-link {
   background: var(--cobalt-action);
   color: var(--cobalt-sync-on-primary, white);
   box-shadow: none;
@@ -577,7 +577,7 @@
 
 @media (hover: hover) {
   .cobalt-sync-ui button.mod-cta:not(.mod-warning, .mod-destructive, :disabled):hover,
-  .cobalt-sync-settings a.cobalt-sync-dashboard-link:hover {
+  :is(.cobalt-sync-settings, .cobalt-sync-verify-owner) a.cobalt-sync-dashboard-link:hover {
     background: color-mix(in srgb, var(--cobalt-action) 90%, black);
   }
 }
@@ -713,6 +713,20 @@ body .cobalt-sync-start h2,
 }
 .cobalt-sync-invite-status.is-done {
   color: var(--color-green);
+}
+
+.cobalt-sync-invite input.cobalt-sync-pair-code {
+  width: 100%;
+  min-height: 48px;
+  font-size: var(--h2-size, 1.5em);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  letter-spacing: 0.14em;
+  direction: ltr;
+}
+
+.cobalt-sync-invite .cobalt-sync-connect-error:empty {
+  display: none;
 }
 
 /* Recovery kit */

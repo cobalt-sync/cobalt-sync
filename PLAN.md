@@ -31,7 +31,7 @@ The TypeScript community plugin runs in isolated Obsidian desktop profiles. Two 
 
 ### Sign in somewhere else
 
-The existing device chooses **Devices → Add device**. The new device opens the short-lived link or scans a QR, signs in with its passkey, and shows matching words on both screens. The existing device confirms the new one and grants keys. A phone with a camera can use the OS scanner, and a desktop can use a link plus manual confirmation. Expired requests get one **Try again** action. A lost device follows the recovery path in [Security design](SECURITY-DESIGN.md).
+The existing device chooses **Devices → Add device**. The new device opens the short-lived link or scans a QR and shows eight digits. The owner enters the digits on the existing device and verifies the approval if prompted. A phone with a camera can use the OS scanner, and a desktop can use a link plus manual confirmation. Expired requests get one **Try again** action. A lost device follows the recovery path in [Security design](SECURITY-DESIGN.md).
 
 A fresh local vault downloads the encrypted manifest first. Prioritize the active note, recently edited notes and visible attachments. An existing non-empty directory always gets a read-only comparison first. The default creates a separate vault. An advanced import preserves unique local files and places ambiguous matches in Review. No automatic mirror, wipe or mass upload.
 

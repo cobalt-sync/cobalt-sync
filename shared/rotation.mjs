@@ -66,7 +66,9 @@ export function verifyRotation(r, space, epoch, before, target) {
   const prior = roster(before);
   const signer = prior.find((m) => m.device === r.by);
   check(signer?.role === "owner" && !signer.removed && r.by !== target);
-  check(prior.some((m) => m.device === target && !m.removed));
+  // A signed recovery-key replacement keeps every active device.
+  if (target !== null)
+    check(prior.some((m) => m.device === target && !m.removed));
   check(JSON.stringify(prior) === JSON.stringify(roster(r.before)));
   const next = roster(r.after);
   check(next.length === prior.length && next.every(memberShape));

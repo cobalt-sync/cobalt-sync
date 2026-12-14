@@ -26,7 +26,7 @@ function layout(title, body) {
 <meta name="robots" content="noindex">
 <title>${esc(title)} · ${productName}</title>
 <link rel="stylesheet" href="/app.css?v=4">
-<script src="/app.js?v=3" defer></script>
+<script src="/app.js?v=5" defer></script>
 </head><body><main>
 <header><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none"><path fill="#2047D7" d="M10 55.3333V29C10 -5 70 -5 70 29V32.6667L47 48V28A7 7 0 0 0 33 28V40Z"/><path fill="#4084FF" d="M10 63.7463 40 43.7463 40 61.0796 70 41.0796 70 47C70 63 57 76 40 76 25 76 16 72 10 63.7463Z"/></svg>${productName}</header>
 ${body}
@@ -125,6 +125,11 @@ export function dashboard() {
   <p class="passkey-only" hidden><button type="button" class="secondary" data-passkey-signin>Use a passkey</button></p>
 </template>`,
   );
+}
+
+export function verifyOwner() {
+  return layout("Confirm in Obsidian",
+    '<div id="owner-check"><h1>Checking request…</h1><p class="error" role="alert"></p></div>');
 }
 
 export function approve() {
@@ -367,6 +372,7 @@ async function showPasskeyOptions(root) {
 }
 
 async function load() {
+  if ($("#owner-check")) return ownerPage();
   const app = $("#app"); if (!app) return approvePage();
   const token = location.hash.slice(1);
   if (token) {
@@ -556,6 +562,42 @@ async function startTotp(s) {
   input.focus();
 }
 
+async function ownerPage() {
+  const root = $("#owner-check"), token = location.hash.slice(1);
+  history.replaceState(null, "", location.pathname);
+  const error = root.querySelector(".error");
+  try {
+    const info = await api("/v1/owner/info", {token});
+    const controls = el("div");
+    root.replaceChildren(el("h1", {}, info.title),
+      el("p", {class:"lede"}, "Requested in Obsidian on " + info.label + ". Only confirm if you started this action."),
+      controls, error);
+    async function confirm(code) {
+      const inputs = controls.querySelectorAll("button,input");
+      for (const input of inputs) input.disabled = true;
+      try {
+        const proof = code === undefined ? {response: await usePasskey("/v1/owner/options", {token})} : {code};
+        await api("/v1/owner/verify", {token, ...proof});
+        root.replaceChildren(el("h1", {}, "Verified"), el("p", {class:"lede"}, "Return to Obsidian on " + info.label + " to finish."));
+      } catch (e) {
+        error.textContent = e.message;
+        for (const input of inputs) input.disabled = false;
+      }
+    }
+    if (info.passkeys && passkeys())
+      controls.append(el("button", {type:"button", onclick:()=>confirm()}, "Verify with passkey"));
+    if (info.totp) {
+      const code = el("input", {inputmode:"numeric", autocomplete:"one-time-code", maxlength:"6", required:"", pattern:"[0-9]{6}"});
+      controls.append(el("form", {onsubmit:e=>{e.preventDefault(); confirm(code.value); code.value="";}},
+        el("label", {}, "Authenticator code", code), el("button", {type:"submit"}, "Verify code")));
+    }
+    if (!controls.childElementCount) error.textContent = "Use a browser with passkey support over HTTPS.";
+  } catch(e) {
+    root.querySelector("h1").textContent = "Couldn’t verify";
+    error.textContent = e.message;
+  }
+}
+
 async function approvePage() {
   const root = $("#approve"); if (!root) return;
   const invite = location.hash.slice(1);
@@ -569,6 +611,6 @@ async function approvePage() {
     } catch (e) { button.disabled = false; root.querySelector("[data-error]").textContent = e.message; }
   });
 }
-window.addEventListener("hashchange",()=>{ if($("#app") && location.hash) load(); });
+window.addEventListener("hashchange",()=>{ if(!location.hash) return; if($("#owner-check")) location.reload(); else if($("#app")) load(); });
 load();
 `;

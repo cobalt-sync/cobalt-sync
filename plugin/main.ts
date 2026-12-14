@@ -46,6 +46,7 @@ export default class CobaltSync extends Plugin {
   private settle = new Settle();
   private chip = new SyncChip((anchor) => this.menu(anchor));
   tab?: Preferences;
+  kit?: RecoveryKit;
   private loaded = false;
   private rosterKey = "";
   files!: VaultSync;
@@ -329,6 +330,7 @@ export default class CobaltSync extends Plugin {
     this.channel = new Channel(c, store, {
       state: () => this.draw(),
       saveEpoch: (next) => {
+        this.kit?.close();
         saveEpoch(this, next);
         window.setTimeout(() => {
           if (
@@ -540,6 +542,7 @@ export default class CobaltSync extends Plugin {
     this.firstSync?.dispose();
     this.inviting?.close();
     this.rail?.remove();
+    this.kit?.close();
     this.chip.remove();
     this.channel?.presence({ at: Date.now(), here: false });
     this.books?.close();

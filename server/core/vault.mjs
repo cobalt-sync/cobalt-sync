@@ -17,6 +17,7 @@ import {
 } from "../../shared/pairing.mjs";
 import { validWrap } from "../../shared/recovery.mjs";
 import { verifyRotation } from "../../shared/rotation.mjs";
+import { ownerChecks } from "./owner-check.mjs";
 import { factors as makeFactors } from "./factors.mjs";
 
 // Who belongs to this vault, and how new devices get in. Portable: runs in
@@ -374,8 +375,9 @@ export async function openVault({ records, roster, guided = false }) {
     async keyNames(by) {
       if (active(by)?.role !== "owner")
         fail(403, "Only owners can view passkeys.");
-      const { passkeys, recovery } = await vault.securitySummary();
+      const { passkeys, recovery, totp } = await vault.securitySummary();
       return {
+        protected: !!passkeys.length || totp,
         signIn: passkeys.map((k) => k.name),
         recovery: recovery.map((k) => k.name),
       };
@@ -627,7 +629,7 @@ export async function openVault({ records, roster, guided = false }) {
       const invite = validId(id) && (await records.get("invite", id));
       if (!current(invite)) fail(404, "This invite is used or expired");
       if (invite.pair)
-        fail(400, "Compare the numbers in Obsidian on both devices.");
+        fail(400, "Enter the code in Obsidian on the connected device.");
       await records.put(
         "invite",
         id,
@@ -716,12 +718,23 @@ export async function openVault({ records, roster, guided = false }) {
       pending = device;
       changed();
     },
-    async rotate(by, r) {
+    async rotate(by, r, replace = false) {
       dynamic();
-      if (!pending || !active(by) || !owner(by) || r?.by !== by)
+      if (
+        (replace ? !!pending : !pending) ||
+        !active(by) ||
+        !owner(by) ||
+        r?.by !== by
+      )
         fail(409, "No key update expected");
       try {
-        verifyRotation(r, space, chain.length, vault.roster(), pending);
+        verifyRotation(
+          r,
+          space,
+          chain.length,
+          vault.roster(),
+          replace ? null : pending,
+        );
       } catch {
         fail(400, "Invalid vault key update");
       }
@@ -803,6 +816,50 @@ export async function openVault({ records, roster, guided = false }) {
     endSession: (sessionToken) =>
       records.remove("session", tokenHash("session", String(sessionToken))),
   };
+  // Check and execute under one writer lock. Capture the unqueued methods
+  // here so they never recursively wait on the same lock.
+  const checks = ownerChecks(vault, fail);
+  const { invite, pairing, remove, recoveryPasskey, rotate } = vault;
+  vault.verifyOwner = (body, step, place) =>
+    serialize(() => checks.browser(body, step, place));
+  vault.manage = (by, m) =>
+    serialize(async () => {
+      const member = active(by);
+      if (!member) fail(403, "This device is no longer connected.");
+      const ownerDevice = member.role === "owner";
+      const requireOwner = async (target) => {
+        if (!ownerDevice) fail(403, "Use an owner device.");
+        await checks.consume(by, m.verification, m.type, target);
+      };
+      switch (m.type) {
+        case "ownerCheck":
+          return m.token === undefined
+            ? checks.begin(by, m)
+            : checks.status(by, m.token, m.cancel);
+        case "kit":
+          await requireOwner("");
+          unlocked();
+          if (m.epoch !== chain.length) fail(409, "Open the latest kit.");
+          return { reveal: true };
+        case "replaceKit":
+          await requireOwner(sha256Hex(JSON.stringify(m.rotation ?? null)));
+          return rotate(by, m.rotation, true);
+        case "recoveryPasskey":
+          await requireOwner(sha256Hex(JSON.stringify(m.record ?? null)));
+          return recoveryPasskey(by, m.epoch, m.record);
+        case "remove":
+          if (ownerDevice || by !== m.device) await requireOwner(m.device);
+          return remove(by, m.device);
+        case "invite":
+          if (!m.invite?.pair) await requireOwner(m.invite?.id);
+          return invite(by, m.invite, m.offer);
+        case "pairing":
+          if (m.packet !== undefined && ownerDevice) await requireOwner(m.id);
+          return pairing(by, m.id, m.packet);
+        default:
+          fail(400, "Unknown device action.");
+      }
+    });
   for (const name of [
     "claim",
     "recover",

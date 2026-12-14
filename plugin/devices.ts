@@ -4,6 +4,7 @@ import { renderSVG } from "uqr";
 import type { DeviceRequest } from "./channel";
 import { matchCode, approveScan, requestId } from "../shared/scan.mjs";
 import { parseLink } from "../shared/pairing.mjs";
+import { protectedRequest } from "./verify";
 import { invite } from "../shared/join.mjs";
 import type CobaltSync from "./main";
 
@@ -21,6 +22,7 @@ export type Member = {
 // The QR code carries a one-time link; the secret part never reaches the
 // server, and the link stops working once used or expired.
 export class InviteModal extends Modal {
+  private verification = new AbortController();
   private known: Set<string>;
   /** The current link, for tests and the copy button. */
   link = "";
@@ -111,11 +113,20 @@ export class InviteModal extends Modal {
       request: this.incoming,
     });
     if (this.kind === "device") this.activeId = made.record.id;
-    const reply = await this.host.channel.request({
+    const message = {
       type: "invite",
       invite: made.record,
       offer: "offer" in made ? made.offer : undefined,
-    });
+    };
+    const reply =
+      this.kind === "person"
+        ? await protectedRequest(
+            this.host,
+            message,
+            made.record.id,
+            this.verification.signal,
+          )
+        : await this.host.channel.request(message);
     if (this.closed) return;
     if (!reply.ok) {
       this.revokeActive();
@@ -126,7 +137,7 @@ export class InviteModal extends Modal {
     if (this.incoming) {
       this.titleEl.setText("Check the other device");
       contentEl.createEl("p", {
-        text: "Keep Obsidian open on both devices to compare numbers.",
+        text: "Keep Obsidian open. A code will appear on the new device.",
       });
     } else {
       this.link = made.link;
@@ -186,6 +197,7 @@ export class InviteModal extends Modal {
         if (remaining <= 0) {
           window.clearTimeout(this.timer);
           this.link = "";
+          this.verification.abort();
           this.titleEl.setText("This code expired");
           contentEl.empty();
           contentEl.createEl("button", { text: "Create a new code" }).onclick =
@@ -239,32 +251,104 @@ export class InviteModal extends Modal {
           return;
         }
         this.recipient = request.device;
-        this.titleEl.setText("Do the numbers match?");
+        this.titleEl.setText("Enter the code");
         contentEl.empty();
         contentEl.createEl("p", {
-          text: "Approve only if you see this number on the device you’re adding.",
+          text: "Use the eight digits shown in Obsidian on the device you’re adding. Never use a code someone sends you.",
         });
-        contentEl.createDiv({ cls: "cobalt-sync-match", text: code });
+        const input = contentEl.createEl("input", {
+          cls: "cobalt-sync-pair-code",
+          attr: {
+            type: "text",
+            inputmode: "numeric",
+            pattern: "[0-9]{8}",
+            maxlength: "8",
+            autocomplete: "off",
+            enterkeyhint: "done",
+            "aria-label": "Eight-digit code",
+            placeholder: "00000000",
+          },
+        });
+        const problem = contentEl.createEl("p", {
+          cls: "cobalt-sync-connect-error",
+          attr: { role: "alert" },
+        });
+        input.onpaste = (event) => {
+          const digits =
+            event.clipboardData?.getData("text").replace(/\s/g, "") ?? "";
+          event.preventDefault();
+          if (/^[0-9]{8}$/.test(digits)) {
+            input.value = digits;
+            input.dispatchEvent(new Event("input"));
+          } else problem.setText("Paste all eight digits.");
+        };
+        let misses = 0;
         contentEl.appendChild(expiry);
         this.status = contentEl.createDiv({ cls: "cobalt-sync-invite-status" });
         new Setting(contentEl)
           .addButton((b) =>
             b.setButtonText("Cancel").onClick(() => this.close()),
           )
-          .addButton((b) =>
-            b
-              .setCta()
-              .setButtonText("Match and approve")
+          .addButton((b) => {
+            const update = () => {
+              input.value = input.value.replace(/[^0-9]/g, "");
+              problem.empty();
+              b.setDisabled(input.disabled || input.value.length !== 8);
+            };
+            input.oninput = update;
+            input.onkeydown = (event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                b.buttonEl.click();
+              }
+            };
+            update();
+            b.setCta()
+              .setButtonText("Approve device")
               .onClick(async () => {
-                if (this.closed || !this.status) return;
-                b.setDisabled(true);
+                if (
+                  this.closed ||
+                  !this.status ||
+                  input.disabled ||
+                  !this.activeId ||
+                  Date.now() >= made.expires
+                )
+                  return;
+                const entered = input.value;
+                input.value = "";
+                update();
+                if (entered !== code.replace(" ", "")) {
+                  if (++misses >= 3) {
+                    this.revokeActive();
+                    this.showError(
+                      undefined,
+                      "Too many incorrect codes. Start again.",
+                    );
+                  } else {
+                    problem.setText(
+                      "That code didn’t match. Check the new device and try again.",
+                    );
+                    input.focus();
+                  }
+                  return;
+                }
+                input.disabled = true;
                 try {
                   const packet = approveScan(this.host.c, made, request);
-                  const approved = await this.host.channel.request({
+                  const approval = {
                     type: "pairing",
                     id: made.record.id,
                     packet,
-                  });
+                  };
+                  const approved =
+                    role === "owner"
+                      ? await protectedRequest(
+                          this.host,
+                          approval,
+                          made.record.id,
+                          this.verification.signal,
+                        )
+                      : await this.host.channel.request(approval);
                   if (!approved.ok)
                     throw Error(approved.error || "Create a new QR code.");
                   this.activeId = "";
@@ -274,10 +358,13 @@ export class InviteModal extends Modal {
                       "Approved. Waiting for the device to connect…",
                     );
                 } catch (e) {
+                  input.disabled = false;
+                  update();
                   this.status.setText((e as Error).message);
                 }
-              }),
-          );
+              });
+          });
+        input.focus();
       };
       void check();
     }
@@ -307,6 +394,7 @@ export class InviteModal extends Modal {
   }
   onClose() {
     this.contentEl.empty();
+    this.verification.abort();
     this.closed = true;
     window.clearTimeout(this.timer);
     window.clearTimeout(this.clock);
@@ -316,6 +404,10 @@ export class InviteModal extends Modal {
 }
 
 class RemoveDevice extends Modal {
+  private verification = new AbortController();
+  onClose() {
+    this.verification.abort();
+  }
   constructor(
     private host: CobaltSync,
     private member: Member,
@@ -343,10 +435,12 @@ class RemoveDevice extends Modal {
           .setButtonText("Remove device")
           .onClick(async () => {
             b.setDisabled(true);
-            const result = await this.host.channel.request({
-              type: "remove",
-              device: m.device,
-            });
+            const result = await protectedRequest(
+              this.host,
+              { type: "remove", device: m.device },
+              m.device,
+              this.verification.signal,
+            );
             if (result.ok) {
               this.close();
               new Notice(m.label + " disconnected");

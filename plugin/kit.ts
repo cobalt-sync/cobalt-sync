@@ -1,3 +1,6 @@
+import { protectedRequest } from "./verify";
+import { createRotation } from "../shared/rotation.mjs";
+import { sha256Hex } from "../shared/crypto.mjs";
 import { http } from "./connect";
 import { recoveryState } from "../shared/join.mjs";
 import {
@@ -15,7 +18,12 @@ import type CobaltSync from "./main";
 // The recovery kit: the owner recovery key written for people, plus where it lives.
 // With every device gone, this and the server restore the vault.
 export class RecoveryKit extends Modal {
-  private stopPasskey?: () => void;
+  private verification = new AbortController();
+  private timer?: number;
+  private hide = () => this.close();
+  private visibility = () => {
+    if (this.contentEl.ownerDocument.hidden) this.close();
+  };
   constructor(
     private host: CobaltSync,
     private first = false,
@@ -24,14 +32,64 @@ export class RecoveryKit extends Modal {
     super(host.app);
   }
   onOpen() {
-    const c = this.host.c;
-    if (!c.ownerRoot) {
-      this.close();
-      return;
-    }
-    const key = recoveryKey(c.ownerRoot);
-    const server = c.server ?? "";
+    this.host.kit?.close();
+    this.host.kit = this;
     this.modalEl.addClass("cobalt-sync-ui", "cobalt-sync-kit");
+    if (this.first && !this.replaced) return this.reveal();
+    this.titleEl.setText(
+      this.replaced ? "Save a new recovery kit" : "Recovery kit",
+    );
+    const description = this.contentEl.createEl("p", {
+      text: this.replaced
+        ? "Your old kit and recovery passkeys have expired. Save a new kit to restore your vault later."
+        : "Checking access…",
+    });
+    const button = this.contentEl.createEl("button", {
+      cls: "mod-cta",
+      text: "View recovery kit",
+    });
+    const check = async () => {
+      button.disabled = true;
+      const result = await protectedRequest(
+        this.host,
+        { type: "kit", epoch: this.host.c.epoch ?? 0 },
+        "",
+        this.verification.signal,
+      );
+      if (this.verification.signal.aborted) return;
+      if (result.ok && result.reveal) return this.reveal();
+      description.setText(result.error ?? "Couldn’t unlock the kit.");
+      button.disabled = false;
+    };
+    button.onclick = () => void check();
+    if (!this.replaced) void check();
+  }
+
+  private reveal() {
+    const c = this.host.c;
+    const doc = this.contentEl.ownerDocument;
+    if (!c.ownerRoot || doc.hidden || this.verification.signal.aborted)
+      return this.close();
+    this.contentEl.empty();
+    const key = recoveryKey(c.ownerRoot);
+    const until = Date.now() + 30000;
+    const available = () => {
+      if (
+        !this.verification.signal.aborted &&
+        !doc.hidden &&
+        Date.now() < until &&
+        this.host.c === c &&
+        c.ownerRoot &&
+        recoveryKey(c.ownerRoot) === key
+      )
+        return true;
+      this.close();
+      return false;
+    };
+    this.timer = window.setTimeout(this.hide, 30000);
+    this.contentEl.win.addEventListener("blur", this.hide);
+    doc.addEventListener("visibilitychange", this.visibility);
+    const server = c.server ?? "";
     this.titleEl.setText(
       this.replaced
         ? `Save a new ${productName} recovery kit`
@@ -53,16 +111,13 @@ export class RecoveryKit extends Modal {
     card.createDiv({ cls: "cobalt-sync-kit-server", text: server });
     contentEl.createEl("p", {
       cls: "setting-item-description",
-      text: "Keep this kit outside your vault, on paper or in a password manager. Anyone with it can restore your notes.",
+      text: "This closes in 30 seconds or when you switch apps. Store the kit outside your vault. Anyone with it can restore your notes.",
     });
     const row = contentEl.createDiv({ cls: "cobalt-sync-invite-actions" });
     const message = contentEl.createEl("p", { attr: { role: "status" } });
     const save = row.createEl("button", { text: "Download kit" });
     save.onclick = async () => {
-      if (!c.ownerRoot || recoveryKey(c.ownerRoot) !== key) {
-        message.setText("Open the latest kit instead.");
-        return;
-      }
+      if (!available() || !c.ownerRoot) return;
       const name =
         productId +
         "-recovery-" +
@@ -97,6 +152,7 @@ export class RecoveryKit extends Modal {
     };
     const copy = row.createEl("button", { text: "Copy kit" });
     copy.onclick = async () => {
+      if (!available()) return;
       try {
         await contentEl.win.navigator.clipboard.writeText(
           `${productName} recovery key: ${key}\nServer: ${server}`,
@@ -110,9 +166,11 @@ export class RecoveryKit extends Modal {
     };
     if (!Platform.isMobile) {
       const print = row.createEl("button", { text: "Print" });
-      print.onclick = () => printKit(key, server);
+      print.onclick = () => {
+        if (available()) printKit(key, server);
+      };
     }
-    this.stopPasskey = recoveryPasskeySetting(contentEl, this.host);
+
     const done = row.createEl("button", {
       cls: "mod-cta",
       text: this.first ? "I’ve saved it" : "Done",
@@ -120,7 +178,14 @@ export class RecoveryKit extends Modal {
     done.onclick = () => this.close();
   }
   onClose() {
-    this.stopPasskey?.();
+    this.verification.abort();
+    if (this.host.kit === this) this.host.kit = undefined;
+    window.clearTimeout(this.timer);
+    this.contentEl.win.removeEventListener("blur", this.hide);
+    this.contentEl.ownerDocument.removeEventListener(
+      "visibilitychange",
+      this.visibility,
+    );
     this.contentEl.empty();
   }
 }
@@ -236,11 +301,13 @@ async function enroll(
     const source = { space, server, epoch };
     const lookup = passkeyLookup(source, credential, secret);
     const record = protectRoot({ ...source, ownerRoot }, credential, secret);
-    const result = await host.channel.request({
-      type: "recoveryPasskey",
-      epoch,
-      record: { ...record, lookup },
-    });
+    const savedRecord = { ...record, lookup };
+    const result = await protectedRequest(
+      host,
+      { type: "recoveryPasskey", epoch, record: savedRecord },
+      sha256Hex(JSON.stringify(savedRecord)),
+      signal,
+    );
     current();
     if (!result.ok) throw Error(result.error ?? "Couldn’t save this passkey.");
     if (!result.directRecovery) return false; // Older servers require a dashboard link.
@@ -262,5 +329,67 @@ async function enroll(
     return true;
   } finally {
     secret.fill(0);
+  }
+}
+
+export function replaceKitSetting(el: HTMLElement, host: CobaltSync) {
+  let dialog: ReplaceKit | undefined;
+  new Setting(el)
+    .setName("Replace recovery key")
+    .setDesc("Use this if someone else may have your kit.")
+    .addButton((b) =>
+      b.setButtonText("Replace").onClick(() => {
+        dialog = new ReplaceKit(host);
+        dialog.open();
+      }),
+    );
+  return () => dialog?.close();
+}
+
+class ReplaceKit extends Modal {
+  private verification = new AbortController();
+  constructor(private host: CobaltSync) {
+    super(host.app);
+  }
+  onClose() {
+    this.verification.abort();
+  }
+  onOpen() {
+    this.modalEl.addClass("cobalt-sync-ui");
+    this.modalEl.addClass("cobalt-sync-replace-kit");
+    this.titleEl.setText("Replace recovery key?");
+    this.contentEl.createEl("p", {
+      text: "Your current kit and recovery passkeys will stop working. All paired devices keep access. Remove unfamiliar devices first and update Cobalt Sync on every device before continuing.",
+    });
+    const warning = this.contentEl.createEl("p", { attr: { role: "alert" } });
+    new Setting(this.contentEl)
+      .addButton((b) => b.setButtonText("Cancel").onClick(() => this.close()))
+      .addButton((b) =>
+        b
+          .setDestructive()
+          .setButtonText("Replace key")
+          .onClick(async () => {
+            b.setDisabled(true);
+            try {
+              const rotation = createRotation(
+                this.host.c,
+                this.host.members,
+                null,
+              );
+              const reply = await protectedRequest(
+                this.host,
+                { type: "replaceKit", rotation },
+                sha256Hex(JSON.stringify(rotation)),
+                this.verification.signal,
+              );
+              if (!reply.ok)
+                throw Error(reply.error ?? "Couldn’t replace the key.");
+              this.close();
+            } catch (e) {
+              warning.setText((e as Error).message);
+              b.setDisabled(false);
+            }
+          }),
+      );
   }
 }

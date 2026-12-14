@@ -34,7 +34,12 @@ export class Session {
     this.second = 0;
   }
   start() {
-    this.send({ type: "challenge", nonce: this.nonce, keyNames: true });
+    this.send({
+      type: "challenge",
+      nonce: this.nonce,
+      keyNames: true,
+      ownerCheck: true,
+    });
   }
   send(message) {
     this.raw(JSON.stringify(message));
@@ -118,6 +123,9 @@ export class Session {
       }
       case "requester":
       case "keyNames":
+      case "ownerCheck":
+      case "kit":
+      case "replaceKit":
       case "recoveryPasskey":
       case "pairing":
       case "invite":
@@ -142,23 +150,13 @@ export class Session {
         extra = await this.vault.requester(by, message.id);
       else if (message.type === "keyNames")
         extra = await this.vault.keyNames(by);
-      else if (message.type === "recoveryPasskey")
-        extra = await this.vault.recoveryPasskey(
-          by,
-          message.epoch,
-          message.record,
-        );
-      else if (message.type === "pairing")
-        extra = await this.vault.pairing(by, message.id, message.packet);
-      else if (message.type === "invite")
-        await this.vault.invite(by, message.invite, message.offer);
       else if (message.type === "revoke")
         await this.vault.revoke(by, message.id);
       else if (message.type === "rotate")
         await this.vault.rotate(by, message.rotation);
-      else if (message.type === "remove")
-        await this.vault.remove(by, message.device);
-      else extra = { token: await this.vault.loginLink(by) };
+      else if (message.type === "dashboard")
+        extra = { token: await this.vault.loginLink(by) };
+      else extra = await this.vault.manage(by, message);
       this.send({ type: "reply", ref, ok: true, ...extra });
     } catch (error) {
       if (!(error instanceof VaultError)) throw error;

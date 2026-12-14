@@ -8,7 +8,7 @@ import {
 import { photoControls } from "./photo";
 import type CobaltSync from "./main";
 import { connectView } from "./connect";
-import { RecoveryKit, recoveryPasskeySetting } from "./kit";
+import { RecoveryKit, replaceKitSetting, recoveryPasskeySetting } from "./kit";
 import { deviceList } from "./devices";
 
 export class Preferences extends PluginSettingTab {
@@ -118,13 +118,18 @@ export class Preferences extends PluginSettingTab {
       new Setting(el).setName("Recovery and security").setHeading();
       if (p.members.find((m) => m.device === p.c.device)?.role === "owner") {
         const refreshKeys = passkeyList(el, p);
-        this.stopPasskey = recoveryPasskeySetting(el, p, refreshKeys);
+        const stopPasskey = recoveryPasskeySetting(el, p, refreshKeys);
         new Setting(el)
           .setName("Recovery kit")
           .setDesc("Save your key in case you lose access to your devices.")
           .addButton((b) =>
             b.setButtonText("View").onClick(() => new RecoveryKit(p).open()),
           );
+        const stopReplacement = replaceKitSetting(el, p);
+        this.stopPasskey = () => {
+          stopPasskey?.();
+          stopReplacement();
+        };
       }
       this.stopDashboard = dashboardSetting(el, p);
     }
@@ -179,7 +184,7 @@ function passkeyList(el: HTMLElement, host: CobaltSync) {
     const version = ++latest;
     void host.channel
       .request({ type: "keyNames" })
-      .then(({ signIn, recovery }) => {
+      .then(({ signIn, recovery, protected: secured }) => {
         if (!keys.settingEl.isConnected || version !== latest) return;
         if (!Array.isArray(signIn) || !Array.isArray(recovery)) {
           keys.setDesc("Open the dashboard to see your passkeys.");
@@ -187,7 +192,11 @@ function passkeyList(el: HTMLElement, host: CobaltSync) {
         }
         keys.setDesc(
           createFragment((f) => {
-            if (!signIn.length && !recovery.length)
+            if (secured === false)
+              f.createDiv({
+                text: "Anyone using this device can access recovery and approve devices. Add a passkey or authenticator in the dashboard.",
+              });
+            else if (!signIn.length && !recovery.length)
               f.createDiv({ text: "No passkeys added." });
             for (const name of signIn)
               f.createDiv({ text: name + " · Sign-in" });

@@ -2,7 +2,7 @@
 //   an empty server prints a setup link → a fresh vault connects through
 //   settings → the recovery kit appears → the dashboard opens from Obsidian →
 //   a passkey (Chromium's virtual authenticator) and an authenticator app are
-//   added → a phone pairs by matching numbers without a browser → both sync →
+//   added → a phone displays the code and the owner verifies → both sync →
 //   passkey sign-in and passkey approval work → a third device restores with
 //   the recovery key → a removed device stops.
 // Synthetic vaults only; no lab keys are used.
@@ -323,6 +323,43 @@ try {
   await web.waitForSelector(".stats");
   console.log("PASS passkey signs in to the dashboard");
 
+  async function verifyOwner(title) {
+    const dialog = await find(a, ".modal.cobalt-sync-verify-owner");
+    const link = dialog.locator(".cobalt-sync-verify-owner a");
+    const url = await link.getAttribute("href");
+    assert(url.startsWith(base + "/verify#"));
+    await link.evaluate((el) => {
+      el.addEventListener("click", (e) => e.preventDefault(), { once: true });
+      el.click();
+    });
+    await web.goto(url);
+    await web
+      .getByRole("heading", { name: title, exact: true })
+      .waitFor({ timeout: 5000 });
+    assert(!web.url().includes("#"));
+    assert.equal(await a.locator(".cobalt-sync-kit-key").count(), 0);
+    await web.getByRole("button", { name: "Verify with passkey" }).click();
+    await web
+      .getByRole("heading", { name: "Verified", exact: true })
+      .waitFor({ timeout: 7000 });
+    await dialog.bringToFront();
+    await link.waitFor({ state: "detached", timeout: 8000 });
+    console.log("PASS fresh owner verification for " + title);
+  }
+  const ownerSettings = await openSettings(a);
+  await ownerSettings
+    .locator(".cobalt-sync-settings")
+    .getByRole("button", { name: "View", exact: true })
+    .click();
+  await verifyOwner("View recovery kit");
+  const unlocked = await find(a, ".cobalt-sync-kit-key");
+  await unlocked.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await unlocked
+    .locator(".cobalt-sync-kit")
+    .waitFor({ state: "hidden", timeout: 5000 });
+  await plugin(a, (t) => t.app.setting.close());
+  console.log("PASS kit closes on blur");
+
   // The phone still holds the earlier room number and a cancelled ticket.
   await plugin(a, async (t) => {
     const v = t.app.vault;
@@ -528,18 +565,26 @@ try {
   );
   const approveMatching = async (joining) => {
     const issuer = a.locator(".modal.cobalt-sync-invite");
-    const code = await issuer
+    const code = await joining
       .locator(".cobalt-sync-match")
       .innerText({ timeout: 12000 });
     assert.match(code, /^\d{4} \d{4}$/);
-    assert(
-      code ===
-        (await joining
-          .locator(".cobalt-sync-match")
-          .innerText({ timeout: 6000 })),
-      "Pairing numbers differ",
-    );
-    await issuer.getByRole("button", { name: "Match and approve" }).click();
+    const digits = code.replace(" ", "");
+    const input = issuer.locator(".cobalt-sync-pair-code");
+    await input.waitFor({ timeout: 12000 });
+    const approve = issuer.getByRole("button", { name: "Approve device" });
+    assert(await approve.isDisabled());
+    assert.equal(await input.inputValue(), "");
+    assert(!(await issuer.innerText()).includes(code));
+    await input.fill(digits === "00000001" ? "00000002" : "00000001");
+    await approve.click();
+    await issuer.getByText(/That code didn’t match/).waitFor({ timeout: 4000 });
+    assert.equal(await a.locator(".cobalt-sync-verify-owner").count(), 0);
+    assert.equal(await input.inputValue(), "");
+    assert(await joining.locator(".cobalt-sync-match").isVisible());
+    await input.fill(digits);
+    await approve.click();
+    await verifyOwner("Approve a new device");
   };
   await approveMatching(joinModal);
   await until("phone shows who invited it", async () =>
@@ -950,12 +995,28 @@ try {
   const match = await pasted
     .locator(".cobalt-sync-match")
     .innerText({ timeout: 10000 });
-  assert.equal(
+  const keypad = phoneInvite.locator(".cobalt-sync-pair-code");
+  await keypad.waitFor({ timeout: 9000 });
+  assert.equal(await keypad.getAttribute("inputmode"), "numeric");
+  assert.equal(await keypad.getAttribute("type"), "text");
+  assert.equal(await keypad.getAttribute("maxlength"), "8");
+  assert.equal(await keypad.inputValue(), "");
+  assert(!(await phoneInvite.innerText()).includes(match));
+  await keypad.fill("0012345");
+  assert.equal(await keypad.inputValue(), "0012345");
+  assert(
     await phoneInvite
-      .locator(".cobalt-sync-match")
-      .innerText({ timeout: 6000 }),
-    match,
+      .getByRole("button", { name: "Approve device" })
+      .isDisabled(),
   );
+  await keypad.evaluate((input, text) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    input.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, cancelable: true }),
+    );
+  }, match);
+  assert.equal(await keypad.inputValue(), match.replace(" ", ""));
   assert.doesNotMatch(
     await pasted.innerText(),
     /dashboard|browser|passkey|recover|authenticator/i,
@@ -966,7 +1027,7 @@ try {
   await d.keyboard.press("Escape");
   await pasted.waitFor({ state: "hidden" });
   console.log(
-    "PASS phone link paste, reconnect, matching codes without a browser and cancellation",
+    "PASS phone reconnect, numeric keypad, leading zeroes, spaced paste and cancellation",
   );
 
   // A separate person invitation still uses the configured second factor.
@@ -974,6 +1035,7 @@ try {
   const share = a.locator(".modal.cobalt-sync-invite");
   await share.locator("input").fill("Sam");
   await share.getByRole("button", { name: "Create link" }).click();
+  await verifyOwner("Invite someone");
   const sharedLink = await until("person invite ready", () =>
     plugin(a, (t) => t.inviting?.link),
   );
@@ -1112,6 +1174,11 @@ try {
       (await plugin(b, (t) => t.c.epoch === 1)),
   );
   await kit.waitFor();
+  assert.equal(await kit.locator(".cobalt-sync-kit-key").count(), 0);
+  assert.equal(await b.locator(".cobalt-sync-kit-key").count(), 0);
+  await kit.getByRole("button", { name: "View recovery kit" }).click();
+  await verifyOwner("View recovery kit");
+  await kit.locator(".cobalt-sync-kit-key").waitFor({ timeout: 5000 });
   const updatedKey = (
     await kit.locator(".cobalt-sync-kit-key").textContent()
   ).trim();
@@ -1151,10 +1218,7 @@ try {
       .getByText("Return to Obsidian", { exact: false })
       .waitFor({ timeout: 12000 });
   }
-  assert.equal(
-    await kit.getByText("Add recovery passkey").count(),
-    desktopRecovery ? 1 : 0,
-  );
+  assert.equal(await kit.getByText("Add recovery passkey").count(), 0);
   await kit.locator("button.mod-cta").click();
   if (desktopRecovery) {
     const security = await openSettings(a);
@@ -1162,6 +1226,7 @@ try {
       security,
       security.getByRole("button", { name: "Add recovery passkey" }),
     );
+    await verifyOwner("Add a recovery passkey");
     await security
       .getByText(/Recovery passkey saved and verified/)
       .waitFor({ timeout: 10000 });
@@ -1173,7 +1238,7 @@ try {
       "PASS recovery passkey enrolled and verified directly in Settings",
     );
   }
-  await b.locator(".cobalt-sync-kit button.mod-cta").click();
+  await plugin(b, (t) => t.kit.close());
   await plugin(a, (t) =>
     t.app.vault.create("Updated.md", "After removal").then(() => true),
   );
@@ -1332,6 +1397,7 @@ try {
     .locator(".cobalt-sync-remove")
     .getByRole("button", { name: "Remove device", exact: true })
     .click();
+  await verifyOwner("Remove a device");
   await until(
     "settings removal rotates again",
     async () =>
@@ -1351,7 +1417,35 @@ try {
     fullPage: true,
   });
   const thirdRoot = await plugin(a, (t) => t.c.ownerRoot);
+  const beforeReplace = await plugin(a, (t) => t.c.secret);
+  await until("owner has a locked replacement prompt", () =>
+    plugin(a, (t) => !!t.kit),
+  );
+  await plugin(a, (t) => {
+    t.kit.close();
+    t.app.setting.close();
+  });
+  const recoverySettings = await openSettings(a);
+  await recoverySettings
+    .getByRole("button", { name: "Replace", exact: true })
+    .click();
+  const replacement = await find(a, ".modal.cobalt-sync-replace-kit");
+  await replacement
+    .getByRole("button", { name: "Replace key", exact: true })
+    .click();
+  await verifyOwner("Replace recovery key");
+  await until(
+    "verified replacement keeps both owners connected",
+    async () =>
+      (await plugin(
+        a,
+        (t) =>
+          t.c.epoch === 3 && t.members.filter((m) => !m.removed).length === 2,
+      )) && (await plugin(c, (t) => t.c.epoch === 3)),
+  );
+  const fourthRoot = await plugin(a, (t) => t.c.ownerRoot);
   const current = await plugin(a, (t) => t.c.secret);
+  assert(current !== beforeReplace && fourthRoot !== thirdRoot);
   assert(current !== secret && current !== middle);
   // Reproduce an upgrade from the earlier plugin directory and secret ID.
   await plugin(c, (t) => {
@@ -1384,7 +1478,7 @@ try {
       (await plugin(
         reopened.page,
         (t) =>
-          t.c.epoch === 2 && !!t.app.vault.getAbstractFileByPath("Updated.md"),
+          t.c.epoch === 3 && !!t.app.vault.getAbstractFileByPath("Updated.md"),
       )),
   );
   assert(current === (await plugin(reopened.page, (t) => t.c.secret)));
@@ -1442,7 +1536,16 @@ try {
   for (const x of apps) await x.app.close();
   apps.length = 0;
   await stopServer();
-  const secrets = [secret, middle, current, firstRoot, secondRoot, thirdRoot];
+  const secrets = [
+    secret,
+    middle,
+    beforeReplace,
+    current,
+    firstRoot,
+    secondRoot,
+    thirdRoot,
+    fourthRoot,
+  ];
   for (const key of secrets) assert(!log.includes(key));
   for (const dir of [
     data,
