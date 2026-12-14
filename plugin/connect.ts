@@ -89,7 +89,7 @@ export class ConnectModal extends Modal {
   private post = (route: string, body: unknown) =>
     http(this.link.server, route, body);
   async onOpen() {
-    this.modalEl.addClass("cobalt-sync-connect");
+    this.modalEl.addClass("cobalt-sync-ui", "cobalt-sync-connect");
     this.titleEl.setText(`Connect to ${productName}`);
     await this.check();
   }
@@ -335,7 +335,11 @@ export class RestoreModal extends Modal {
     super(app);
   }
   async onOpen() {
-    this.modalEl.addClass("cobalt-sync-connect", "cobalt-sync-restore");
+    this.modalEl.addClass(
+      "cobalt-sync-ui",
+      "cobalt-sync-connect",
+      "cobalt-sync-restore",
+    );
     this.server = this.link?.server ?? "";
     this.source = this.link;
     if (!this.link) return this.file();

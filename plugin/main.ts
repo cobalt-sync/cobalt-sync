@@ -20,19 +20,19 @@ import { SyncChip, sheetHeader } from "./status";
 import { toneOf, icons, Settle, type Tone } from "../shared/status.mjs";
 import { avatar } from "./photo";
 import { Preferences } from "./settings";
-import { Room } from "./editor";
+import type { Room } from "./editor";
 import { Notebooks } from "./notebooks";
 import { Recovery } from "./recovery";
 import { installHistoryPane } from "./timeline";
 import { VaultSync } from "../shared/vault.mjs";
 import { supported } from "../shared/files.mjs";
-import { open, seal } from "../shared/box.mjs";
+import { seedRoom } from "../test/seed-room";
 import { preflight } from "../shared/preflight.mjs";
 
 export default class CobaltSync extends Plugin {
   c!: Config;
   channel!: Channel;
-  room!: Room;
+  room?: Room;
   books!: Notebooks;
   get activeRoom() {
     const path =
@@ -258,46 +258,11 @@ export default class CobaltSync extends Plugin {
       return;
     }
     const preferences = await this.loadData();
-    const checkpoint = "checkpoint.json";
-    let start = c.seed;
-    if (store.has(checkpoint)) {
-      const f = JSON.parse(store.read(checkpoint));
-      const data = open(c, f);
-      if (
-        f.device !== c.device ||
-        data.type !== "checkpoint" ||
-        data.note !== c.note
-      )
-        throw Error("Untrusted local checkpoint");
-      start = data.state;
-    }
-    const saveCheckpoint = () => {
-      const state = seal(c, "change", {
-        type: "checkpoint",
-        note: c.note,
-        state: this.room.snapshot(),
-      });
-      void store.write(checkpoint, JSON.stringify(state));
-    };
-    this.room = new Room(c.note, start, {
-      send: (p) => this.channel?.presence(p),
-      changed: () => this.draw(),
-      error: (r) => this.channel?.stop(r),
-      local: (u) => {
-        try {
-          const frame = this.channel.enqueue({
-            type: "text",
-            at: Date.now(),
-            note: c.note,
-            update: Buffer.from(u).toString("base64"),
-          });
-          this.files.accept(frame);
-          saveCheckpoint();
-        } catch {
-          this.channel.stop("Unable to save the local queue");
-        }
-      },
-    });
+    const fixture =
+      __COBALT_FIXTURES__ && c.note
+        ? seedRoom(this, store, () => this.draw())
+        : undefined;
+    this.room = fixture?.room;
     // Keys of other devices, so stored history verifies before we connect.
     if (store.has("members.json"))
       this.applyRoster(JSON.parse(store.read("members.json")), false);
@@ -329,10 +294,15 @@ export default class CobaltSync extends Plugin {
         this.updateRequest(request);
       },
       change: (p, frame) => {
-        if (p.type === "text" && p.note === c.note) {
+        if (
+          __COBALT_FIXTURES__ &&
+          fixture &&
+          p.type === "text" &&
+          p.note === c.note
+        ) {
           this.files.accept(frame);
-          this.room.apply(Buffer.from(p.update, "base64"));
-          saveCheckpoint();
+          fixture.room.apply(Buffer.from(p.update, "base64"));
+          fixture.saveCheckpoint();
         } else if (
           p.type === "files" ||
           p.type === "piece" ||
@@ -352,7 +322,8 @@ export default class CobaltSync extends Plugin {
       this.channel.stop(
         "Couldn’t save sync data. Check your storage and reopen the vault.",
       );
-    this.room.sharing = preferences?.sharing !== false;
+    this.books.sharing = preferences?.sharing !== false;
+    if (this.room) this.room.sharing = this.books.sharing;
     this.channel.paused = preferences?.paused === true;
     this.status = this.addStatusBarItem();
     this.status.addClass("cobalt-sync-status", "mod-clickable");
@@ -519,13 +490,14 @@ export default class CobaltSync extends Plugin {
     return this.persistPreferences();
   }
   setSharing(value: boolean) {
+    this.books.sharing = value;
     this.books.forEach((room) => (room.sharing = value));
     return this.persistPreferences();
   }
   private async persistPreferences() {
     try {
       await this.saveData({
-        sharing: this.room.sharing,
+        sharing: this.books.sharing,
         paused: this.channel.paused,
       });
     } catch {
@@ -539,7 +511,8 @@ export default class CobaltSync extends Plugin {
     const pending = ch.pending ? " · " + ch.pending + " queued" : "";
     if (ch.paused) return "Paused" + pending;
     if (!ch.online) return "Offline" + pending;
-    if (this.room.awaitingMatch) return "Check local edits · no overwrite";
+    if (this.room?.awaitingMatch ?? false)
+      return "Check local edits · no overwrite";
     if (
       !ch.current ||
       this.files.pending ||
@@ -659,7 +632,7 @@ export default class CobaltSync extends Plugin {
       pending: ch.pending,
       missing: files.missing.size,
       unreadable: [...files.held].filter((p) => !files.missing.has(p)).length,
-      unmatched: this.room.awaitingMatch,
+      unmatched: this.room?.awaitingMatch ?? false,
     });
   }
   private menu(anchor: HTMLElement) {
@@ -696,9 +669,9 @@ export default class CobaltSync extends Plugin {
     );
     menu.addItem((i) =>
       i
-        .setTitle(this.room.sharing ? "Hide my cursor" : "Share my cursor")
+        .setTitle(this.books.sharing ? "Hide my cursor" : "Share my cursor")
         .setIcon("mouse-pointer-2")
-        .onClick(() => this.setSharing(!this.room.sharing)),
+        .onClick(() => this.setSharing(!this.books.sharing)),
     );
     if (!Platform.isMobile)
       menu.addItem((i) =>

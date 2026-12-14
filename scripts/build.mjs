@@ -52,7 +52,7 @@ if (!fixtures && !desktopRecovery) {
 }
 if (
   !fixtures &&
-  /COBALT_SYNC_(FIXTURE|MOBILE_IO)|device\.json|shared\/node-(disk|store)\.mjs/.test(
+  /COBALT_SYNC_(FIXTURE|MOBILE_IO)|device\.json|checkpoint\.json|Field notes\.md|shared\/node-(disk|store)\.mjs/.test(
     code,
   )
 )

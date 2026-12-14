@@ -13,6 +13,7 @@ const device = () => ({
 test("a provisioned device file is fully checked before use", () => {
   assert.equal(checkDevice(device()), "");
   const bad = (patch) => checkDevice({ ...device(), ...patch });
+  assert.match(bad({ note: "../test.md" }), /note path/);
   assert.match(bad({ device: "x" }), /Invalid device/);
   assert.match(bad({ secret: btoa("short") }), /vault key/);
   assert.match(bad({ privateKey: "not a key" }), /device key/);

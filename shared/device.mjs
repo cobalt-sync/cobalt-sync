@@ -1,4 +1,5 @@
 import { validKeyPair, validPublicKey } from "./crypto.mjs";
+import { segment } from "./files.mjs";
 import { validId } from "./wire.mjs";
 import { privateHost, serverAllowed } from "./pairing.mjs";
 
@@ -49,8 +50,11 @@ export function checkDevice(c) {
   if (c.server !== undefined && !serverAllowed(c.server))
     return "Invalid server address";
   // The seeded demo note exists only in lab vaults.
-  if (c.note !== undefined && c.note !== "Field notes.md")
-    return "Unsupported demo note";
+  if (
+    c.note !== undefined &&
+    (typeof c.note !== "string" || !segment(c.note) || !c.note.endsWith(".md"))
+  )
+    return "Invalid note path";
   if (
     c.seed !== undefined &&
     (typeof c.seed !== "string" || !base64.test(c.seed))

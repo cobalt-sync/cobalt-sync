@@ -333,6 +333,40 @@ try {
   const start = phoneSettings.locator(".cobalt-sync-start");
   const scan = start.getByRole("button", { name: "Scan QR code" });
   await scan.waitFor();
+  for (const [theme, color] of [
+    ["dark", "rgb(53, 95, 235)"],
+    ["light", "rgb(34, 84, 207)"],
+  ]) {
+    await phoneSettings.evaluate((theme) => {
+      document.body.removeClass("theme-dark", "theme-light");
+      document.body.addClass("theme-" + theme);
+    }, theme);
+    await scan.evaluate(async (b) => {
+      await new Promise(requestAnimationFrame);
+      await Promise.all(
+        b
+          .getAnimations()
+          .filter((a) => a instanceof CSSTransition)
+          .map((a) => a.finished),
+      );
+    });
+    const actual = await scan.evaluate((b) => {
+      const style = getComputedStyle(b);
+      return [
+        style.backgroundColor,
+        style.color,
+        style.borderRadius,
+        b.clientHeight >= 44,
+        b.scrollWidth <= b.clientWidth,
+      ];
+    });
+    assert.deepEqual(actual, [color, "rgb(255, 255, 255)", "10px", true, true]);
+    await start.screenshot({
+      path: join(lab.dir, "connect-" + theme + ".png"),
+    });
+  }
+  console.log("PASS light and dark mobile actions match dashboard colors");
+
   await start.screenshot({ path: join(evidence, "connect-phone.png") });
   assert(await start.locator("button.mod-cta svg").count());
   await phoneSettings.evaluate(() => {
@@ -548,6 +582,10 @@ try {
       );
     }),
     "The dashboard link should fit on one line at phone width",
+  );
+  assert.equal(
+    await mobileLink.evaluate((a) => getComputedStyle(a).backgroundColor),
+    "rgb(34, 84, 207)",
   );
   await issuerPage.screenshot({ path: join(lab.dir, "mobile-dashboard.png") });
   const mobileBrowser = await browser.newPage();

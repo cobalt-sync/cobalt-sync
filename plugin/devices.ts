@@ -33,7 +33,7 @@ export class InviteModal extends Modal {
     this.known = new Set(host.members.map((m) => m.device));
   }
   onOpen() {
-    this.modalEl.addClass("cobalt-sync-invite");
+    this.modalEl.addClass("cobalt-sync-ui", "cobalt-sync-invite");
     this.titleEl.setText(
       this.kind === "device" ? "Add a device" : "Invite someone",
     );
@@ -312,7 +312,7 @@ class RemoveDevice extends Modal {
   }
   onOpen() {
     const m = this.member;
-    this.modalEl.addClass("cobalt-sync-remove");
+    this.modalEl.addClass("cobalt-sync-ui", "cobalt-sync-remove");
     this.titleEl.setText("Remove " + m.label + "?");
     this.contentEl.createEl("p", {
       text: m.name + " · Added " + new Date(m.added).toLocaleString(),
@@ -359,6 +359,7 @@ export function deviceList(el: HTMLElement, host: CobaltSync) {
     if (!self && owner)
       setting.addButton((b) =>
         b
+          .setClass("cobalt-sync-danger")
           .setButtonText("Remove")
           .onClick(() => new RemoveDevice(host, m).open()),
       );

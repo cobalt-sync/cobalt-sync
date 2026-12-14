@@ -172,7 +172,7 @@ class HistoryPane extends ItemView {
     const identity = path && disk.get(path)?.file;
     const item = identity && history.files.get(identity);
     const version =
-      path === this.host.c.note
+      __COBALT_FIXTURES__ && path === this.host.c.note
         ? history.seeded.length
         : item && [[...item.bodies], [...item.names]];
     const key = JSON.stringify([
@@ -215,7 +215,7 @@ class HistoryPane extends ItemView {
       return;
     }
     const path = file.path,
-      seed = path === this.host.c.note;
+      seed = __COBALT_FIXTURES__ && path === this.host.c.note;
     const label = el.createDiv({
       cls: "th-file",
       attr: { "aria-label": path },

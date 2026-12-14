@@ -14,11 +14,12 @@ type Version = {
 type Session = { room: Room; version: Version };
 
 export class Notebooks {
+  sharing = true;
   private sessions = new Map<string, Session>();
   private watchers = new Set<() => void>();
   constructor(
     private files: VaultSync,
-    private seed: Room,
+    private seed: Room | undefined,
     private send: (p: object) => void,
     private refresh: () => void,
     private fail: (message: string) => void,
@@ -41,7 +42,7 @@ export class Notebooks {
     return this.sessions.get(file)?.room;
   }
   current(path?: string) {
-    if (path === this.seed.note) return this.seed;
+    if (this.seed && path === this.seed.note) return this.seed;
     const row = path && this.files.disk.get(path);
     return row ? this.get(row.file) : undefined;
   }
@@ -49,7 +50,7 @@ export class Notebooks {
     return Room.extension((path) => this.resolve(path), this.watchers);
   }
   resolve(path: string) {
-    if (path === this.seed.note) return this.seed;
+    if (this.seed && path === this.seed.note) return this.seed;
     const row = this.files.disk.get(path);
     if (!row || !this.files.history.collaborative(row)) return;
     const existing = this.sessions.get(row.file);
@@ -85,7 +86,7 @@ export class Notebooks {
         }),
       };
       this.sessions.set(row.file, entry);
-      entry.room.sharing = this.seed.sharing;
+      entry.room.sharing = this.sharing;
       this.files.pending = true;
       return entry.room;
     } catch {
@@ -95,7 +96,7 @@ export class Notebooks {
   }
   tick() {
     for (const refresh of this.watchers) refresh();
-    this.seed.tick();
+    this.seed?.tick();
     for (const [file, { room }] of this.sessions) {
       if (room.views.size) room.tick();
       else {
@@ -107,7 +108,7 @@ export class Notebooks {
     }
   }
   forEach(run: (room: Room) => void) {
-    run(this.seed);
+    if (this.seed) run(this.seed);
     for (const { room } of this.sessions.values()) run(room);
   }
   close() {

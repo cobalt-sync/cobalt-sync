@@ -33,7 +33,7 @@ export class Preferences extends PluginSettingTab {
       el = this.containerEl;
     this.last = "";
     el.empty();
-    el.addClass("cobalt-sync-settings");
+    el.addClass("cobalt-sync-ui", "cobalt-sync-settings");
     if (!p.setUp) {
       this.stopScan = connectView(
         el,
@@ -83,7 +83,7 @@ export class Preferences extends PluginSettingTab {
       .setName("Share my cursor and selection")
       .setDesc("Others can still see when you’re here.")
       .addToggle((t) =>
-        t.setValue(p.room.sharing).onChange((v) => p.setSharing(v)),
+        t.setValue(p.books.sharing).onChange((v) => p.setSharing(v)),
       );
     new Setting(el)
       .setName("File history")

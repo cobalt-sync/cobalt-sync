@@ -12,7 +12,7 @@ export class Recovery extends Modal {
   }
   onOpen() {
     this.setTitle("File history");
-    this.modalEl.addClass("cobalt-sync-history");
+    this.modalEl.addClass("cobalt-sync-ui", "cobalt-sync-history");
     const el = this.contentEl;
     el.empty();
     el.createDiv({

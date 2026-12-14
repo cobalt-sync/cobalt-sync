@@ -56,12 +56,6 @@ export function saveEpoch(plugin: Plugin, c: Config) {
   if (loadDevice(plugin) !== value)
     throw Error("Could not save the updated vault key");
 }
-/** Real vaults have no seeded demo note; give the demo room nothing to match. */
-function normalize(c: Config) {
-  c.note ??= "";
-  c.seed ??= "AAA="; // an empty Yjs document
-}
-
 export async function boot(plugin: Plugin): Promise<Booted | string> {
   const adapter = plugin.app.vault.adapter;
   const desktop = adapter instanceof FileSystemAdapter;
@@ -82,7 +76,8 @@ export async function boot(plugin: Plugin): Promise<Booted | string> {
   } else return notSetUp;
   const problem = checkDevice(c);
   if (problem) return problem;
-  normalize(c);
+  if (!__COBALT_FIXTURES__ && (c.note !== undefined || c.seed !== undefined))
+    return "Invalid device configuration";
   // Move the encrypted archive and unsent edits together on the first upgrade.
   // Refuse to choose a winner if someone has already created two archives.
   if (saved && (await adapter.exists(oldState))) {

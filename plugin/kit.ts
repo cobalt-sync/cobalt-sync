@@ -24,7 +24,7 @@ export class RecoveryKit extends Modal {
     }
     const key = recoveryKey(c.ownerRoot);
     const server = c.server ?? "";
-    this.modalEl.addClass("cobalt-sync-kit");
+    this.modalEl.addClass("cobalt-sync-ui", "cobalt-sync-kit");
     this.titleEl.setText(
       this.replaced
         ? `Save a new ${productName} recovery kit`
