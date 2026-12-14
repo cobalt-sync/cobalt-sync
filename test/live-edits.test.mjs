@@ -109,6 +109,60 @@ test("restart before the deadline recovers only the latest encrypted edit, exact
   assert.equal(a.get(path), b.get(path));
 });
 
+test("restart during autosave does not import a local live edit a second time", async (t) => {
+  const { a, b, serverFrames } = await setup(t);
+  const left = editor(t, a);
+  left.type("1");
+  left.batch.flush();
+  left.type("2");
+  left.batch.flush();
+  // Obsidian saved the editor before Cobalt checkpointed its file watcher.
+  a.put(path, "original\r\n12");
+  const right = editor(t, b);
+  right.body.insert(0, "other ");
+  right.batch.flush();
+  a.files = a.start();
+  // The remote branch arrives before the first scan of the saved bytes.
+  for (const f of serverFrames) a.files.accept(f);
+  await a.push();
+  await b.pull();
+  assert.equal(a.get(path), "other original\r\n12");
+  assert.equal(b.get(path), a.get(path));
+  assert.equal(serverFrames.length, 4);
+  await a.push();
+  assert.equal(serverFrames.length, 4);
+});
+
+test("an intermediate autosave after restart preserves the later editor batch", async (t) => {
+  const { a, b, serverFrames } = await setup(t);
+  const left = editor(t, a);
+  left.type("first");
+  left.batch.flush();
+  a.put(path, "original\r\nfirst");
+  left.type(" second");
+  left.batch.flush();
+  a.files = a.start();
+  await a.push();
+  await b.pull();
+  assert.equal(a.get(path), "original\r\nfirst second");
+  assert.equal(b.get(path), a.get(path));
+  assert.equal(serverFrames.length, 3);
+});
+
+test("a new external save after restart is still captured", async (t) => {
+  const { a, b, serverFrames } = await setup(t);
+  const left = editor(t, a);
+  left.type("suffix");
+  left.batch.flush();
+  a.put(path, "prefix original\r\n");
+  a.files = a.start();
+  await a.push();
+  await b.pull();
+  assert.equal(a.get(path), "prefix original\r\nsuffix");
+  assert.equal(b.get(path), a.get(path));
+  assert.equal(serverFrames.length, 3);
+});
+
 test("another device and modified ciphertext cannot promote a local draft", async (t) => {
   const { a, b, serverFrames } = await setup(t);
   editor(t, a).type("test");

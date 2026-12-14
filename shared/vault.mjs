@@ -165,6 +165,27 @@ export class VaultSync {
     versions.set(hash, row);
     if (versions.size > 128) versions.delete(versions.keys().next().value);
   }
+  // After a restart the in-memory autosave list is gone. Only adopt an
+  // exact save from this device's live edits based on the checkpointed row.
+  savedEdit(row, hash) {
+    const base = parents(row).sort();
+    for (const head of this.history.files.get(row.file).bodies) {
+      let rev = this.history.revisions.get(head);
+      let match;
+      while (rev?.patch && !rev.imported && rev.device === this.c.device) {
+        if (!match && rev.hash === hash) match = rev.id;
+        if (
+          rev.parents.length === base.length &&
+          rev.parents.every((id, i) => id === base[i])
+        ) {
+          if (match) return match;
+          break;
+        }
+        if (rev.parents.length !== 1 || base.includes(rev.id)) break;
+        rev = this.history.revisions.get(rev.parent);
+      }
+    }
+  }
   setPhoto(pixels) {
     if (!validPhoto(pixels)) throw Error("Invalid thumbnail");
     const current = this.history.profiles.get(this.c.device);
@@ -287,6 +308,13 @@ export class VaultSync {
         continue;
       }
       if (row && this.hash(row) === hash) continue;
+      const saved = row && this.savedEdit(row, hash);
+      if (saved) {
+        this.disk.set(path, { ...row, body: saved, others: undefined });
+        adopted = true;
+        this.pending = true;
+        continue;
+      }
       // An interrupted run may have installed the correct bytes but missed
       // the projection checkpoint. Adopt that verified version once.
       if (this.history.files.size) {
