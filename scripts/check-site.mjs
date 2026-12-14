@@ -41,11 +41,12 @@ try {
     .map(Number);
   // The shackle tips lie on 2x + 3y = 186 (left) and 238 (right).
   assert(
-    logo[0].includes("M12 54V29") &&
-      logo[0].includes("V34L47 48V28") &&
+    logo[0].includes("M10 55.3333V29") &&
+      logo[0].includes("70 29V32.6667L47 48V28") &&
       logo[0].includes("33 28V40Z"),
   );
   const gap = 47 - x1;
+  assert.deepEqual([x0, x3], [10, 70]);
   assert.equal(x1 - x0, x3 - x2);
   assert.equal(x1, 40);
   assert.equal(x1, x2);
