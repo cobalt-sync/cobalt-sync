@@ -1,0 +1,9 @@
+{
+  "id": "cobalt-sync",
+  "name": "Cobalt Sync",
+  "version": "0.1.0",
+  "minAppVersion": "1.13.0",
+  "description": "Sync your vault across devices and edit notes together with end-to-end encryption on your own server. Use a test vault during the alpha.",
+  "author": "Cobalt",
+  "isDesktopOnly": false
+}

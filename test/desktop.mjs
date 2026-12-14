@@ -67,7 +67,7 @@ async function shot(p, file, selector) {
 }
 try {
   server = docker ? await docker.start() : await startSyncServer(options);
-  const clients = lab.prepare(server.port);
+  const clients = lab.prepare(server.port, { fixtures: true });
   for (const client of clients.slice(0, 2)) apps.push(await launch(client));
   let [a, b] = apps.map((a) => a.page);
   await until("both editors attached and server online", () => both(a, b));

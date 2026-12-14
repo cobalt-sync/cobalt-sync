@@ -8,6 +8,7 @@ FROM ${NODE_IMAGE}
 WORKDIR /app
 ENV NODE_ENV=production CONTAINER=1
 COPY --from=dependencies /app/node_modules ./node_modules
+COPY LICENSE ./shared/LICENSE
 COPY server/ ./server/
 COPY shared/wire.mjs shared/crypto.mjs shared/pairing.mjs shared/product.mjs shared/rotation.mjs shared/scan.mjs shared/recovery.mjs ./shared/
 # `docker exec cobalt-sync cobalt-sync setup|login|status`

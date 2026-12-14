@@ -64,7 +64,7 @@ export function setup(count = 2) {
     dir,
     roster,
     serverDir,
-    prepare(port) {
+    prepare(port, { fixtures = false } = {}) {
       return devices.map((d, i) => {
         const home = join(dir, "client-" + i);
         const profile = join(home, "profile");
@@ -77,7 +77,10 @@ export function setup(count = 2) {
         const plugin = join(obs, "plugins", productId);
         mkdirSync(plugin, { recursive: true });
         for (const file of ["main.js", "styles.css", "manifest.json"])
-          copyFileSync(resolve("dist", file), join(plugin, file));
+          copyFileSync(
+            resolve(fixtures ? ".lab/plugin" : "dist", file),
+            join(plugin, file),
+          );
         const writer = join(obs, "plugins", "field-study");
         mkdirSync(writer, { recursive: true });
         copyFileSync(
@@ -93,10 +96,7 @@ export function setup(count = 2) {
           author: "Test fixture",
           isDesktopOnly: true,
         });
-        save(join(obs, "community-plugins.json"), [
-          productId,
-          "field-study",
-        ]);
+        save(join(obs, "community-plugins.json"), [productId, "field-study"]);
         save(join(obs, "app.json"), {
           livePreview: true,
           showInlineTitle: true,

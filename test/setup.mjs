@@ -12,6 +12,7 @@ import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import {
   mkdirSync,
+  writeFileSync,
   mkdtempSync,
   readFileSync,
   renameSync,
@@ -154,9 +155,13 @@ try {
 
   // 2. A fresh desktop Obsidian with Cobalt Sync installed but not connected.
   const [deskClient, phoneClient, restoreClient] = lab.prepare(port);
-  const desk = await launch(deskClient, true, {
-    env: { COBALT_SYNC_FIXTURE: "" },
-  });
+  // Neither the launcher environment nor a stray test file may enroll a release build.
+  writeFileSync(
+    join(deskClient.root, ".obsidian/plugins/cobalt-sync/device.json"),
+    "{}",
+    { flag: "wx" },
+  );
+  const desk = await launch(deskClient, true);
   apps.push(desk);
   const a = desk.page;
   await until("unconnected vault shows Connect in the status bar", () =>

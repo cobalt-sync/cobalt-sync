@@ -11,14 +11,15 @@
     "test": "node --test test/*.test.mjs",
     "test:conflicts": "node --test test/*.conflict.test.mjs",
     "test:schedules": "node --test test/schedules.conflict.test.mjs",
-    "lab": "npm run build && node scripts/lab.mjs",
-    "lab:docker": "npm run build && node scripts/lab.mjs --docker",
-    "lab:iphone": "npm run build && node scripts/iphone.mjs",
-    "e2e": "npm run build && node test/desktop.mjs",
+    "lab": "npm run build:fixtures && node scripts/lab.mjs",
+    "lab:docker": "npm run build:fixtures && node scripts/lab.mjs --docker",
+    "lab:iphone": "npm run build:fixtures && node scripts/iphone.mjs",
+    "e2e": "npm run build:fixtures && node test/desktop.mjs",
     "e2e:phone": "npm run build && node test/phone.mjs",
-    "e2e:mobile": "npm run build && node test/mobile.mjs",
+    "e2e:mobile": "npm run build:fixtures && node test/mobile.mjs",
     "e2e:setup": "npm run build && node test/setup.mjs",
-    "e2e:docker": "npm run build && node test/desktop.mjs --docker"
+    "e2e:docker": "npm run build:fixtures && node test/desktop.mjs --docker",
+    "build:fixtures": "tsc --noEmit && node scripts/build.mjs --fixtures"
   },
   "dependencies": {
     "@noble/ciphers": "2.4.0",

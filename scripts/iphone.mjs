@@ -55,13 +55,13 @@ const server = await startSyncServer({
   dir: lab.serverDir,
   port,
 });
-const [mac, phone] = lab.prepare(port);
+const [mac, phone] = lab.prepare(port, { fixtures: true });
 
 // The phone vault: plugin, device identity, seeded note. Nothing else.
 const plugin = join(vault, ".obsidian/plugins", productId);
 mkdirSync(plugin, { recursive: true });
 for (const f of ["main.js", "manifest.json", "styles.css"])
-  copyFileSync(resolve("dist", f), join(plugin, f));
+  copyFileSync(resolve(".lab/plugin", f), join(plugin, f));
 const device = JSON.parse(readFileSync(phone.config, "utf8"));
 delete device.root;
 device.relay = url;

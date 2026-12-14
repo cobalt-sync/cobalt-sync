@@ -1,29 +1,69 @@
 import { build } from "esbuild";
 import { productId, productName } from "../shared/product.mjs";
-import { copyFile, readFile, writeFile } from "node:fs/promises";
-// One bundle for desktop and mobile. Node modules are only required lazily on
-// the desktop path, so they stay external and never load on a phone.
-await build({
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+const fixtures = process.argv.includes("--fixtures");
+const out = fixtures ? ".lab/plugin" : "dist";
+const manifest = JSON.parse(await readFile("manifest.json", "utf8"));
+const pkg = JSON.parse(await readFile("package.json", "utf8"));
+if (manifest.id !== productId || manifest.name !== productName)
+  throw Error(
+    "Run node scripts/product-docs.mjs to refresh the plugin identity.",
+  );
+if (
+  manifest.version !== pkg.version ||
+  !/^\d+\.\d+\.\d+$/.test(manifest.version)
+)
+  throw Error("Use the same x.y.z version in package.json and manifest.json.");
+
+const result = await build({
   entryPoints: ["plugin/main.ts"],
-  outfile: "dist/main.js",
   bundle: true,
-  // Keep the bundled QR decoder's Apache license with the mobile plugin.
-  footer: {
-    js:
-      "/* jsQR\n" +
-      (await readFile("node_modules/jsqr/LICENSE", "utf8")) +
-      "\n*/",
-  },
   format: "cjs",
   platform: "browser",
   target: "es2022",
   inject: ["plugin/buffer-shim.ts"],
   external: ["obsidian", "electron", "@codemirror/*", "fs", "path", "node:*"],
+  define: { __COBALT_FIXTURES__: String(fixtures) },
+  minifySyntax: true, // Drop the disabled fixture branches without renaming symbols.
+  metafile: true,
+  write: false,
 });
-const manifest = JSON.parse(await readFile("plugin/manifest.json", "utf8"));
-await writeFile(
-  "dist/manifest.json",
-  JSON.stringify({ ...manifest, id: productId, name: productName }, null, 2) +
-    "\n",
-);
-await copyFile("plugin/styles.css", "dist/styles.css");
+
+const code = result.outputFiles[0].text;
+if (
+  !fixtures &&
+  /COBALT_SYNC_(FIXTURE|MOBILE_IO)|device\.json|shared\/node-(disk|store)\.mjs/.test(
+    code,
+  )
+)
+  throw Error("Test device provisioning leaked into the release bundle.");
+
+// Obsidian only installs three files. Keep notices with the code they cover.
+const packages = new Set();
+for (const path of Object.keys(result.metafile.inputs)) {
+  const folder = path.match(/^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+/);
+  if (folder) packages.add(folder[0]);
+}
+const notices = [
+  productName + " (plugin and shared code) — Apache-2.0",
+  await readFile("LICENSE", "utf8"),
+];
+for (const dir of [...packages].sort()) {
+  const { name, version, license } = JSON.parse(
+    await readFile(join(dir, "package.json"), "utf8"),
+  );
+  notices.push(
+    name + " " + version + " (" + license + ")",
+    await readFile(join(dir, "LICENSE"), "utf8"),
+  );
+}
+const licenses = notices
+  .join("\n\n")
+  .replaceAll("*/", "* /")
+  .replaceAll("\r\n", "\n");
+await mkdir(out, { recursive: true });
+await writeFile(join(out, "main.js"), code + "\n/*!\n" + licenses + "\n*/\n");
+await copyFile("manifest.json", join(out, "manifest.json"));
+await copyFile("plugin/styles.css", join(out, "styles.css"));

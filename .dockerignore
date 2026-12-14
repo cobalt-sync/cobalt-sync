@@ -1,5 +1,7 @@
 **
 !Dockerfile
+!LICENSE
+!server/LICENSE
 !package.json
 !package-lock.json
 !server/

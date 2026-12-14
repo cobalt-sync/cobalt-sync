@@ -70,7 +70,7 @@ function walk(dir) {
   });
 }
 
-// Provision the phone like a real device: device.json beside the plugin.
+// Provision the synthetic phone with a fixture: device.json beside the plugin.
 function provision(client) {
   const dest = join(client.root, ".obsidian/plugins/cobalt-sync/device.json");
   if (!existsSync(dest))
@@ -110,7 +110,7 @@ try {
     roster: lab.roster,
     dir: lab.serverDir,
   });
-  const [desk, mobile] = lab.prepare(server.port);
+  const [desk, mobile] = lab.prepare(server.port, { fixtures: true });
   const deskApp = await launch(desk);
   apps.push(deskApp);
   const a = deskApp.page;
