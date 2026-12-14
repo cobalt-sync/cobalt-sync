@@ -1,14 +1,21 @@
-import { recoveryText, protectRoot } from "../shared/recovery.mjs";
+import { http } from "./connect";
+import { recoveryState } from "../shared/join.mjs";
+import {
+  recoveryText,
+  protectRoot,
+  unlockRoot,
+  passkeyLookup,
+} from "../shared/recovery.mjs";
 import { localPasskey } from "./recovery-passkey";
 import { productId, productName } from "../shared/product.mjs";
-import { Modal, Platform } from "obsidian";
+import { Modal, Platform, Setting } from "obsidian";
 import { recoveryKey } from "../shared/pairing.mjs";
 import type CobaltSync from "./main";
 
 // The recovery kit: the owner recovery key written for people, plus where it lives.
 // With every device gone, this and the server restore the vault.
 export class RecoveryKit extends Modal {
-  private abort = new AbortController();
+  private stopPasskey?: () => void;
   constructor(
     private host: CobaltSync,
     private first = false,
@@ -105,55 +112,7 @@ export class RecoveryKit extends Modal {
       const print = row.createEl("button", { text: "Print" });
       print.onclick = () => printKit(key, server);
     }
-    if (localPasskey && Platform.isDesktopApp) {
-      const pass = contentEl.createEl("button", {
-        text: "Add recovery passkey",
-      });
-      contentEl.createEl("p", {
-        cls: "setting-item-description",
-        text: "Optional on desktop. Use a compatible browser or security key. Set up each spare separately after every device removal. Keep the text kit too.",
-      });
-      pass.onclick = async () => {
-        if (!localPasskey) return;
-        pass.disabled = true;
-        message.setText("Continue in your browser on this computer.");
-        const epoch = c.epoch ?? 0;
-        try {
-          const { credential, secret } = await localPasskey({
-            space: c.space,
-            epoch,
-            ids: [],
-            open: (url: string) => window.open(url),
-            signal: this.abort.signal,
-          });
-          try {
-            if (
-              this.abort.signal.aborted ||
-              !c.ownerRoot ||
-              recoveryKey(c.ownerRoot) !== key
-            )
-              throw Error("Open the latest recovery kit.");
-            const record = protectRoot(c, credential, secret);
-            const result = await this.host.channel.request({
-              type: "recoveryPasskey",
-              epoch,
-              record,
-            });
-            if (!result.ok)
-              throw Error(result.error ?? "Couldn’t save this passkey.");
-            message.setText(
-              "Recovery passkey saved. You can use it from a dashboard QR code on desktop.",
-            );
-          } finally {
-            secret.fill(0);
-          }
-        } catch (e) {
-          message.setText((e as Error).message);
-        } finally {
-          pass.disabled = false;
-        }
-      };
-    }
+    this.stopPasskey = recoveryPasskeySetting(contentEl, this.host);
     const done = row.createEl("button", {
       cls: "mod-cta",
       text: this.first ? "I’ve saved it" : "Done",
@@ -161,7 +120,7 @@ export class RecoveryKit extends Modal {
     done.onclick = () => this.close();
   }
   onClose() {
-    this.abort.abort();
+    this.stopPasskey?.();
     this.contentEl.empty();
   }
 }
@@ -196,4 +155,112 @@ function printKit(key: string, server: string) {
   frame.contentWindow!.focus();
   frame.contentWindow!.print();
   window.setTimeout(() => frame.remove(), 1000);
+}
+
+// Enrollment belongs to the vault. Neither the dashboard nor the sync server
+// runs the browser code that gets the passkey secret.
+export function recoveryPasskeySetting(
+  el: HTMLElement,
+  host: CobaltSync,
+  refresh?: () => void,
+) {
+  if (!localPasskey || !Platform.isDesktopApp || !host.c.ownerRoot) return;
+  const setting = new Setting(el).setName("Recovery passkey");
+  const hint =
+    "Unlock this vault on another computer with a passkey or security key. Keep your text kit too.";
+  setting.setDesc(hint);
+  let pending: AbortController | undefined;
+  setting.addButton((b) =>
+    b.setButtonText("Add recovery passkey").onClick(async () => {
+      if (pending) {
+        pending.abort();
+        pending = undefined;
+        setting.setDesc(hint);
+        b.setButtonText("Add recovery passkey");
+        return;
+      }
+      const request = (pending = new AbortController());
+      b.setButtonText("Cancel");
+      setting.setDesc("Continue in your browser on this computer.");
+      try {
+        const direct = await enroll(host, request.signal, (url) =>
+          el.win.open(url),
+        );
+        if (!request.signal.aborted) {
+          refresh?.();
+          setting.setDesc(
+            direct
+              ? "Recovery passkey saved and verified. Choose Use recovery passkey on another computer."
+              : "Recovery passkey saved. On another computer, open Add a device in your dashboard.",
+          );
+        }
+      } catch (e) {
+        if (!request.signal.aborted) setting.setDesc((e as Error).message);
+      } finally {
+        if (pending === request) {
+          pending = undefined;
+          b.setButtonText("Add recovery passkey");
+        }
+      }
+    }),
+  );
+  return () => pending?.abort();
+}
+
+async function enroll(
+  host: CobaltSync,
+  signal: AbortSignal,
+  open: (url: string) => void,
+) {
+  const { space, server, ownerRoot, epoch = 0 } = host.c;
+  if (!localPasskey || !server || !ownerRoot)
+    throw Error("Connect an owner device first.");
+  const current = () => {
+    if (
+      signal.aborted ||
+      host.c.space !== space ||
+      host.c.server !== server ||
+      (host.c.epoch ?? 0) !== epoch ||
+      host.c.ownerRoot !== ownerRoot
+    )
+      throw Error("Your vault changed. Open the latest recovery kit.");
+  };
+  const { credential, secret } = await localPasskey({
+    space,
+    epoch,
+    open,
+    signal,
+  });
+  try {
+    current();
+    const source = { space, server, epoch };
+    const lookup = passkeyLookup(source, credential, secret);
+    const record = protectRoot({ ...source, ownerRoot }, credential, secret);
+    const result = await host.channel.request({
+      type: "recoveryPasskey",
+      epoch,
+      record: { ...record, lookup },
+    });
+    current();
+    if (!result.ok) throw Error(result.error ?? "Couldn’t save this passkey.");
+    if (!result.directRecovery) return false; // Older servers require a dashboard link.
+    const saved = await recoveryState(
+      server,
+      (route: string, body: unknown) => http(server, route, body),
+      source,
+      lookup,
+    );
+    current();
+    const wrap = saved.wraps?.[0];
+    if (
+      saved.wraps?.length !== 1 ||
+      !wrap ||
+      wrap.credential !== credential ||
+      unlockRoot(source, wrap, secret) !== recoveryKey(ownerRoot)
+    )
+      throw Error("Couldn’t verify the saved passkey. Keep your text kit.");
+    return true;
+  } finally {
+    secret.fill(0);
+  }
 }

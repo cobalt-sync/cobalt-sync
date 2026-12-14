@@ -207,8 +207,13 @@ export default class CobaltSync extends Plugin {
       this.finishConnect(config, link.kind === "setup"),
     ).open();
   }
-  openRestore() {
-    new RestoreModal(this.app, (config) => this.finishConnect(config)).open();
+  openRestore(direct = false) {
+    new RestoreModal(
+      this.app,
+      (config) => this.finishConnect(config),
+      undefined,
+      direct,
+    ).open();
   }
   private async finishConnect(config: Joined, first = false) {
     if (this.setUp) throw Error("This vault is already connected.");

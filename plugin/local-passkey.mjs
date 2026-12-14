@@ -1,6 +1,7 @@
 // Desktop only. The browser must never run server-provided code with PRF access.
 // The loopback origin is unique to this vault. A random URL fragment protects
 // the one-shot, encrypted response to the plugin, even from another browser tab.
+import { createServer } from "node:http";
 import { randomBytes, decrypt, sha256Hex } from "../shared/crypto.mjs";
 import { credentialOK } from "../shared/recovery.mjs";
 import { validId } from "../shared/wire.mjs";
@@ -13,8 +14,8 @@ function page(nonce, options) {
 <title>${productName} recovery</title>
 <style nonce="${nonce}">body{font:17px/1.6 system-ui;max-width:26rem;margin:12vh auto;padding:1rem;color:#17233e;background:#fafaff}h1{line-height:1.2;font-size:1.75rem}button{background:#224ed8;color:white;border:0;border-radius:9px;font:inherit;padding:.55em 1em}button:disabled{opacity:.55}</style>
 <main><strong>${productName} · On this computer</strong>
-<h1>${options.ids.length ? "Unlock your recovery kit" : "Create a recovery passkey"}</h1>
-<p id="message">${options.ids.length ? "Use a recovery passkey you saved in Obsidian." : "Your browser may ask you twice. Save a passkey, then use it to confirm recovery works."}</p>
+<h1>${!options.enroll ? "Unlock your vault" : "Create a recovery passkey"}</h1>
+<p id="message">${!options.enroll ? "Use a recovery passkey you saved in Obsidian." : "Your browser may ask you twice. Save a passkey, then use it to confirm recovery works."}</p>
 <button id="go">Continue</button></main>
 <script nonce="${nonce}">
 const settings=${JSON.stringify(options)};
@@ -29,11 +30,11 @@ go.onclick=async()=>{
  try{
   const key=await crypto.subtle.importKey("raw",bytes(secret),"AES-GCM",false,["encrypt"]);
   let ids=settings.ids.map(bytes);
-  if(!ids.length){
+  if(settings.enroll){
    const registered=await navigator.credentials.create({publicKey:{
     rp:{name:"${productName} recovery"},user:{id:random(32),name:"Vault "+settings.name,displayName:"Vault "+settings.name},
     challenge:random(32),pubKeyCredParams:[-7,-257].map(alg=>({type:"public-key",alg})),
-    authenticatorSelection:{userVerification:"required",residentKey:"preferred"},timeout:60000,extensions:{prf:{}}
+    authenticatorSelection:{userVerification:"required",residentKey:"required"},timeout:60000,extensions:{prf:{}}
    }});
    if(!registered?.getClientExtensionResults().prf?.enabled)throw Error("unsupported");
    ids=[registered.rawId];
@@ -44,8 +45,13 @@ go.onclick=async()=>{
   }});
   const output=c?.getClientExtensionResults().prf?.results?.first;
   if(output?.byteLength!==32)throw Error("unsupported");
-  const iv=random(12), encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:c.rawId},key,output);
-  new Uint8Array(output).fill(0);
+  const iv=random(12);
+  let encrypted;
+  try {
+   if(!(new Uint8Array(c.response.authenticatorData)[32] & 4) ||
+      (ids.length && !ids.some(id=>encode(id)===encode(c.rawId))))throw Error("unverified");
+   encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:c.rawId},key,output);
+  } finally { new Uint8Array(output).fill(0); }
   const result=await fetch("/complete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:encode(c.rawId),iv:encode(iv),box:encode(encrypted)})});
   if(!result.ok)throw Error("expired");
   statusText.textContent="Return to Obsidian to finish. You can close this tab.";go.remove();
@@ -57,13 +63,25 @@ go.onclick=async()=>{
 </script>`;
 }
 
-/** @param {{space:string,epoch?:number,ids?:string[],open:(url:string)=>void,signal:AbortSignal}} options
+/** @param {{space:string,epoch?:number,ids?:string[],discover?:boolean,open:(url:string)=>void,signal:AbortSignal}} options
  * @returns {Promise<{credential:string,secret:Uint8Array}>} */
-export function localPasskey({ space, epoch = 0, ids = [], open, signal }) {
-  if (!validId(space) || ids.length > 12 || !ids.every(credentialOK))
+export function localPasskey({
+  space,
+  epoch = 0,
+  ids = [],
+  discover = false,
+  open,
+  signal,
+}) {
+  if (
+    !validId(space) ||
+    !Number.isSafeInteger(epoch) ||
+    epoch < 0 ||
+    (discover && ids.length) ||
+    ids.length > 12 ||
+    !ids.every(credentialOK)
+  )
     throw Error("Invalid recovery options.");
-  // Keep Node APIs off the mobile execution path.
-  const { createServer } = require("node:http");
   const host = "cobalt-" + space + ".localhost",
     key = randomBytes(32),
     nonce = b64(randomBytes(16));
@@ -92,7 +110,14 @@ export function localPasskey({ space, epoch = 0, ids = [], open, signal }) {
       if (finished || "http://" + req.headers.host !== origin) return deny();
       if (req.method === "GET" && req.url === "/") {
         res.setHeader("Content-Type", "text/html; charset=utf-8");
-        return res.end(page(nonce, { ids, salt, name: space.slice(0, 8) }));
+        return res.end(
+          page(nonce, {
+            ids,
+            enroll: !discover && !ids.length,
+            salt,
+            name: space.slice(0, 8),
+          }),
+        );
       }
       if (
         req.method !== "POST" ||

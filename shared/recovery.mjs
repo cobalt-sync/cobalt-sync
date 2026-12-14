@@ -109,6 +109,24 @@ function wrappingKey(secret, info) {
   if (secret?.length !== 32) throw Error("This passkey can’t unlock recovery.");
   return hkdf(secret, Buffer.from("cobalt/pq2/passkey-wrap"), info, 32);
 }
+// This locates one envelope without a dashboard session. It is independent
+// of the wrapping key and never substitutes for the owner proof.
+export function passkeyLookup(c, credential, secret) {
+  if (!credentialOK(credential) || secret?.length !== 32)
+    throw Error("Invalid recovery passkey.");
+  const lookup = hkdf(
+    secret,
+    Buffer.from("cobalt/pq2/passkey-lookup"),
+    context(c, credential),
+    32,
+  );
+  try {
+    return lookup.toString("hex");
+  } finally {
+    lookup.fill(0);
+  }
+}
+
 export function protectRoot(c, credential, secret) {
   if (!credentialOK(credential) || !c.ownerRoot)
     throw Error("A recovery passkey requires an owner.");

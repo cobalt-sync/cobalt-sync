@@ -7,7 +7,7 @@ import {
   unlockScan,
   enrollment,
 } from "./scan.mjs";
-import { id, signature } from "./wire.mjs";
+import { id, signature, validId } from "./wire.mjs";
 import {
   parseLink,
   socketUrl,
@@ -180,8 +180,14 @@ export async function join(
 
 /** @param {string} server @param {Function} http
  * @param {{server?:string, ticket?:string, until?:number, space?:string, epoch?:number}} [source]
- * @returns {Promise<{space:string,epoch:number,wraps?:{credential:string,box:string}[], approvers?:string[]}>} */
-export async function recoveryState(server, http, source = undefined) {
+ * @param {string | true} [passkey] Probe support with true or supply a derived lookup.
+ * @returns {Promise<{space:string,epoch:number,directRecovery?:boolean,wraps?:{credential:string,box:string}[], approvers?:string[]}>} */
+export async function recoveryState(
+  server,
+  http,
+  source = undefined,
+  passkey = undefined,
+) {
   if (source?.server && source.server !== origin(server))
     throw Error("This kit belongs to another server.");
   if (source?.ticket && Date.now() >= source.until)
@@ -189,8 +195,18 @@ export async function recoveryState(server, http, source = undefined) {
   const state = await call(
     http,
     "/v1/vault",
-    source?.ticket ? { ticket: source.ticket } : {},
+    source?.ticket
+      ? { ticket: source.ticket }
+      : passkey === true
+        ? { passkey }
+        : { lookup: passkey },
   );
+  if (
+    !validId(state.space) ||
+    !Number.isSafeInteger(state.epoch ?? 0) ||
+    (state.epoch ?? 0) < 0
+  )
+    throw Error("Invalid vault details.");
   if (
     source?.space &&
     (state.space !== source.space || (state.epoch ?? 0) !== source.epoch)

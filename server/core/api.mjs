@@ -97,6 +97,7 @@ export function api({
   const allowTicket = limiter();
   const allowDeviceRequests = limiter(90);
   const allowRecovery = limiter(8);
+  const allowLookup = limiter(12);
   // Where devices should connect. Behind a TLS proxy without PUBLIC_URL,
   // trust the proxy's scheme only for building links shown to this visitor.
   const base = (request) => {
@@ -274,10 +275,16 @@ export function api({
     if (method === "POST" && pathname === "/v1/vault") {
       if (!vault.claimed || vault.fixed)
         return json(404, { error: "This server isn’t set up yet" });
-      const { ticket } = await body(request);
+      const { ticket, lookup, passkey } = await body(request);
+      if (lookup !== undefined && !allowLookup(client))
+        throw new VaultError(429, "Too many passkey checks. Wait a minute.");
       if (ticket !== undefined && !allowTicket(client))
         throw new VaultError(429, "Too many code checks. Wait a minute.");
-      return json(200, await vault.recoveryInfo(ticket));
+      const info = await vault.recoveryInfo(ticket, lookup);
+      return json(
+        200,
+        passkey === true ? { ...info, directRecovery: true } : info,
+      );
     }
     if (method === "POST" && pathname === "/v1/recover") {
       if (!allowRecovery(client))

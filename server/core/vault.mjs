@@ -153,7 +153,12 @@ export async function openVault({ records, roster, guided = false }) {
     return current(saved) ? saved.keys : [];
   }
   // Only a reference and label go to the dashboard. The encrypted recovery
-  // material is returned separately, with a valid recovery ticket.
+  // material requires a dashboard ticket or the passkey-specific lookup.
+  function lookupHash(value) {
+    if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value))
+      fail(400, "Invalid passkey lookup.");
+    return tokenHash("prf-lookup", value);
+  }
   const recoveryId = (k) => tokenHash("recovery-passkey", k.credential);
   const recoveryLabel = (k) =>
     k.name || "Recovery passkey " + recoveryId(k).slice(0, 6);
@@ -273,8 +278,24 @@ export async function openVault({ records, roster, guided = false }) {
       await records.put("restore", ticketKey(ticket), { epoch, until }, until);
       return { ticket, space, epoch, until };
     },
-    async recoveryInfo(ticket) {
+    async recoveryInfo(ticket, lookup) {
       dynamic();
+      if (lookup !== undefined) {
+        if (ticket !== undefined) fail(400, "Choose one recovery method.");
+        unlocked();
+        const hash = lookupHash(lookup);
+        const key = (await recoveryKeys()).find((k) => k.lookupHash === hash);
+        if (!key)
+          fail(
+            404,
+            "No matching recovery passkey. Try another or use your recovery kit.",
+          );
+        return {
+          space,
+          epoch: chain.length,
+          wraps: [{ credential: key.credential, box: key.box }],
+        };
+      }
       if (ticket !== undefined) await checkTicket(ticket);
       return {
         space,
@@ -377,9 +398,12 @@ export async function openVault({ records, roster, guided = false }) {
         fail(403, "Only an owner device can add a recovery passkey.");
       if (epoch !== chain.length || !validWrap(record))
         fail(400, "Check the current recovery kit and try again.");
+      const hash =
+        record.lookup === undefined ? undefined : lookupHash(record.lookup);
       const keys = await recoveryKeys();
       if (
         keys.length >= 12 ||
+        (hash && keys.some((k) => k.lookupHash === hash)) ||
         keys.some((k) => k.credential === record.credential)
       )
         fail(
@@ -393,11 +417,12 @@ export async function openVault({ records, roster, guided = false }) {
           {
             credential: record.credential,
             box: record.box,
+            ...(hash ? { lookupHash: hash } : {}),
             created: Date.now(),
           },
         ],
       });
-      return { count: keys.length + 1 };
+      return { count: keys.length + 1, directRecovery: !!hash };
     },
     async recover({ auth, member, ticket }) {
       dynamic();

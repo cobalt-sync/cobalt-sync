@@ -56,7 +56,12 @@ You can add a passkey, an authenticator app or both under **Sign-in security**. 
 2. Confirm your sign-in if asked. Compare all eight digits on both devices. Choose **Match and approve** only if they agree and you started this request.
 3. If you have no connected owner device, choose **Use recovery instead** and open your latest kit or enter the key in Obsidian.
 
-**Dashboard passkeys** verify sign-in and sensitive actions. They cannot decrypt notes. Under **Sign-in security**, you can rename or remove a key. The badge identifies the key used for the current session. Removing a key does not disconnect a paired device. Experimental recovery passkeys require a separate desktop test build and prior enrollment.
+**Dashboard passkeys** verify sign-in and sensitive actions. They cannot decrypt notes. Under **Sign-in security**, you can rename or remove a key. The badge identifies the key used for the current session. Removing a key does not disconnect a paired device.
+**Recovery passkeys are experimental and desktop only.** You need the separate desktop build, a compatible browser and a passkey provider or security key that supports WebAuthn PRF. Keep the text kit as a backup.
+
+- **Set up once per vault.** On a connected owner computer, open **Settings → Cobalt Sync → Add recovery passkey**. Follow both browser prompts. Wait for Obsidian to confirm that the passkey was saved and verified.
+- **Restore on another computer.** Open **Settings → Cobalt Sync → Use recovery passkey**, enter the original server address and confirm in your browser. Choose **Start syncing**. You need access to the same credential, either through your passkey provider or on your hardware key. No camera, dashboard sign-in or other paired device is needed.
+- **Older servers** require a dashboard link. Choose **Add a device** in the dashboard and open the link in Obsidian. Select **Use recovery passkey**. After upgrading the server, enroll a new recovery passkey to use the address-only flow.
 
 **Invite someone** creates a single-use link valid for three days. Invitees can read and edit the entire vault and its retained history.
 

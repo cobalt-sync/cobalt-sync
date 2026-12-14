@@ -64,7 +64,7 @@ export function setup(count = 2) {
     dir,
     roster,
     serverDir,
-    prepare(port, { fixtures = false, desktopRecovery = false } = {}) {
+    prepare(port, { fixtures = false, desktopRecovery = [] } = {}) {
       return devices.map((d, i) => {
         const home = join(dir, "client-" + i);
         const profile = join(home, "profile");
@@ -81,7 +81,7 @@ export function setup(count = 2) {
             resolve(
               fixtures
                 ? ".lab/plugin"
-                : desktopRecovery
+                : desktopRecovery.includes(i)
                   ? ".lab/desktop-recovery"
                   : "dist",
               file,

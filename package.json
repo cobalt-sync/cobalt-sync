@@ -22,6 +22,7 @@
     "e2e:recovery": "npm run build && node scripts/build.mjs --desktop-recovery && node test/setup.mjs --desktop-recovery",
     "e2e:setup": "npm run build && node test/setup.mjs",
     "e2e:docker": "npm run build:fixtures && node test/desktop.mjs --docker",
+    "build:desktop-recovery": "tsc --noEmit && node scripts/build.mjs --desktop-recovery",
     "build:fixtures": "tsc --noEmit && node scripts/build.mjs --fixtures"
   },
   "dependencies": {

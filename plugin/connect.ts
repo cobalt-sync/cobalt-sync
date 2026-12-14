@@ -15,12 +15,14 @@ import {
 import { localPasskey } from "./recovery-passkey";
 import {
   readRecoveryText,
+  passkeyLookup,
   unlockRoot,
   validWrap,
 } from "../shared/recovery.mjs";
 import { join, preview, recover, recoveryState } from "../shared/join.mjs";
 import {
   parseLink,
+  origin,
   parseRecoveryKey,
   serverAllowed,
 } from "../shared/pairing.mjs";
@@ -338,11 +340,12 @@ export class RestoreModal extends Modal {
   private prompt?: AbortController;
   private wraps: { credential: string; box: string }[] = [];
   private server = "";
-  private source?: Link | ReturnType<typeof readRecoveryText>;
+  private source?: Link | Omit<ReturnType<typeof readRecoveryText>, "key">;
   constructor(
     app: App,
     private done: (config: Joined) => Promise<void>,
     private link?: RestoreLink,
+    private direct = false,
   ) {
     super(app);
   }
@@ -354,7 +357,10 @@ export class RestoreModal extends Modal {
     );
     this.server = this.link?.server ?? "";
     this.source = this.link;
-    if (!this.link) return this.file();
+    if (!this.link)
+      return this.direct && localPasskey && Platform.isDesktopApp
+        ? this.address()
+        : this.file();
     const remaining = Number(this.link.until) - Date.now();
     if (remaining <= 0) return this.expire();
     this.deadline = window.setTimeout(
@@ -382,7 +388,10 @@ export class RestoreModal extends Modal {
           "You can approve in Obsidian on " + labels + ".",
         );
         this.button("Approve on another device", () => this.startRequest());
-        this.button("Use recovery instead", () => this.recovery(), true);
+        if (this.wraps.length) {
+          this.button("Use recovery passkey", () => void this.unlock(), true);
+          this.button("Use recovery kit instead", () => this.file(), true);
+        } else this.button("Use recovery instead", () => this.recovery(), true);
       } else this.recovery();
     } catch (e) {
       if (this.closed || this.expired) return;
@@ -522,43 +531,111 @@ export class RestoreModal extends Modal {
       "Add this device",
       "Use your recovery passkey to unlock your notes.",
     );
-    this.button("Use passkey", () => void this.unlock(), false, "key-round");
+    this.button(
+      "Use recovery passkey",
+      () => void this.unlock(),
+      false,
+      "key-round",
+    );
     this.button("Use recovery kit instead", () => this.file(), true);
+  }
+  private address() {
+    const previous = this.server;
+    this.server = "";
+    this.source = undefined;
+    this.screen(
+      "Use recovery passkey",
+      "Enter the address you used when you saved your passkey in Obsidian.",
+    );
+    const address = this.field(
+      "Server address",
+      "url",
+      "https://notes.example.com",
+    );
+    address.value = previous;
+    const next = this.button("Continue", () => {
+      const url = address.value.trim();
+      if (!serverAllowed(url))
+        return this.problem("Check your server address.");
+      this.server = origin(url);
+      void this.unlock();
+    });
+    address.onkeydown = (e) => {
+      if (e.key === "Enter") next.click();
+    };
+    this.button("Use recovery kit instead", () => this.file(), true);
+    address.focus();
   }
   private async unlock() {
     if (!localPasskey) return this.file();
-    const link = this.link!;
+    const link = this.link;
     const prompt = (this.prompt = new AbortController());
+    const retry = () => (link ? this.passkey() : this.address());
     this.screen("Confirm in your browser", "Return here when you’re done.");
     this.button(
       "Cancel",
       () => {
         prompt.abort();
-        this.passkey();
+        retry();
       },
       true,
     );
     try {
-      if (Date.now() >= Number(link.until))
-        throw Error("This code expired. Create a new one on the dashboard.");
+      if (link && Date.now() >= Number(link.until)) return this.expire();
+      const state =
+        link ?? (await recoveryState(this.server, this.post, undefined, true));
+      if (prompt.signal.aborted) return;
+      if (
+        !link &&
+        !("directRecovery" in state && state.directRecovery === true)
+      )
+        throw Error(
+          "This server needs a dashboard link. Choose Add a device on your dashboard, then open the link in Obsidian.",
+        );
+      const source = {
+        server: this.server,
+        space: state.space,
+        epoch: state.epoch,
+      };
       const { secret, credential } = await localPasskey({
-        space: link.space,
-        epoch: link.epoch,
+        space: source.space,
+        epoch: source.epoch,
+        discover: !link,
         ids: this.wraps.map((r) => r.credential),
         open: (url: string) => window.open(url),
         signal: prompt.signal,
       });
       try {
-        if (prompt.signal.aborted || this.closed) return;
-        const record = this.wraps.find((r) => r.credential === credential);
-        const key = unlockRoot(link, record, secret);
+        if (prompt.signal.aborted) return;
+        const wraps = link
+          ? this.wraps
+          : (
+              await recoveryState(
+                this.server,
+                this.post,
+                source,
+                passkeyLookup(source, credential, secret),
+              )
+            ).wraps;
+        if (prompt.signal.aborted) return;
+        if (
+          !Array.isArray(wraps) ||
+          (!link && wraps.length !== 1) ||
+          !wraps.every(validWrap)
+        )
+          throw Error(
+            "Couldn’t find your recovery passkey. Try your latest recovery kit.",
+          );
+        const record = wraps.find((r) => r.credential === credential);
+        const key = unlockRoot(source, record, secret);
+        this.source = link ?? source;
         await this.ready(key);
       } finally {
         secret.fill(0);
       }
     } catch (e) {
       if (this.closed || prompt.signal.aborted) return;
-      this.passkey();
+      retry();
       this.problem((e as Error).message);
     }
   }
@@ -611,6 +688,20 @@ export class RestoreModal extends Modal {
       }
     };
   }
+  private field(name: string, type: string, placeholder: string) {
+    const input = this.contentEl.createEl("input", {
+      cls: "cs-unlock-input",
+      attr: {
+        type,
+        placeholder,
+        "aria-label": name,
+        autocomplete: "off",
+        autocapitalize: "off",
+      },
+    });
+    input.spellcheck = false;
+    return input;
+  }
   private manual(key = "") {
     this.source = this.link;
     this.server = this.link?.server ?? "";
@@ -618,24 +709,11 @@ export class RestoreModal extends Modal {
       "Enter recovery key",
       "You’ll find it in your latest recovery kit.",
     );
-    const field = (name: string, type: string, placeholder: string) => {
-      const input = this.contentEl.createEl("input", {
-        cls: "cs-unlock-input",
-        attr: {
-          type,
-          placeholder,
-          "aria-label": name,
-          autocomplete: "off",
-          autocapitalize: "off",
-        },
-      });
-      input.spellcheck = false;
-      return input;
-    };
+
     const address = this.link
       ? null
-      : field("Server address", "url", "https://notes.example.com");
-    const input = field("Recovery key", "password", "Recovery key");
+      : this.field("Server address", "url", "https://notes.example.com");
+    const input = this.field("Recovery key", "password", "Recovery key");
     input.value = key;
     const next = this.button("Continue", () => {
       if (address) this.server = address.value.trim().replace(/\/+$/, "");
@@ -703,7 +781,7 @@ export class RestoreModal extends Modal {
 export function connectView(
   el: HTMLElement,
   open: (link: string) => void,
-  restore: () => void,
+  restore: (direct?: boolean) => void,
 ) {
   const panel = el.createDiv({ cls: "cobalt-sync-start" });
   let stop: (() => void) | undefined;
@@ -727,10 +805,13 @@ export function connectView(
       stop = scanView(panel, open, home, paste);
     };
     panel.createEl("button", { text: "Paste link" }).onclick = paste;
+    if (localPasskey && Platform.isDesktopApp)
+      panel.createEl("button", { text: "Use recovery passkey" }).onclick = () =>
+        restore(true);
     panel.createEl("button", {
       cls: "cobalt-sync-restore-link",
       text: "Use recovery kit",
-    }).onclick = restore;
+    }).onclick = () => restore();
   }
   function paste() {
     reset("Paste link");

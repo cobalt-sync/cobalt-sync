@@ -799,6 +799,7 @@ test("members can read and rotate forward but never receive an owner recovery ro
 import {
   readRecoveryText,
   recoveryText,
+  passkeyLookup,
   protectRoot,
   unlockRoot,
 } from "../shared/recovery.mjs";
@@ -916,19 +917,69 @@ test("only enrolled recovery credentials unlock this vault on this server and ro
   const add = (record) =>
     maya.request({ type: "recoveryPasskey", record, epoch: 0 });
   assert.equal((await add({ ...record, box: "bad" })).ok, false);
-  assert.equal((await add(record)).ok, true);
+  const lookup = passkeyLookup(s.owner, credential, secret);
+  const find = (lookup) => s.http("/v1/vault", { lookup });
+  assert.equal(
+    (await s.http("/v1/vault", { passkey: true })).json.directRecovery,
+    true,
+  );
+  for (const invalid of ["", null, [], "A".repeat(64), "a".repeat(63)]) {
+    assert.equal((await add({ ...record, lookup: invalid })).ok, false);
+    assert.equal((await find(invalid)).status, 400);
+  }
+  assert.equal((await add({ ...record, lookup })).directRecovery, true);
+  assert.equal(
+    (
+      await add({
+        ...record,
+        credential: Buffer.from(id()).toString("base64url"),
+        lookup,
+      })
+    ).ok,
+    false,
+  );
+  const found = await find(lookup);
+  assert.equal(found.status, 200);
+  assert.deepEqual(found.json, {
+    space: s.owner.space,
+    epoch: 0,
+    wraps: [record],
+  });
+  assert.equal(
+    (await find(passkeyLookup(s.owner, credential, Buffer.alloc(32)))).status,
+    404,
+  );
+  assert.equal(
+    (
+      await find(
+        passkeyLookup(s.owner, Buffer.from(id()).toString("base64url"), secret),
+      )
+    ).status,
+    404,
+  );
+  assert.equal((await s.http("/v1/recover", { auth: lookup })).status, 403);
+  assert.equal(s.r.vault.roster().length, 1);
   assert.equal((await add(record)).ok, false);
   assert.equal((await s.http("/v1/vault", {})).json.wraps, undefined);
   const source = await dashboardCode(s);
   const info = (await s.http("/v1/vault", { ticket: source.ticket })).json;
   assert.deepEqual(info.wraps, [record]);
+  assert.equal(
+    (await s.http("/v1/vault", { ticket: source.ticket, lookup })).status,
+    400,
+  );
   assert.throws(() => unlockRoot(source, record, Buffer.alloc(32, 6)));
   for (const field of [
     { space: id() },
     { server: "https://other.example.com" },
     { epoch: 1 },
-  ])
+  ]) {
     assert.throws(() => unlockRoot({ ...source, ...field }, record, secret));
+    assert.notEqual(
+      passkeyLookup({ ...source, ...field }, credential, secret),
+      lookup,
+    );
+  }
   const key = unlockRoot(source, info.wraps[0], secret);
   const back = await recover({
     server: s.base,
@@ -944,6 +995,7 @@ test("only enrolled recovery credentials unlock this vault on this server and ro
     (await s.http("/v1/vault", { ticket: stale.ticket })).status,
     409,
   );
+  assert.equal((await find(lookup)).status, 409);
   const rotation = createRotation(s.owner, s.r.vault.roster(), back.device);
   await s.r.vault.rotate(s.owner.device, rotation);
   assert.equal(
@@ -951,12 +1003,50 @@ test("only enrolled recovery credentials unlock this vault on this server and ro
     410,
   );
   assert.equal((await add(record)).ok, false);
+  assert.equal((await find(lookup)).status, 404);
   const next = await dashboardCode(s);
   assert.deepEqual(
     (await s.http("/v1/vault", { ticket: next.ticket })).json.wraps,
     [],
   );
   maya.ws.close();
+});
+
+test("an older recovery passkey still works through a ticket but cannot be discovered", async (t) => {
+  const s = await setup(t);
+  const secret = Buffer.alloc(32, 42);
+  const credential = Buffer.from(id()).toString("base64url");
+  const record = protectRoot(s.owner, credential, secret);
+  const saved = await s.r.vault.recoveryPasskey(s.owner.device, 0, record);
+  assert.equal(saved.directRecovery, false);
+  const lookup = passkeyLookup(s.owner, credential, secret);
+  assert.equal((await s.http("/v1/vault", { lookup })).status, 404);
+  const { ticket } = await dashboardCode(s);
+  assert.deepEqual((await s.http("/v1/vault", { ticket })).json.wraps, [
+    record,
+  ]);
+});
+
+test("passkey lookup limits leave ticket and kit recovery available", async (t) => {
+  const s = await setup(t);
+  for (let i = 0; i < 12; i++)
+    assert.equal(
+      (await s.http("/v1/vault", { lookup: "0".repeat(64) })).status,
+      404,
+    );
+  assert.equal(
+    (await s.http("/v1/vault", { lookup: "0".repeat(64) })).status,
+    429,
+  );
+  const { ticket } = await dashboardCode(s);
+  assert.equal((await s.http("/v1/vault", { ticket })).status, 200);
+  const restored = await recover({
+    server: s.base,
+    key: recoveryKey(s.owner.ownerRoot),
+    http: s.http,
+    name: "Pat",
+  });
+  assert.equal(restored.secret, s.owner.secret);
 });
 
 test("owners can identify and remove one recovery passkey without exposing or changing the other", async (t) => {
@@ -973,7 +1063,18 @@ test("owners can identify and remove one recovery passkey without exposing or ch
       Buffer.alloc(32, n),
     ),
   );
-  for (const r of records) await v.recoveryPasskey(s.owner.device, 0, r);
+  const lookups = records.map((r, i) =>
+    passkeyLookup(s.owner, r.credential, Buffer.alloc(32, i + 1)),
+  );
+  for (const [i, r] of records.entries()) {
+    const entry = { ...r, lookup: lookups[i] };
+    await assert.rejects(
+      v.recoveryPasskey(other.device, 0, entry),
+      /Only an owner/,
+    );
+    await v.recoveryPasskey(s.owner.device, 0, entry);
+    assert.deepEqual((await v.recoveryInfo(undefined, lookups[i])).wraps, [r]);
+  }
   const session = await s.http("/v1/session", {
     token: await v.loginLink(s.owner.device),
   });
@@ -995,6 +1096,10 @@ test("owners can identify and remove one recovery passkey without exposing or ch
   assert.equal((await remove()).status, 403);
   const key = await withTotp(s);
   assert.equal((await remove({ code: totpCode(key, now30()) })).status, 200);
+  await assert.rejects(v.recoveryInfo(undefined, lookups[0]), /No matching/);
+  assert.deepEqual((await v.recoveryInfo(undefined, lookups[1])).wraps, [
+    records[1],
+  ]);
   const ticket = await v.recoveryTicket();
   assert.deepEqual(
     (await s.http("/v1/vault", { ticket: ticket.ticket })).json.wraps,

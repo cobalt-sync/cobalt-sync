@@ -8,11 +8,12 @@ import {
 import { photoControls } from "./photo";
 import type CobaltSync from "./main";
 import { connectView } from "./connect";
-import { RecoveryKit } from "./kit";
+import { RecoveryKit, recoveryPasskeySetting } from "./kit";
 import { deviceList } from "./devices";
 
 export class Preferences extends PluginSettingTab {
   private badge?: HTMLElement;
+  private stopPasskey?: () => void;
   private stopDashboard?: () => void;
   private last = "";
   private button?: HTMLButtonElement;
@@ -22,6 +23,8 @@ export class Preferences extends PluginSettingTab {
   }
   private stopScan?: () => void;
   hide() {
+    this.stopPasskey?.();
+    this.stopPasskey = undefined;
     this.stopDashboard?.();
     this.stopDashboard = undefined;
     this.stopScan?.();
@@ -49,9 +52,9 @@ export class Preferences extends PluginSettingTab {
           p.settingsWindow?.close();
           window.setTimeout(() => p.openLink(link), 50);
         },
-        () => {
+        (direct) => {
           p.settingsWindow?.close();
-          window.setTimeout(() => p.openRestore(), 50);
+          window.setTimeout(() => p.openRestore(direct), 50);
         },
       );
       return;
@@ -113,13 +116,16 @@ export class Preferences extends PluginSettingTab {
       this.devices = el.createDiv();
       this.refreshDevices();
       new Setting(el).setName("Recovery and security").setHeading();
-      if (p.members.find((m) => m.device === p.c.device)?.role === "owner")
+      if (p.members.find((m) => m.device === p.c.device)?.role === "owner") {
+        const refreshKeys = passkeyList(el, p);
+        this.stopPasskey = recoveryPasskeySetting(el, p, refreshKeys);
         new Setting(el)
           .setName("Recovery kit")
           .setDesc("Save your key in case you lose access to your devices.")
           .addButton((b) =>
             b.setButtonText("View").onClick(() => new RecoveryKit(p).open()),
           );
+      }
       this.stopDashboard = dashboardSetting(el, p);
     }
     const security = el.createDiv({ cls: "cobalt-sync-security" });
@@ -165,19 +171,16 @@ export class Preferences extends PluginSettingTab {
   }
 }
 
-function dashboardSetting(el: HTMLElement, host: CobaltSync) {
-  const owner = host.members.some(
-    (m) => m.device === host.c.device && m.role === "owner",
-  );
-  const description = owner
-    ? "Manage devices and passkeys."
-    : "View connected devices.";
-  if (owner && host.channel.supportsKeyNames && host.channel.online) {
-    const keys = new Setting(el).setName("Passkeys").setDesc("Loading…");
+function passkeyList(el: HTMLElement, host: CobaltSync) {
+  if (!host.channel.supportsKeyNames || !host.channel.online) return;
+  const keys = new Setting(el).setName("Passkeys").setDesc("Loading…");
+  let latest = 0;
+  function refresh() {
+    const version = ++latest;
     void host.channel
       .request({ type: "keyNames" })
       .then(({ signIn, recovery }) => {
-        if (closed) return;
+        if (!keys.settingEl.isConnected || version !== latest) return;
         if (!Array.isArray(signIn) || !Array.isArray(recovery)) {
           keys.setDesc("Open the dashboard to see your passkeys.");
           return;
@@ -194,6 +197,17 @@ function dashboardSetting(el: HTMLElement, host: CobaltSync) {
         );
       });
   }
+  refresh();
+  return refresh;
+}
+
+function dashboardSetting(el: HTMLElement, host: CobaltSync) {
+  const owner = host.members.some(
+    (m) => m.device === host.c.device && m.role === "owner",
+  );
+  const description = owner
+    ? "Manage devices and passkeys."
+    : "View connected devices.";
   const setting = new Setting(el).setName("Dashboard").setDesc(description);
   setting.descEl.setAttribute("aria-live", "polite");
   const controls = setting.controlEl;

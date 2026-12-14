@@ -1,109 +1,112 @@
-// Feasibility test only. No Cobalt account, server or real recovery material.
-// An HTTPS test origin is intercepted by Playwright before any network I/O.
+// Run the same localhost helper and envelope code as the desktop plugin.
+// All credentials, hosts and vault details in this test are synthetic.
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-const b = await chromium.launch();
+import { localPasskey } from "../plugin/local-passkey.mjs";
+import { id } from "../shared/wire.mjs";
+import { recoveryKey } from "../shared/pairing.mjs";
+import { randomBytes } from "../shared/crypto.mjs";
+import { passkeyLookup, protectRoot, unlockRoot } from "../shared/recovery.mjs";
+
+const browser = await chromium.launch();
+const vault = {
+  space: id(),
+  server: "https://example.test",
+  epoch: 2,
+  ownerRoot: randomBytes(32).toString("base64"),
+};
 try {
-  const ctx = await b.newContext(),
-    page = await ctx.newPage();
-  await ctx.route("**/*", (r) =>
-    r.fulfill({
-      status: 200,
-      contentType: "text/html",
-      body: "<!DOCTYPE html><title>Local passkey capability test</title>",
-    }),
-  );
-  await page.goto("https://cobalt.example.test/");
-  const cdp = await ctx.newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      ctap2Version: "ctap2_1",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      hasPrf: true,
-      hasHmacSecret: true,
-    },
-  });
-  const result = await page.evaluate(async () => {
-    const random = (n) => crypto.getRandomValues(new Uint8Array(n));
-    const register = () =>
-      navigator.credentials.create({
-        publicKey: {
-          rp: { name: "Cobalt local test" },
-          user: { id: random(16), name: "synthetic", displayName: "Synthetic" },
-          challenge: random(32),
-          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-          authenticatorSelection: {
-            residentKey: "required",
-            userVerification: "required",
-          },
-          timeout: 6000,
-          extensions: { prf: {} },
+  for (const transport of ["internal", "usb"]) {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("WebAuthn.enable");
+    async function authenticator(prf) {
+      return cdp.send("WebAuthn.addVirtualAuthenticator", {
+        options: {
+          protocol: "ctap2",
+          ctap2Version: "ctap2_1",
+          transport,
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          hasPrf: prf,
+          hasHmacSecret: prf,
         },
       });
-    const reg = await register();
-    if (!reg.getClientExtensionResults().prf?.enabled) return "PRF unavailable";
-    const read = async (salt, credential = reg) => {
-      const cred = await navigator.credentials.get({
-        publicKey: {
-          challenge: random(32),
-          allowCredentials: [{ type: "public-key", id: credential.rawId }],
-          timeout: 6000,
-          userVerification: "required",
-          extensions: { prf: { eval: { first: salt } } },
-        },
+    }
+
+    async function run(options, unsupported = false) {
+      const controller = new AbortController();
+      const { promise: url, resolve: open } = Promise.withResolvers();
+      const response = localPasskey({
+        space: vault.space,
+        epoch: vault.epoch,
+        ...options,
+        open,
+        signal: controller.signal,
       });
-      return new Uint8Array(cred.getClientExtensionResults().prf.results.first);
-    };
-    const salt = random(32),
-      initial = await read(salt),
-      next = await read(salt),
-      other = await read(random(32));
-    const replacement = await register(),
-      differentKey = await read(salt, replacement);
-    const aes = async (bytes) =>
-      crypto.subtle.importKey("raw", bytes, "AES-GCM", false, [
-        "encrypt",
-        "decrypt",
-      ]);
-    const params = {
-      name: "AES-GCM",
-      iv: random(12),
-      additionalData: new TextEncoder().encode("synthetic test only"),
-    };
-    const root = random(32),
-      blob = await crypto.subtle.encrypt(params, await aes(initial), root);
-    const matches = async (bytes) => {
+      const result = response.catch(() => null);
       try {
-        const plaintext = new Uint8Array(
-          await crypto.subtle.decrypt(params, await aes(bytes), blob),
+        await page.goto(await Promise.race([url, response]));
+        assert.equal(
+          new URL(page.url()).hostname,
+          "cobalt-" + vault.space + ".localhost",
         );
-        return root.every((v, i) => v === plaintext[i]);
-      } catch (e) {
-        if (e.name === "OperationError") return false;
-        throw e;
+        assert.equal(new URL(page.url()).hash, "");
+        await page.getByRole("button", { name: "Continue" }).click();
+        if (unsupported) {
+          await page.getByText(/doesn’t support recovery/).waitFor();
+          controller.abort();
+          await assert.rejects(response, /closed or timed out/);
+          return;
+        }
+        await page.getByText(/Return to Obsidian/).waitFor();
+        return await response;
+      } finally {
+        controller.abort();
+        await result;
       }
-    };
-    return {
-      length: initial.length,
-      original: await matches(next),
-      wrongSalt: await matches(other),
-      replacement: await matches(differentKey),
-    };
-  });
-  assert.deepEqual(result, {
-    length: 32,
-    original: true,
-    wrongSalt: false,
-    replacement: false,
-  });
-  console.log(
-    "PASS Only the pre-enrolled virtual passkey with the same PRF input reopens the synthetic recovery secret.",
-  );
+    }
+
+    const first = await authenticator(true);
+    const enrolled = await run({});
+    const record = protectRoot(vault, enrolled.credential, enrolled.secret);
+    const lookup = passkeyLookup(vault, enrolled.credential, enrolled.secret);
+    enrolled.secret.fill(0);
+    for (const options of [{ discover: true }, { ids: [record.credential] }]) {
+      const restored = await run(options);
+      assert.equal(restored.credential, record.credential);
+      assert.equal(
+        passkeyLookup(vault, restored.credential, restored.secret),
+        lookup,
+      );
+      assert.equal(
+        unlockRoot(vault, record, restored.secret),
+        recoveryKey(vault.ownerRoot),
+      );
+      restored.secret.fill(0);
+    }
+    const changed = await run({ discover: true, epoch: vault.epoch + 1 });
+    assert.throws(() => unlockRoot(vault, record, changed.secret));
+    changed.secret.fill(0);
+    await cdp.send("WebAuthn.removeVirtualAuthenticator", first);
+    const second = await authenticator(true);
+    const replacement = await run({});
+    assert.notEqual(replacement.credential, record.credential);
+    assert.throws(() => unlockRoot(vault, record, replacement.secret));
+    replacement.secret.fill(0);
+    await cdp.send("WebAuthn.removeVirtualAuthenticator", second);
+    await authenticator(false);
+    await run({}, true);
+    await context.close();
+    console.log(
+      "PASS virtual " +
+        transport +
+        " recovery, discovery, link, changed input, replacement, unsupported PRF and cancellation",
+    );
+  }
 } finally {
-  await b.close();
+  await browser.close();
 }

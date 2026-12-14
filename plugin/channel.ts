@@ -54,6 +54,7 @@ export type DeviceRequest = {
   until: number;
 };
 type Reply = {
+  directRecovery?: boolean;
   signIn?: string[];
   recovery?: string[];
   request?: DeviceRequest;
@@ -373,6 +374,7 @@ export class Channel {
             request: m.request,
             signIn: m.signIn,
             recovery: m.recovery,
+            directRecovery: m.directRecovery === true,
             error: typeof m.error === "string" ? m.error : undefined,
             token: typeof m.token === "string" ? m.token : undefined,
           });

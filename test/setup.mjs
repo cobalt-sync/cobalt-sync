@@ -157,7 +157,8 @@ try {
   // 2. A fresh desktop Obsidian with Cobalt Sync installed but not connected.
   const desktopRecovery = process.argv.includes("--desktop-recovery");
   const [deskClient, phoneClient, restoreClient] = lab.prepare(port, {
-    desktopRecovery,
+    // Always exercise the universal bundle on the emulated phone.
+    desktopRecovery: desktopRecovery ? [0, 2] : [],
   });
   // Join with matching, different, device-only and server-only notes.
   for (const client of [deskClient, phoneClient]) {
@@ -192,6 +193,12 @@ try {
     ),
   );
   const settings = await openSettings(a);
+  assert.equal(
+    await settings
+      .getByRole("button", { name: "Use recovery passkey", exact: true })
+      .count(),
+    desktopRecovery ? 1 : 0,
+  );
   // Desktop uses the default webcam, without a phone lens preference.
   await settings.evaluate(() => {
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
@@ -1034,17 +1041,28 @@ try {
       .getByText("Return to Obsidian", { exact: false })
       .waitFor({ timeout: 12000 });
   }
-  if (desktopRecovery) {
-    await passkeyFromObsidian(
-      a,
-      kit.getByRole("button", { name: "Add recovery passkey" }),
-    );
-    await kit.getByText(/Recovery passkey saved/).waitFor();
-    console.log(
-      "PASS text kit download and desktop recovery passkey enrollment",
-    );
-  } else assert.equal(await kit.getByText("Add recovery passkey").count(), 0);
+  assert.equal(
+    await kit.getByText("Add recovery passkey").count(),
+    desktopRecovery ? 1 : 0,
+  );
   await kit.locator("button.mod-cta").click();
+  if (desktopRecovery) {
+    const security = await openSettings(a);
+    await passkeyFromObsidian(
+      security,
+      security.getByRole("button", { name: "Add recovery passkey" }),
+    );
+    await security
+      .getByText(/Recovery passkey saved and verified/)
+      .waitFor({ timeout: 10000 });
+    await security
+      .getByText(/Recovery passkey .+ · Recovery/)
+      .waitFor({ timeout: 5000 });
+    await plugin(a, (t) => t.app.setting.close());
+    console.log(
+      "PASS recovery passkey enrolled and verified directly in Settings",
+    );
+  }
   await b.locator(".cobalt-sync-kit button.mod-cta").click();
   await plugin(a, (t) =>
     t.app.vault.create("Updated.md", "After removal").then(() => true),
@@ -1088,8 +1106,12 @@ try {
     maskColor: "#d9dde5",
   });
   await plugin(c, (t, url) => t.openLink(url), dashboardLink);
-  await restore.getByRole("button", { name: "Use recovery instead" }).click();
-  const use = restore.getByRole("button", { name: "Use passkey", exact: true });
+  if (!desktopRecovery)
+    await restore.getByRole("button", { name: "Use recovery instead" }).click();
+  const use = restore.getByRole("button", {
+    name: "Use recovery passkey",
+    exact: true,
+  });
   if (desktopRecovery) {
     await use.waitFor();
     assert.equal(await restore.locator("input").count(), 0);
@@ -1108,11 +1130,37 @@ try {
   if (desktopRecovery) {
     await restore.getByRole("button", { name: "Cancel" }).click();
     await plugin(c, (t, url) => t.openLink(url), dashboardLink);
-    await restore.getByRole("button", { name: "Use recovery instead" }).click();
     await passkeyFromObsidian(c, use);
     await restore.getByRole("button", { name: "Start syncing" }).waitFor();
     assert.equal(await restore.locator("input").count(), 0);
-    console.log("PASS dashboard QR restores with enrolled PRF passkey");
+    console.log("PASS dashboard QR unlocks with enrolled PRF passkey");
+    await restore.getByRole("button", { name: "Cancel" }).click();
+    // Lose both owner connections, the dashboard session and the ticket.
+    for (const peer of [a, b]) {
+      await plugin(peer, (t) => t.toggle());
+      assert.equal(await plugin(peer, (t) => t.channel.paused), true);
+    }
+    await context.clearCookies();
+    const fresh = await openSettings(c);
+    await fresh
+      .getByRole("button", { name: "Use recovery passkey", exact: true })
+      .click();
+    const address = restore.getByLabel("Server address");
+    await address.fill("not a server");
+    const next = restore.getByRole("button", { name: "Continue", exact: true });
+    await next.click();
+    await restore.getByRole("alert").waitFor();
+    await address.fill(base);
+    await passkeyFromObsidian(c, next);
+    await restore.getByRole("button", { name: "Start syncing" }).waitFor();
+    assert.equal(await restore.locator("input").count(), 0);
+    assert.equal(
+      await restore.locator(".cs-unlock-origin").innerText(),
+      new URL(base).host,
+    );
+    console.log(
+      "PASS recovery passkey unlocks without a QR, dashboard session or connected owner",
+    );
   } else console.log("PASS dashboard QR restores with typed recovery key");
   await restore.locator("button.mod-cta").click();
   await until(
@@ -1140,6 +1188,17 @@ try {
   await until("recovery also restores new history", () =>
     plugin(c, (t) => !!t.app.vault.getAbstractFileByPath("Updated.md")),
   );
+  if (desktopRecovery) {
+    for (const peer of [a, b]) {
+      await plugin(peer, (t) => t.toggle());
+      await until("owner back online", () =>
+        plugin(peer, (t) => t.channel.online),
+      );
+    }
+    console.log(
+      "PASS passkey alone restores pre- and post-rotation notes to a fresh vault",
+    );
+  }
   // 10. Removing the phone stops it.
   const phoneId = await plugin(b, (t) => t.c.device);
   const prefs = await openSettings(a);
@@ -1174,6 +1233,8 @@ try {
     async () => (await label(b)) === "This device was removed from the vault",
   );
   await web.goto(base + "/");
+  if (desktopRecovery)
+    await web.getByRole("button", { name: "Sign in with a passkey" }).click();
   await web.waitForSelector(".stats");
   await web.screenshot({
     path: join(evidence, "dashboard.png"),
