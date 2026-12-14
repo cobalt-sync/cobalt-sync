@@ -81,7 +81,6 @@ export class ConnectModal extends Modal {
   private timer?: number;
   private returnFromBrowser?: () => void;
   private closed = false;
-  private consent = false;
   private clearWait() {
     window.clearTimeout(this.timer);
     if (this.returnFromBrowser)
@@ -92,6 +91,7 @@ export class ConnectModal extends Modal {
     app: App,
     private link: Link,
     private done: (config: Joined) => Promise<void>,
+    private consent = false,
   ) {
     super(app);
   }
@@ -102,13 +102,13 @@ export class ConnectModal extends Modal {
     this.titleEl.setText(`Connect to ${productName}`);
     await this.check();
   }
-  /** Read the invite; with sign-in security on, approve the device first. */
-  private async check(code?: string) {
+  /** Only the issuing device can release a device grant. */
+  private async check(code?: string, browserUntil?: number) {
     if (this.closed || this.busy) return;
     this.clearWait();
     const { contentEl } = this;
     const waiting = contentEl.querySelector(".cobalt-sync-match");
-    if (!waiting) {
+    if (!waiting && !browserUntil) {
       contentEl.empty();
       contentEl.createDiv({
         cls: "cobalt-sync-connect-host",
@@ -124,10 +124,13 @@ export class ConnectModal extends Modal {
     let grant: Grant;
     try {
       const result = await preview(this.link, this.post, code);
-      if (this.closed) return;
+      if (this.closed || !contentEl.contains(intro)) return;
+      if (browserUntil) contentEl.querySelector("button")?.remove();
       if (result.waiting) {
         this.titleEl.setText("Check your other device");
-        intro.setText("Approve only if both devices show this number.");
+        intro.setText(
+          "On your other device, choose Match and approve only if you see this number.",
+        );
         if (!waiting)
           contentEl.createDiv({
             cls: "cobalt-sync-match",
@@ -168,13 +171,23 @@ export class ConnectModal extends Modal {
         }
       }
     } catch (error) {
+      if (this.closed || !contentEl.contains(intro)) return;
       if (
         (error instanceof Error &&
           "approval" in error &&
           error.approval === true) ||
         (code && (error as Error).message.includes("didn’t match"))
-      )
-        return this.approve(code ? (error as Error).message : "");
+      ) {
+        if (browserUntil && Date.now() < browserUntil)
+          return this.waitForBrowser(browserUntil);
+        return this.approve(
+          browserUntil
+            ? "Verification timed out. Try again."
+            : code
+              ? (error as Error).message
+              : "",
+        );
+      }
       waiting?.remove();
       intro.setText((error as Error).message);
       intro.addClass("mod-warning");
@@ -182,88 +195,110 @@ export class ConnectModal extends Modal {
     }
     this.form(intro, grant);
   }
+  // Focus can return before WebAuthn finishes, or never fire when the
+  // browser is on another screen. Wait for the server in either case.
+  private waitForBrowser(until: number) {
+    this.clearWait();
+    const resume = () => void this.check(undefined, until);
+    this.returnFromBrowser = resume;
+    this.contentEl.win.addEventListener("focus", resume, { once: true });
+    this.timer = window.setTimeout(resume, 4000);
+  }
   private async approve(problem: string) {
+    if (this.closed || this.link.kind !== "invite") return;
     const { contentEl } = this;
+    const { id, server, pair } = this.link;
+    const empty = !!pair && vaultFiles(this.app) === 0;
     contentEl.empty();
-    this.titleEl.setText("Confirm it’s you");
+    this.titleEl.setText(pair ? "Add this device" : "Join this vault");
     contentEl.createDiv({
       cls: "cobalt-sync-connect-host",
-      text: destination(this.link.server),
+      text: destination(server),
     });
     const methods = await requestUrl({
-      url: this.link.server + "/v1/auth",
+      url: server + "/v1/auth",
       method: "GET",
     })
       .then((r) => fields(r.json))
       .catch(() => null);
-    if (!methods) {
-      contentEl.createEl("p", { text: "Couldn’t reach the server." });
+    if (this.closed) return;
+    if (!methods || (!methods.totp && !methods.passkeys)) {
+      contentEl.createEl("p", { text: "Couldn’t check verification options." });
       new Setting(contentEl).addButton((b) =>
         b.setButtonText("Try again").onClick(() => this.check()),
       );
       return;
     }
+    const method = methods.totp
+      ? methods.passkeys
+        ? "Use your passkey or enter a code from your authenticator app."
+        : "Enter the 6-digit code from your authenticator app."
+      : "Use the passkey you saved for this server.";
     contentEl.createEl("p", {
       cls: "cobalt-sync-connect-lede",
-      text: methods.totp
-        ? "Enter the 6-digit code from your authenticator app."
-        : "Confirm your dashboard sign-in, then compare the numbers on both devices.",
+      text:
+        method +
+        (pair
+          ? " This older server requires verification before you can compare numbers."
+          : ""),
     });
-    const empty =
-      this.link.kind === "invite" &&
-      !!this.link.pair &&
-      vaultFiles(this.app) === 0;
     if (empty)
       contentEl.createEl("p", {
-        text: "After you approve on your other device, this empty vault will start syncing.",
+        cls: "setting-item-description",
+        text: "This empty vault will start syncing after you approve on the other device.",
       });
-    const resume = () => {
-      this.consent = empty;
-      return this.check();
-    };
-    let code = "";
-    contentEl.createEl("p", {
-      cls: "cobalt-sync-connect-error",
-      text: problem,
-    });
-    if (methods.totp)
+    if (problem)
+      contentEl.createEl("p", {
+        cls: "cobalt-sync-connect-error",
+        attr: { role: "alert" },
+        text: problem,
+      });
+    if (methods.passkeys) {
+      const button = contentEl.createEl("button", {
+        cls: "mod-cta cobalt-sync-verify",
+        text: "Verify in browser",
+      });
+      button.onclick = () => {
+        this.consent = empty;
+        contentEl.empty();
+        this.titleEl.setText("Verify in your browser");
+        contentEl.createDiv({
+          cls: "cobalt-sync-connect-host",
+          text: destination(server),
+        });
+        contentEl.createEl("p", {
+          cls: "cobalt-sync-connect-lede",
+          text: "Use your passkey, then return here. Obsidian will continue automatically.",
+          attr: { role: "status" },
+        });
+        const back = contentEl.createEl("button", { text: "Back" });
+        back.onclick = () => {
+          this.clearWait();
+          void this.approve("");
+        };
+        this.waitForBrowser(Date.now() + 120000);
+        contentEl.win.open(server + "/approve#" + id);
+      };
+    }
+    if (methods.totp) {
+      let code = "";
       new Setting(contentEl)
-        .setName("Code")
+        .setName("Authenticator code")
         .addText((t) => {
           t.inputEl.inputMode = "numeric";
           t.inputEl.autocomplete = "one-time-code";
           t.inputEl.maxLength = 6;
           t.setPlaceholder("123456").onChange((v) => (code = v.trim()));
         })
-        .addButton((b) =>
-          b
-            .setCta()
-            .setButtonText(empty ? "Connect" : "Continue")
-            .onClick(() => {
-              if (code) {
-                this.consent = empty;
-                void this.check(code);
-              }
-            }),
-        );
-    const id = this.link.kind === "invite" ? this.link.id : "";
-    if (methods.passkeys)
-      new Setting(contentEl)
-        .setName("Use a passkey")
-        .setDesc("Opens your browser. Approve there, then come back.")
-        .addButton((b) =>
-          b.setButtonText("Approve in browser").onClick(() => {
-            this.clearWait();
-            this.returnFromBrowser = () => void resume();
-            this.contentEl.win.addEventListener(
-              "focus",
-              this.returnFromBrowser,
-              { once: true },
-            );
-            window.open(this.link.server + "/approve#" + id);
-          }),
-        )
-        .addButton((b) => b.setButtonText("Check approval").onClick(resume));
+        .addButton((b) => {
+          if (!methods.passkeys) b.setCta();
+          b.setButtonText("Verify code").onClick(() => {
+            if (!code) return;
+            this.consent = empty;
+            void this.check(code);
+          });
+        });
+    }
     if (problem) contentEl.querySelector("input")?.focus();
   }
   private form(intro: HTMLElement, grant: Grant) {
@@ -471,7 +506,7 @@ export class RestoreModal extends Modal {
         const invitation = acceptOffer(state, this.server, offer);
         this.cancelRequest = undefined;
         this.close();
-        new ConnectModal(this.app, invitation, this.done).open();
+        new ConnectModal(this.app, invitation, this.done, true).open();
       } catch (e) {
         if (stopped || this.closed || this.expired) return;
         cancel();

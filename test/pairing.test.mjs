@@ -370,6 +370,10 @@ test("unauthenticated attempts are rate limited", async (t) => {
     if ((await s.http("/v1/invite", { id: id(), auth: "x" })).status === 429)
       limited++;
   assert(limited >= 5);
+  assert.notEqual(
+    (await s.http("/v1/session", { token: "expired" })).status,
+    429,
+  );
 });
 
 // ---- Sign-in security and recovery -------------------------------------------
@@ -417,43 +421,66 @@ test("authenticator codes: RFC 6238 vector, clock drift, and no reuse", () => {
   assert.equal(totpCheck(secret, "08180", 0, at), 0);
 });
 
-test("approval: with an authenticator on, an invite link alone is not enough", async (t) => {
+test("personal pairing requires the issuing device’s exact signed grant even with sign-in security on", async (t) => {
+  const s = await setup(t);
+  await withTotp(s);
+  const v = s.r.vault;
+  const made = invite(s.owner, { kind: "device" });
+  await v.invite(s.owner.device, made.record);
+  const link = parseLink(made.link);
+  const first = await preview(link, s.http);
+  assert.match(first.waiting, /^\d{4} \d{4}$/);
+  assert.equal(first.grant, undefined);
+  await assert.rejects(v.approveInvite(link.id), /Compare the numbers/);
+  await assert.rejects(
+    join(link, { label: "Mac", http: s.http }),
+    /matching code/,
+  );
+  await assert.rejects(preview(made.link, s.http), /already in use/);
+  const { scan } = await v.pairing(s.owner.device, link.id);
+  assert.equal(matchCode(link, scan), first.waiting);
+  const packet = approveScan(s.owner, made, scan);
+  await assert.rejects(
+    v.pairing(s.owner.device, link.id, { ...packet, sig: "invalid" }),
+    /does not match/,
+  );
+  assert.equal(v.roster().length, 1);
+  await v.pairing(s.owner.device, link.id, packet);
+  const mac = await join(link, { label: "Mac", http: s.http });
+  assert.equal(mac.secret, s.owner.secret);
+  assert.notEqual(mac.privateKey, s.owner.privateKey);
+  await assert.rejects(preview(link, s.http), /used or expired/);
+});
+
+test("person invites still need the configured factor and cannot be presented as device pairs", async (t) => {
   const s = await setup(t);
   const secret = await withTotp(s);
-  const maya = await connect(s.base, s.owner);
-  const made = invite(s.owner, { kind: "device" });
-  await maya.request({ type: "invite", invite: made.record });
-  // The link alone reveals nothing: no encrypted bundle without approval.
-  const bare = await s.http("/v1/invite", {
-    id: made.record.id,
-    auth: (await import("../shared/pairing.mjs")).inviteAuth(
-      made.record.id,
-      parseLink(made.link).secret,
-    ),
+  const made = invite(s.owner, { kind: "person", name: "Sam" });
+  const device = invite(s.owner, { kind: "device" });
+  await assert.rejects(
+    s.r.vault.invite(s.owner.device, {
+      ...made.record,
+      pair: device.record.pair,
+      expires: device.expires,
+    }),
+    /fresh device/,
+  );
+  await s.r.vault.invite(s.owner.device, made.record);
+  await assert.rejects(preview(made.link, s.http), (e) => e.approval === true);
+  await assert.rejects(preview(made.link, s.http, "12345"), /didn’t match/);
+  const other = await join(made.link, {
+    http: s.http,
+    code: totpCode(secret, now30()),
   });
-  assert.equal(bare.status, 401);
-  assert.equal(bare.json.bundle, undefined);
-  await assert.rejects(
-    join(made.link, { label: "x", http: s.http }),
-    (e) => e.approval === true,
-  );
-  await assert.rejects(
-    join(made.link, { label: "x", http: s.http, code: "000000" }),
-    /didn’t match/,
-  );
-  const phone = await join(
-    await approveDevice(s, made, totpCode(secret, now30())),
-    { label: "iPhone", http: s.http },
-  );
-  assert.equal(phone.secret, s.owner.secret);
-  maya.ws.close();
+  assert.equal(other.secret, s.owner.secret);
+  assert.equal(other.ownerRoot, undefined);
 });
 
 test("approval: five wrong codes end the invite", async (t) => {
   const s = await setup(t);
   await withTotp(s);
   const maya = await connect(s.base, s.owner);
-  const made = invite(s.owner, { kind: "device" });
+  const made = invite(s.owner, { kind: "person" });
   await maya.request({ type: "invite", invite: made.record });
   for (let i = 0; i < 4; i++)
     await assert.rejects(

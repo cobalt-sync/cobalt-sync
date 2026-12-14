@@ -490,6 +490,7 @@ export async function openVault({ records, roster, guided = false }) {
       } = record;
       if (pair !== undefined || role === "owner") {
         if (
+          role !== active(by).role ||
           pair !== sha256Hex(active(by).key) ||
           expires > Date.now() + 5 * minute
         )
@@ -534,11 +535,8 @@ export async function openVault({ records, roster, guided = false }) {
         };
       changed();
     },
-    /**
-     * Release an encrypted invite to whoever holds the link. With passkeys or
-     * an authenticator set up, the new device must also be approved: a code
-     * from the authenticator app, or a passkey in the browser.
-     */
+    // A device link requires the issuer's signature over this recipient.
+    // A person link has no live issuer, so keep the configured second factor.
     async readInvite(id, auth, code, request) {
       dynamic();
       let invite = validId(id) && (await records.get("invite", id));
@@ -548,8 +546,8 @@ export async function openVault({ records, roster, guided = false }) {
         authHash(auth) !== invite.authHash
       )
         fail(404, "This invite link is wrong, used or expired");
-      if (!invite.approved && (await factors.enabled())) {
-        if (!code) fail(401, "Approve this device to continue");
+      if (!invite.pair && !invite.approved && (await factors.enabled())) {
+        if (!code) fail(401, "Verify your identity to accept this invitation.");
         if (!(await factors.totpUse(code))) {
           // A leaked link alone can't be brute forced: five wrong codes end it.
           const misses = (invite.misses ?? 0) + 1;
@@ -624,10 +622,12 @@ export async function openVault({ records, roster, guided = false }) {
       }
       return { scan: invite.request };
     },
-    /** A passkey in the browser approved this invite. */
+    /** A passkey can release a person invitation, never a device grant. */
     async approveInvite(id) {
       const invite = validId(id) && (await records.get("invite", id));
       if (!current(invite)) fail(404, "This invite is used or expired");
+      if (invite.pair)
+        fail(400, "Compare the numbers in Obsidian on both devices.");
       await records.put(
         "invite",
         id,
@@ -642,17 +642,18 @@ export async function openVault({ records, roster, guided = false }) {
       if (members.has(member.device)) fail(409, "Device exists");
       unlocked();
       const peek = validId(id) && (await records.get("invite", id));
-      if (!peek?.approved && (await factors.enabled()))
-        fail(401, "Approve this device to continue");
       if (
         !current(peek) ||
         typeof auth !== "string" ||
         authHash(auth) !== peek.authHash
       )
         fail(404, "This invite link is wrong, used or expired");
+      if (!peek.pair && !peek.approved && (await factors.enabled()))
+        fail(401, "Verify your identity to accept this invitation.");
       if (
         peek.pair &&
         (!peek.packet ||
+          active(peek.by)?.role !== peek.role ||
           peek.request?.key !== member.key ||
           peek.request?.device !== member.device)
       )

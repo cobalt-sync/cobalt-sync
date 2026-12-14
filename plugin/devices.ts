@@ -126,7 +126,7 @@ export class InviteModal extends Modal {
     if (this.incoming) {
       this.titleEl.setText("Check the other device");
       contentEl.createEl("p", {
-        text: "Keep this window open. You’ll compare a number on both devices before approving.",
+        text: "Keep Obsidian open on both devices to compare numbers.",
       });
     } else {
       this.link = made.link;
@@ -172,7 +172,12 @@ export class InviteModal extends Modal {
     });
     this.status = contentEl.createDiv({ cls: "cobalt-sync-invite-status" });
     setIcon(this.status.createSpan(), "loader");
-    this.status.createSpan({ text: "Waiting for the device to join…" });
+    this.status.setAttribute("role", "status");
+    const waiting =
+      this.kind === "device"
+        ? "Waiting for the other device…"
+        : "Waiting for them to join…";
+    const progress = this.status.createSpan({ text: waiting });
     if (this.kind === "device") {
       this.recipient = "";
       const tick = () => {
@@ -207,10 +212,17 @@ export class InviteModal extends Modal {
         });
         if (this.closed || !this.status || Date.now() >= made.expires) return;
         if (!result.ok) {
-          this.status.setText(result.error ?? "Create a new code.");
+          // iOS can suspend the socket while the user copies a link to another device.
+          if (result.retryable && !this.host.channel.error) {
+            progress.setText(
+              "Reconnecting… Keep Obsidian open on this device.",
+            );
+            this.timer = window.setTimeout(() => void check(), 2500);
+          } else this.status.setText(result.error ?? "Create a new code.");
           return;
         }
         if (!result.scan) {
+          if (progress.textContent !== waiting) progress.setText(waiting);
           this.timer = window.setTimeout(() => void check(), 1250);
           return;
         }

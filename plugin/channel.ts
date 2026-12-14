@@ -55,6 +55,7 @@ export type DeviceRequest = {
 };
 type Reply = {
   directRecovery?: boolean;
+  retryable?: boolean;
   signIn?: string[];
   recovery?: string[];
   request?: DeviceRequest;
@@ -228,12 +229,17 @@ export class Channel {
       return Promise.resolve({
         ok: false,
         error: "Connect to the server first",
+        retryable: true,
       });
     const ref = ++this.ref;
     return new Promise((resolve) => {
       const timer = window.setTimeout(() => {
         this.replies.delete(ref);
-        resolve({ ok: false, error: "The server did not answer" });
+        resolve({
+          ok: false,
+          retryable: true,
+          error: "The server did not answer",
+        });
       }, 10000);
       this.replies.set(ref, (r) => {
         window.clearTimeout(timer);
@@ -442,7 +448,7 @@ export class Channel {
       if (e.code === 4003)
         this.error = "This device was removed from the vault";
       for (const done of this.replies.values())
-        done({ ok: false, error: "Disconnected" });
+        done({ ok: false, retryable: true, error: "Disconnected" });
       this.replies.clear();
       if (!this.disposed && !this.paused && !this.error)
         this.reconnect = window.setTimeout(

@@ -643,6 +643,10 @@ body .cobalt-sync-start h2,
 .cobalt-sync-connect-lede {
   margin: 8px 0 4px;
 }
+.cobalt-sync-connect button.cobalt-sync-verify {
+  width: 100%;
+  margin: 14px 0 6px;
+}
 .cobalt-sync-connect-warning {
   padding: 10px 12px;
   border-radius: var(--radius-m);

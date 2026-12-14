@@ -95,6 +95,9 @@ export function api({
   // A busy round of device pairing polls must not lock an owner out of
   // recovery. Keep the read-only ticket checks and actual proofs separate.
   const allowTicket = limiter();
+  // A device waiting for a number match polls this route. Keep those reads
+  // separate from dashboard sign-in and device removal.
+  const allowInvite = limiter();
   const allowDeviceRequests = limiter(90);
   const allowRecovery = limiter(8);
   const allowLookup = limiter(12);
@@ -263,7 +266,8 @@ export function api({
       return json(200, { ok: true });
     }
     if (method === "POST" && pathname === "/v1/invite") {
-      limited();
+      if (!allowInvite(client))
+        throw new VaultError(429, "Too many invite checks. Wait a minute.");
       const { id, auth, code, request: scan } = await body(request);
       return json(200, await vault.readInvite(id, auth, code, scan));
     }

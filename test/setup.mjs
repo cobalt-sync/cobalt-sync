@@ -2,7 +2,7 @@
 //   an empty server prints a setup link → a fresh vault connects through
 //   settings → the recovery kit appears → the dashboard opens from Obsidian →
 //   a passkey (Chromium's virtual authenticator) and an authenticator app are
-//   added → a phone joins with an invite plus a 6-digit code → both sync →
+//   added → a phone pairs by matching numbers without a browser → both sync →
 //   passkey sign-in and passkey approval work → a third device restores with
 //   the recovery key → a removed device stops.
 // Synthetic vaults only; no lab keys are used.
@@ -343,9 +343,9 @@ try {
     async () => (await label(a)) === "Up to date",
   );
 
-  // 5. A phone joins: invite QR, then approval with a 6-digit code.
+  // 5. Device links require a fresh recipient and a matching signed approval.
   await plugin(a, (t) => t.openInvite("device"));
-  const invite = await until("invite QR code is ready", () =>
+  await until("invite QR code is ready", () =>
     plugin(
       a,
       (t) => document.querySelector(".cobalt-sync-qr svg") && t.inviting?.link,
@@ -431,13 +431,24 @@ try {
     buffer: qr,
   });
   const joinModal = b.locator(".modal.cobalt-sync-connect");
-  await joinModal.getByText("Confirm it’s you").waitFor({ timeout: 7000 });
+  await joinModal
+    .getByText("Check your other device")
+    .waitFor({ timeout: 7000 });
   await b.keyboard.press("Escape");
   await joinModal.waitFor({ state: "hidden" });
   console.log(
     "PASS camera denied, invalid photo rejected, QR photo opens confirmation",
   );
 
+  // The cancelled scan reserved its own keys. Issue a fresh QR for the camera.
+  await plugin(a, (t) => {
+    t.inviting.close();
+    t.openInvite("device");
+  });
+  await until("fresh camera link ready", () =>
+    plugin(a, (t) => t.inviting?.link),
+  );
+  const cameraQR = await a.locator(".cobalt-sync-qr").screenshot();
   const phonePage = await openSettings(b);
   const panel = phonePage.locator(".cobalt-sync-start");
   const live = panel.getByRole("button", { name: "Scan QR code" });
@@ -470,7 +481,7 @@ try {
         return stream;
       },
     });
-  }, qr.toString("base64"));
+  }, cameraQR.toString("base64"));
   await live.click();
   await panel.locator("video").waitFor({ state: "visible" });
   await panel.getByRole("button", { name: "Back" }).click();
@@ -481,7 +492,9 @@ try {
   await live.click();
   await panel.getByText("Point your camera", { exact: false }).waitFor();
   await phonePage.evaluate(() => window.showCode());
-  await joinModal.getByText("Confirm it’s you").waitFor({ timeout: 8000 });
+  await joinModal
+    .getByText("Check your other device")
+    .waitFor({ timeout: 8000 });
   assert.equal(
     await phonePage.evaluate(() => window.cameraTrack.readyState),
     "ended",
@@ -494,26 +507,25 @@ try {
   console.log(
     "PASS live camera reads owner QR and stops on cancel and success",
   );
-  // The OS camera still delivers the same link through Obsidian's URI handler.
   await b.keyboard.press("Escape");
   await joinModal.waitFor({ state: "hidden" });
-
+  await plugin(a, (t) => {
+    t.inviting.close();
+    t.openInvite("device");
+  });
+  const invite = await until("fresh device link ready", () =>
+    plugin(a, (t) => t.inviting?.link),
+  );
   await plugin(
     b,
     (t, link) => t.openLink(Object.fromEntries(new URL(link).searchParams)),
     invite,
   );
-  await joinModal.locator("text=Confirm it’s you").waitFor();
-  await joinModal.locator("input[placeholder='123456']").waitFor();
-  await joinModal.screenshot({ path: join(evidence, "connect-approve.png") });
-  await joinModal.locator("input[placeholder='123456']").fill("12345");
-  await joinModal.locator("button.mod-cta").click();
-  await joinModal.getByText("That code didn’t match").waitFor();
-  console.log("PASS wrong authenticator code leaves a retry form");
-  await joinModal
-    .locator("input[placeholder='123456']")
-    .fill(await freshCode(totpSecret));
-  await joinModal.locator("button.mod-cta").click();
+  await joinModal.locator(".cobalt-sync-match").waitFor({ timeout: 8000 });
+  assert.doesNotMatch(
+    await joinModal.innerText(),
+    /browser|dashboard|passkey|authenticator|recovery/i,
+  );
   const approveMatching = async (joining) => {
     const issuer = a.locator(".modal.cobalt-sync-invite");
     const code = await issuer
@@ -887,6 +899,126 @@ try {
   });
   apps.push(extra);
   const d = extra.page;
+  // Copy a link from a phone to a desktop after a simulated disconnect.
+  await plugin(b, (t) => {
+    const request = t.channel.request.bind(t.channel);
+    t.channel.request = (message, ...args) => {
+      if (message.type === "pairing") {
+        t.channel.request = request;
+        return Promise.resolve({
+          ok: false,
+          retryable: true,
+          error: "Disconnected",
+        });
+      }
+      return request(message, ...args);
+    };
+    t.openInvite("device");
+  });
+  const phoneInvite = b.locator(".modal.cobalt-sync-invite");
+  await phoneInvite.getByText(/Reconnecting…/).waitFor({ timeout: 5000 });
+  await b.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async (value) => {
+        window.transfer = value;
+      },
+    });
+  });
+  await phoneInvite.getByRole("button", { name: "Copy link" }).click();
+  const copied = await b.evaluate(() => {
+    delete navigator.clipboard.writeText;
+    const url = window.transfer;
+    delete window.transfer;
+    return url;
+  });
+  const newSettings = await openSettings(d);
+  await d.evaluate(() => {
+    window.open = (url) => {
+      window.approvalUrl = url;
+      return null;
+    };
+  });
+  await newSettings
+    .getByRole("button", { name: "Paste link", exact: true })
+    .click();
+  await newSettings
+    .locator(".cobalt-sync-settings input[type=text]")
+    .fill(copied);
+  await newSettings.locator(".cobalt-sync-settings button.mod-cta").click();
+  const pasted = d.locator(".modal.cobalt-sync-connect");
+  const match = await pasted
+    .locator(".cobalt-sync-match")
+    .innerText({ timeout: 10000 });
+  assert.equal(
+    await phoneInvite
+      .locator(".cobalt-sync-match")
+      .innerText({ timeout: 6000 }),
+    match,
+  );
+  assert.doesNotMatch(
+    await pasted.innerText(),
+    /dashboard|browser|passkey|recover|authenticator/i,
+  );
+  assert.equal(await d.evaluate(() => window.approvalUrl), undefined);
+  assert.equal(await plugin(d, (t) => !!t.setUp), false);
+  await phoneInvite.getByRole("button", { name: "Cancel" }).click();
+  await d.keyboard.press("Escape");
+  await pasted.waitFor({ state: "hidden" });
+  console.log(
+    "PASS phone link paste, reconnect, matching codes without a browser and cancellation",
+  );
+
+  // A separate person invitation still uses the configured second factor.
+  await plugin(a, (t) => t.openInvite("person"));
+  const share = a.locator(".modal.cobalt-sync-invite");
+  await share.locator("input").fill("Sam");
+  await share.getByRole("button", { name: "Create link" }).click();
+  const sharedLink = await until("person invite ready", () =>
+    plugin(a, (t) => t.inviting?.link),
+  );
+  await plugin(d, (t, url) => t.openLink(url), sharedLink);
+  await pasted.locator("input[placeholder='123456']").fill("12345");
+  await pasted.getByRole("button", { name: "Verify code" }).click();
+  await pasted.getByText("That code didn’t match").waitFor();
+  await pasted.screenshot({ path: join(evidence, "connect-approve.png") });
+  await pasted.getByRole("button", { name: "Verify in browser" }).click();
+  const inviteId = new URL(sharedLink).searchParams.get("invite").split(".")[0];
+  const verifyUrl = await d.evaluate(() => window.approvalUrl);
+  assert(verifyUrl === base + "/approve#" + inviteId);
+  await d.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await web.goto(verifyUrl);
+  const purposeCheck = await web.evaluate(async (invite) => {
+    const options = await fetch("/v1/auth/passkey/options", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ purpose: "approve", invite }),
+    });
+    const invalid = await fetch("/v1/auth/passkey/options", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ purpose: "approve" }),
+    });
+    return {
+      verification: (await options.json()).userVerification,
+      invalid: invalid.status,
+    };
+  }, inviteId);
+  assert.deepEqual(purposeCheck, { verification: "required", invalid: 400 });
+  const verified = web.waitForResponse((r) =>
+    r.url().endsWith("/v1/auth/passkey/verify"),
+  );
+  await web.getByRole("button", { name: "Verify with passkey" }).click();
+  assert.equal((await verified).headers()["set-cookie"], undefined);
+  await web.getByRole("heading", { name: "Identity verified" }).waitFor();
+  await pasted.getByText(/invited you to share/).waitFor({ timeout: 10000 });
+  await d.keyboard.press("Escape");
+  await pasted.waitFor({ state: "hidden" });
+  await plugin(a, (t) => t.inviting.close());
+  console.log(
+    "PASS a person invite still requires separate verification without signing in",
+  );
+
   await plugin(
     d,
     (t, link) => {
@@ -921,39 +1053,12 @@ try {
     },
     incoming,
   );
-  const inviteId = await until("owner starts approval", () =>
+  await until("owner starts approval", () =>
     plugin(a, (t) => t.inviting?.activeId),
   );
-  await freshModal.getByRole("button", { name: "Approve in browser" }).click();
-  assert(
-    (await d.evaluate(() => window.approvalUrl)) ===
-      base + "/approve#" + inviteId,
-  );
-  await web.goto(base + "/approve#" + inviteId);
-  const purposeCheck = await web.evaluate(async (invite) => {
-    const options = await fetch("/v1/auth/passkey/options", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ purpose: "approve", invite }),
-    });
-    const invalid = await fetch("/v1/auth/passkey/options", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ purpose: "approve" }),
-    });
-    return {
-      verification: (await options.json()).userVerification,
-      invalid: invalid.status,
-    };
-  }, inviteId);
-  assert.deepEqual(purposeCheck, { verification: "required", invalid: 400 });
-  await web.getByRole("button", { name: "Approve with a passkey" }).click();
-  await web.waitForSelector("text=Approved");
-  await d.evaluate(() => window.dispatchEvent(new Event("focus")));
   await approveMatching(freshModal);
-  await until(
-    "empty vault pairs after passkey and number match without another form",
-    () => plugin(d, (t) => t.setUp && !!t.c),
+  await until("empty vault pairs after number match without another form", () =>
+    plugin(d, (t) => t.setUp && !!t.c),
   );
   const tabletName = await until("new device name filled automatically", () =>
     plugin(d, (t) => t.members.find((m) => m.device === t.c.device)?.label),
@@ -985,7 +1090,12 @@ try {
   await tablet.getByRole("button", { name: "Remove device" }).click();
   await web.getByText("Remove " + tabletName + "?").waitFor();
   await web.screenshot({ path: join(evidence, "dashboard-remove.png") });
+  const removal = web.waitForResponse(
+    (r) => r.url().endsWith("/v1/admin/remove"),
+    { timeout: 10000 },
+  );
   await web.getByRole("button", { name: "Remove with a passkey" }).click();
+  assert.equal((await removal).status(), 200);
   await until("owner rotates after dashboard approval", () =>
     plugin(a, (t) => t.c.epoch === 1),
   );

@@ -129,12 +129,12 @@ export function dashboard() {
 
 export function approve() {
   return layout(
-    "Approve device",
-    `<div id="approve"><h1>Approve a new device</h1>
-<p class="lede">A device is joining your vault with an invite link. Approve it only if you just scanned or opened that link yourself.</p>
-<p><button type="button" data-approve>Approve with a passkey</button></p>
+    "Verify your invitation",
+    `<div id="approve"><h1>Verify your invitation</h1>
+<p class="lede">Use your passkey only if you just opened an invitation in Obsidian on this device. Your notes stay encrypted.</p>
+<p><button type="button" data-approve>Verify with passkey</button></p>
 <p class="error" data-error></p>
-<p class="fine">No passkey nearby? Enter the code from your authenticator app in Obsidian instead.</p></div>`,
+</div>`,
   );
 }
 
@@ -560,12 +560,13 @@ async function approvePage() {
   const root = $("#approve"); if (!root) return;
   const invite = location.hash.slice(1);
   const button = root.querySelector("[data-approve]");
-  if (!passkeys()) { button.disabled = true; root.querySelector("[data-error]").textContent = "Passkeys need HTTPS. Use your authenticator code in Obsidian."; return; }
+  if (!passkeys()) { button.disabled = true; root.querySelector("[data-error]").textContent = "Passkeys need HTTPS and a compatible browser. Return to Obsidian to try another method."; return; }
   button.addEventListener("click", async () => {
     try {
+      button.disabled = true;
       await api("/v1/auth/passkey/verify", { response: await usePasskey("/v1/auth/passkey/options",{purpose:"approve",invite}), purpose: "approve", invite });
-      root.replaceChildren(el("h1", {}, "Approved"), el("p", { class: "lede" }, "Return to Obsidian to finish connecting."));
-    } catch (e) { root.querySelector("[data-error]").textContent = e.message; }
+      root.replaceChildren(el("h1", {}, "Identity verified"), el("p", { class: "lede" }, "Return to Obsidian to review the invitation."));
+    } catch (e) { button.disabled = false; root.querySelector("[data-error]").textContent = e.message; }
   });
 }
 window.addEventListener("hashchange",()=>{ if($("#app") && location.hash) load(); });
