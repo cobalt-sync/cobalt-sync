@@ -187,18 +187,18 @@ export async function openVault({ records, roster, guided = false }) {
       await records.put("setup", codeHash(code), { expires }, expires);
       return { code, expires };
     },
-    // Called under serialize after enrollment or a fresh passkey assertion.
+    // Called under serialize after the pinned owner chooses a setup method.
     // Replace any previous QR. Legacy log codes live in a separate namespace.
-    async firstDeviceCode() {
+    async firstDeviceCode({ passkeyRequired = true } = {}) {
       dynamic();
-      if (!guided || space || !(await factors.enabled()))
+      if (!guided || space || passkeyRequired !== (await factors.enabled()))
         fail(409, "Setup unavailable");
       const code = newSetupCode();
       const expires = Date.now() + setupMinutes * minute;
       await records.put(
         "setup",
         "first-device",
-        { hash: codeHash(code), expires },
+        { hash: codeHash(code), expires, passkeyRequired },
         expires,
       );
       return { code, expires };
@@ -224,7 +224,9 @@ export async function openVault({ records, roster, guided = false }) {
         if (
           !current ||
           current.expires <= Date.now() ||
-          current.hash !== codeHash(code)
+          current.hash !== codeHash(code) ||
+          // A QR created before passkey enrollment cannot bypass it.
+          (current.passkeyRequired ?? true) !== (await factors.enabled())
         )
           fail(403, "Open the server in your browser for a new link");
         await records.remove("setup", "first-device");

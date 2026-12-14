@@ -4,24 +4,30 @@ import { chromium } from "playwright";
 import { fixture, env } from "./setup-proxy.mjs";
 import { join } from "../shared/join.mjs";
 
-test("Tailscale first run, passkey renewal after restart and one-time Obsidian claim", async (t) => {
+async function setupBrowser(t, usePasskey) {
   const { send, restart } = await fixture(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(8000);
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      ctap2Version: "ctap2_1",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-    },
-  });
+  if (usePasskey) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("WebAuthn.enable");
+    await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: {
+        protocol: "ctap2",
+        ctap2Version: "ctap2_1",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+      },
+    });
+  } else {
+    await page.addInitScript(() => {
+      delete window.PublicKeyCredential;
+    });
+  }
   let registration;
   await page.route(env.PUBLIC_URL + "/**", async (route) => {
     const req = route.request(),
@@ -51,10 +57,41 @@ test("Tailscale first run, passkey renewal after restart and one-time Obsidian c
     await a.waitFor();
     return a.getAttribute("href");
   };
+  return { send, restart, click, link, page, registration: () => registration };
+}
+
+test("owner can skip the passkey in a browser without WebAuthn, renew and claim", async (t) => {
+  const { send, page, click, link } = await setupBrowser(t, false);
+  await click("Set up Cobalt Sync");
+  assert.ok(await page.locator("#proceed").isDisabled());
+  await click("Continue without a passkey");
+  await link();
+  await page.clock.setFixedTime(new Date(Date.now() + 310000));
+  await page.getByText("The code expired.", { exact: false }).waitFor();
+  await page.clock.setFixedTime(new Date());
+  await click("Continue without a passkey");
+  await join(await link(), { name: "Alex", label: "Laptop", http: send });
+  await page.getByText("Your first device is connected").waitFor();
+  await page.getByText("To open the dashboard", { exact: false }).waitFor();
+  assert.equal((await send("/v1/auth")).json.passkeys, false);
+});
+
+test("Tailscale first run, passkey renewal after restart and one-time Obsidian claim", async (t) => {
+  const { send, restart, click, link, page, registration } = await setupBrowser(
+    t,
+    true,
+  );
   await page.screenshot({ path: ".lab/guided-welcome.png" });
   await click("Set up Cobalt Sync");
+  await page.screenshot({ path: ".lab/guided-choice.png" });
+  const skipped = await send("/v1/setup/without-passkey", {});
   await click("Create passkey");
   const old = await link();
+  await assert.rejects(
+    join(skipped.json.link, { name: "Test", label: "Old", http: send }),
+    /new link/,
+  );
+  assert.equal((await send("/v1/setup/without-passkey", {})).status, 409);
   await page.screenshot({
     path: ".lab/guided-connect.png",
     mask: [page.locator(".qr")],
@@ -63,9 +100,11 @@ test("Tailscale first run, passkey renewal after restart and one-time Obsidian c
   await page.getByText("The code expired.", { exact: false }).waitFor();
   assert.equal(await page.locator("#pair a").count(), 0);
   await page.clock.setFixedTime(new Date());
-  assert.equal((await send("/v1/setup/finish", registration)).status, 409);
+  assert.equal((await send("/v1/setup/finish", registration())).status, 409);
   await restart();
   await page.reload();
+  assert.ok(await page.locator("#skip").isHidden());
+  assert.equal((await send("/v1/setup/without-passkey", {})).status, 409);
   await click("Get a new code");
   const fresh = await link();
   assert.ok(fresh !== old);

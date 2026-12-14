@@ -159,7 +159,9 @@ export function api({
     }
     if (
       method === "POST" &&
-      (pathname === "/v1/setup/options" || pathname === "/v1/setup/finish")
+      (pathname === "/v1/setup/options" ||
+        pathname === "/v1/setup/finish" ||
+        pathname === "/v1/setup/without-passkey")
     ) {
       limited();
       if (
@@ -176,8 +178,13 @@ export function api({
       // Enrollment, QR renewal and a first-device claim must never race.
       return vault.serialize(async () => {
         const f = vault.factors;
-        const needsPasskey = !(await f.enabled());
-        if (vault.fixed || vault.claimed || enroll !== needsPasskey)
+        const skip = pathname === "/v1/setup/without-passkey";
+        const canEnroll = !(await f.enabled());
+        if (
+          vault.fixed ||
+          vault.claimed ||
+          (skip ? !canEnroll : enroll !== canEnroll)
+        )
           throw new VaultError(
             409,
             "Setup changed. Refresh this page to continue.",
@@ -195,15 +202,19 @@ export function api({
                 })
               : await f.signInOptions({ ...place, purpose }),
           );
-        if (enroll)
-          await f.register({
-            ...place,
-            response,
-            name: "Owner passkey",
-            first: true,
-          });
-        else await f.signIn({ ...place, response, purpose });
-        const { code, expires } = await vault.firstDeviceCode();
+        if (!skip) {
+          if (enroll)
+            await f.register({
+              ...place,
+              response,
+              name: "Owner passkey",
+              first: true,
+            });
+          else await f.signIn({ ...place, response, purpose });
+        }
+        const { code, expires } = await vault.firstDeviceCode({
+          passkeyRequired: !skip,
+        });
         const link = setupLink(publicUrl, code);
         return json(200, { link, qr: renderSVG(link, { border: 1 }), expires });
       });

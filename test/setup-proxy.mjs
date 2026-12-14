@@ -71,6 +71,7 @@ export async function fixture(t, ip = "127.0.0.1") {
   return {
     send,
     legacy,
+    loginLink: (device) => server.vault.loginLink(device),
     restart: async () => {
       await server.close();
       server = await start();

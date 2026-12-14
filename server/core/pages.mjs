@@ -25,8 +25,8 @@ function layout(title, body) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${esc(title)} · ${productName}</title>
-<link rel="stylesheet" href="/app.css?v=2">
-<script src="/app.js?v=2" defer></script>
+<link rel="stylesheet" href="/app.css?v=3">
+<script src="/app.js?v=3" defer></script>
 </head><body><main>
 <header><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none"><path fill="#2047D7" d="M10 55.3333V29C10 -5 70 -5 70 29V32.6667L47 48V28A7 7 0 0 0 33 28V40Z"/><path fill="#4084FF" d="M10 63.7463 40 43.7463 40 61.0796 70 41.0796 70 47C70 63 57 76 40 76 25 76 16 72 10 63.7463Z"/></svg>${productName}</header>
 ${body}
@@ -47,14 +47,18 @@ export function setupWelcome(resume) {
     `<section id="welcome" aria-live="polite">
   <div id="intro" ${resume ? "hidden" : ""}>
     <h1>Welcome to ${productName}</h1>
-    <p class="lede">Create a passkey to manage this server, then connect your first Obsidian vault.</p>
+    <p class="lede">Choose how to sign in, then connect your first Obsidian vault.</p>
     <button type="button" id="begin">Set up ${productName}</button>
   </div>
   <div id="owner" ${resume ? "" : "hidden"}>
     <p class="fine" id="step">Step 1 of 2</p>
-    <h1 tabindex="-1" id="owner-title">Create your passkey</h1>
-    <p class="lede" id="hint">Use your fingerprint, face, screen lock or security key to sign in to this server.</p>
+    <h1 tabindex="-1" id="owner-title">Secure your server</h1>
+    <p class="lede" id="hint">We recommend a passkey. Use Face ID, a fingerprint, your device PIN or a security key to sign in.</p>
     <button type="button" id="proceed" data-resume="${resume}">Create passkey</button>
+    <div id="alternative" ${resume ? "hidden" : ""}>
+      <button type="button" class="link" id="skip">Continue without a passkey</button>
+      <p class="fine">Open the dashboard from a connected device. Keep your recovery kit in case you lose access.</p>
+    </div>
     <p role="alert" id="problem" class="error"></p>
   </div>
   <div id="connect" hidden>
@@ -172,6 +176,9 @@ button:disabled{opacity:.58;cursor:wait}
 .empty{padding:14px 16px;color:var(--muted)}
 button.link{background:none;color:var(--accent);padding:0;margin:0;font-weight:600}
 button.secondary{background:var(--card);color:var(--fg);border:1px solid var(--line)}
+#alternative{border-top:1px solid var(--line);margin-top:24px;padding-top:20px}
+#alternative .fine{margin-top:6px}
+#alternative .link{min-height:36px;text-align:left}
 #welcome{max-width:490px}#welcome h1:focus{outline:none}#welcome .lede{margin-bottom:12px}
 #welcome details{margin:16px 0;overflow-wrap:anywhere}#welcome summary{cursor:pointer;color:var(--accent);font-weight:600}
 #welcome .qr{margin:22px 0 0}#welcome .actions{margin:0}#welcome .actions>*{text-align:center}
@@ -217,9 +224,11 @@ async function usePasskey(path="/v1/auth/passkey/options",body={}) {
 }
 function setupPage() {
   const button = $("#proceed");
+  const skip = $("#skip");
   let enroll = button.dataset.resume !== "true";
   function resume() {
     enroll = false;
+    $("#alternative").hidden = true;
     $("#step").textContent = "Step 2 of 2";
     $("#owner-title").textContent = "Finish connecting your first device";
     $("#hint").textContent =
@@ -234,13 +243,21 @@ function setupPage() {
   };
   if (!passkeys()) {
     button.disabled = true;
-    $("#problem").textContent =
-      "Open this page in a browser that supports passkeys.";
+    $("#problem").textContent = enroll
+      ? "This browser can’t create passkeys. You can add one later."
+      : "Open this page in a browser that supports passkeys.";
   }
-  button.onclick = async () => {
-    button.disabled = true;
+  button.onclick = () => proceed(false);
+  skip.onclick = () => proceed(true);
+  async function proceed(withoutPasskey) {
+    button.disabled = skip.disabled = true;
     $("#problem").textContent = "";
     try {
+      if (withoutPasskey) {
+        const code = await api("/v1/setup/without-passkey", {});
+        showFirstDevice(code, true);
+        return;
+      }
       const path = "/v1/setup/options";
       const response = enroll
         ? await createPasskey(await api(path, { enroll }))
@@ -254,11 +271,12 @@ function setupPage() {
           ? "Passkey request canceled. Try again when you’re ready."
           : e.message;
     } finally {
-      button.disabled = false;
+      button.disabled = !passkeys();
+      skip.disabled = false;
     }
-  };
+  }
 }
-function showFirstDevice({ link, qr, expires }) {
+function showFirstDevice({ link, qr, expires }, withoutPasskey = false) {
   $("#owner").hidden = true;
   $("#connect").hidden = false;
   $("#connect h1").focus();
@@ -295,8 +313,9 @@ function showFirstDevice({ link, qr, expires }) {
       box.replaceChildren();
       $("#connect").hidden = true;
       $("#owner").hidden = false;
-      $("#hint").textContent =
-        "The code expired. Use your passkey to get a new one.";
+      $("#hint").textContent = withoutPasskey
+        ? "The code expired. Choose an option below to get a new one."
+        : "The code expired. Use your passkey to get a new one.";
       return;
     }
     clock.textContent =
@@ -319,7 +338,13 @@ function showFirstDevice({ link, qr, expires }) {
           { class: "lede" },
           "Save your recovery kit in Obsidian. You’ll need it if you lose access to your devices.",
         ),
-        el("a", { class: "button", href: "/dashboard" }, "Open dashboard"),
+        withoutPasskey
+          ? el(
+              "p",
+              {},
+              "To open the dashboard, go to Settings → ${productName} → Open dashboard in Obsidian.",
+            )
+          : el("a", { class: "button", href: "/dashboard" }, "Open dashboard"),
       );
     } else setTimeout(check, 2500);
   }

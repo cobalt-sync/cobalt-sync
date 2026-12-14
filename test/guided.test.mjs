@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { config } from "../server/config.mjs";
 import { fixture, env } from "./setup-proxy.mjs";
-import { join } from "../shared/join.mjs";
-import { setupLink } from "../shared/pairing.mjs";
+import { join, recover } from "../shared/join.mjs";
+import { recoveryKey, setupLink } from "../shared/pairing.mjs";
 
 test("Tailscale setup requires explicit identity, proxy and HTTPS configuration", () => {
   assert.equal(config(env).setupLog, false);
@@ -70,4 +70,72 @@ test("owner setup rejects untrusted requests and pre-upgrade codes", async (t) =
     /new link/,
   );
   assert.equal((await send("/v1/admin")).status, 403);
+});
+
+test("skipping a passkey still requires the pinned owner and same-origin approval", async (t) => {
+  const { send } = await fixture(t);
+  for (const headers of [
+    { "tailscale-user-login": "other@example.test" },
+    { origin: "https://other.example.test" },
+    { "x-cobalt-sync": "" },
+  ]) {
+    assert.equal(
+      (await send("/v1/setup/without-passkey", {}, headers)).status,
+      403,
+    );
+  }
+});
+
+test("a trusted device opens the dashboard and the recovery key restores without a passkey", async (t) => {
+  const { send, loginLink, restart } = await fixture(t);
+  const skip = () => send("/v1/setup/without-passkey", {});
+  const prior = await skip();
+  const fresh = await skip();
+  assert.equal(fresh.status, 200);
+  assert.equal(fresh.headers["set-cookie"], undefined);
+  assert.equal((await send("/v1/admin")).status, 403);
+  const claim = (link, http = send) =>
+    join(link, { name: "Alex", label: "Laptop", http });
+  await assert.rejects(claim(prior.json.link), /new link/);
+  await assert.rejects(
+    claim(fresh.json.link, (p, b) =>
+      send(p, b, { "tailscale-user-login": "other@example.test" }),
+    ),
+    /Tailscale/,
+  );
+  const owner = await claim(fresh.json.link);
+  await restart();
+  assert.equal((await skip()).status, 409);
+  assert.equal((await send("/v1/admin")).status, 401);
+  assert.deepEqual((await send("/v1/auth")).json, {
+    claimed: true,
+    passkeys: false,
+    totp: false,
+  });
+  const restored = await recover({
+    server: env.PUBLIC_URL,
+    key: recoveryKey(owner.ownerRoot),
+    name: "Alex",
+    label: "Phone",
+    http: send,
+  });
+  assert.ok(
+    restored.secret === owner.secret && restored.device !== owner.device,
+  );
+  for (const device of [owner.device, restored.device]) {
+    const token = await loginLink(device);
+    const session = await send("/v1/session", { token });
+    assert.equal(session.status, 200);
+    const cookie = session.headers["set-cookie"][0].split(";")[0];
+    assert.equal(
+      (await send("/v1/admin", undefined, { cookie })).json.owner,
+      true,
+    );
+    assert.equal((await send("/v1/session", { token })).status, 403);
+    assert.equal(
+      (await send("/v1/admin/remove", { device: restored.device }, { cookie }))
+        .status,
+      403,
+    );
+  }
 });
