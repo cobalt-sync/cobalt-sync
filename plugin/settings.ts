@@ -37,6 +37,10 @@ export class Preferences extends PluginSettingTab {
     this.last = "";
     el.empty();
     el.addClass("cobalt-sync-ui", "cobalt-sync-settings");
+    if (p.blockedReason) {
+      el.createEl("p", { text: p.blockedReason });
+      return;
+    }
     if (!p.setUp) {
       this.stopScan = connectView(
         el,
@@ -54,8 +58,7 @@ export class Preferences extends PluginSettingTab {
     }
     if (!p.files) {
       el.createEl("p", {
-        text:
-          p.blockedReason || "Sync is paused. Reopen the vault to try again.",
+        text: "Sync is paused. Reopen the vault to try again.",
       });
       return;
     }

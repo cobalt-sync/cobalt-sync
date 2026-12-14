@@ -1,3 +1,4 @@
+import { SyncLimitError } from "../shared/files.mjs";
 import type { Presence } from "./editor";
 import type { Member } from "./devices";
 import type { Store } from "./io";
@@ -194,6 +195,7 @@ export class Channel {
     }
   }
   enqueue(payload: unknown) {
+    if (this.error) throw Error(this.error);
     const f = seal(this.c, "change", payload) as Frame;
     const dest =
       "outbox/" +
@@ -201,9 +203,10 @@ export class Channel {
       "-" +
       f.id +
       ".json";
+    const saved = this.store.write(dest, JSON.stringify(f));
     this.filenames.set(f.id, dest);
     this.out.set(f.id, f);
-    this.store.write(dest, JSON.stringify(f)).then(
+    saved.then(
       () => {
         this.durable.add(f.id);
         this.flush();
@@ -298,7 +301,9 @@ export class Channel {
     if (this.disposed || this.paused || this.error || this.socket) return;
     window.clearTimeout(this.reconnect);
     const ws = (this.socket = new WebSocket(
-      this.c.relay ?? "ws://127.0.0.1:" + this.c.port + "/v1",
+      __COBALT_FIXTURES__ && !this.c.relay
+        ? "ws://127.0.0.1:" + this.c.port + "/v1"
+        : this.c.relay!,
     ));
     this.lastResponse = Date.now();
     let challenged = false;
@@ -417,8 +422,12 @@ export class Channel {
         this.target = Math.max(this.target, m.seq);
         this.catchUp();
         this.hooks.state();
-      } catch {
-        this.stop("Could not verify or apply a change");
+      } catch (error) {
+        this.stop(
+          error instanceof SyncLimitError
+            ? error.message
+            : "Could not verify or apply a change",
+        );
       }
     };
     ws.onclose = (e) => {
@@ -457,6 +466,7 @@ export class Channel {
     ws?.close();
   }
   stop(reason: string) {
+    if (this.error) return;
     this.error = reason;
     this.disconnect();
     this.hooks.state();

@@ -2,7 +2,7 @@ import * as Y from "yjs";
 import { open } from "./box.mjs";
 import { validPhoto, newerProfile } from "./profile.mjs";
 import { validId } from "./wire.mjs";
-import { supported, digest, fold, maxBytes } from "./files.mjs";
+import { supported, digest, fold, maxBytes, SyncLimitError } from "./files.mjs";
 
 import {
   initialNote,
@@ -178,6 +178,10 @@ export class History {
         }
         if (op.kind === "create" || op.kind === "edit") {
           const d = op.data;
+          if (d?.size > maxBytes)
+            throw new SyncLimitError(
+              "Sync paused. A file in this vault’s history exceeds the 8 MiB preview limit.",
+            );
           check(
             Number.isSafeInteger(d.size) &&
               d.size >= 0 &&

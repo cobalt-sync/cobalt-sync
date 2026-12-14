@@ -53,6 +53,16 @@ The [phone test](test/phone.mjs) runs `npm run e2e:phone` using two instances of
 
 The official [mobile development guide](https://docs.obsidian.md/plugins/mobile) describes the emulation and why Node APIs fail on mobile. The full plugin uses the Vault API and persists encrypted state through Obsidian’s adapter. The mobile header shows [sync status](evidence/chip-sheet-synced.png), [paused sync](evidence/chip-sheet-paused.png) and [files needing review](evidence/chip-sheet-review.png). The archive, including attachment pieces, stays in memory. Native iOS and Android lifecycle behavior remains untested.
 
+## Physical device checklist
+
+Run this on both an iPhone and an Android phone before mobile submission. Use the same build on both devices, an isolated server and disposable notes. Record the platform, OS, Obsidian version, plugin commit and result for each step. Keep codes, recovery keys and private addresses out of reports.
+
+1. Pair an empty local vault with a connected desktop. Check that a mismatched number cannot complete pairing, then approve the matching request.
+2. Edit a note on the phone and attach a small image. Open both on the desktop. Edit the note on the desktop and confirm it updates on the phone.
+3. Put the phone in the background. Change a note and add a PDF on the desktop. Resume the phone and check the changes. Repeat with an offline phone edit, reconnect and verify both edits survive.
+4. Close the app completely and reopen it. Confirm pairing persists, both attachments open and editing still works in both directions. Compare the downloaded files with the originals.
+5. Remove the test device. Verify it stays disconnected after a restart and that another trusted device can still read old and new notes.
+
 ## What can break
 
 | Workload | Success condition |
@@ -62,7 +72,7 @@ The official [mobile development guide](https://docs.obsidian.md/plugins/mobile)
 | Plugin-generated Markdown | Compare the exact source for Dataview-style fields and queries, task status and dates, citation keys, templates, tables, Mermaid, callouts, math, embeds, block IDs and wiki links. A Kanban mention in documentation must stay editable. |
 | Structured snapshots | A Canvas graph must equal a submitted version and contain valid node references. Parse Bases YAML and JSON exports. Keep quoted multiline CSV, text, Kanban boards, Excalidraw documents and compressed sections byte-exact. The current file is one submitted version. Every competing original remains recoverable. |
 | Attachments | Compare complete bytes for PNG, JPG, JPEG, GIF, WebP, AVIF, PDF, MP3, M4A, OGG, WAV, WebM, MP4 and MOV. Cover zero bytes, 8 KiB inline and 768 KiB chunk boundaries, multi-chunk payloads and damaged or missing pieces. The desktop plugin also produces and renders a real PNG. |
-| Eligibility and exclusions | Check Markdown at and over 256 KiB, invalid UTF-8, NUL, BOM, CR and mixed newlines. A file over 64 MiB is held while other files transfer. Hidden plugin data, scripts, unsafe paths and linked files stay out. |
+| Eligibility and exclusions | Check Markdown at and over 256 KiB, invalid UTF-8, NUL, BOM, CR and mixed newlines. A file over 8 MiB is held while other files transfer. Hidden plugin data, scripts, unsafe paths and linked files stay out. |
 | Identity and recovery | Simultaneous renames, a new file claiming the same path, a format-changing move, device-local disappearance, removal against an unseen edit, delete and recreate, repeated recovery, and a crash on each side of disk installation. Verify exact surviving content and stable IDs. |
 | Faults and replay | Reject missing dependencies before applying any part of a batch. Preserve known good bytes for an inconsistent patch. Test interrupted attachments, duplicate packets, interrupted projections, server restart, queued edits, feed truncation and stale editor saves. |
 

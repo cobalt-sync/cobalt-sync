@@ -8,7 +8,7 @@ import {
   same,
   validPublicKey,
 } from "./crypto.mjs";
-import { productId, legacyProtocol } from "./product.mjs";
+import { productId } from "./product.mjs";
 import { validId } from "./wire.mjs";
 
 // Joining a vault, shared by the plugin, the server and tests. Portable: no
@@ -128,11 +128,7 @@ export function parseLink(input) {
       return null;
     }
     const action = (u.host + u.pathname).replace(/^\/+/, "");
-    if (
-      u.protocol !== "obsidian:" ||
-      ![productId, legacyProtocol].includes(action)
-    )
-      return null;
+    if (u.protocol !== "obsidian:" || action !== productId) return null;
     params = Object.fromEntries(u.searchParams);
   }
   const server = params?.server;

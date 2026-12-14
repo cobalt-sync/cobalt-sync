@@ -1,4 +1,4 @@
-import { productName, productId, legacyProtocol } from "../shared/product.mjs";
+import { productName, productId } from "../shared/product.mjs";
 import {
   MarkdownView,
   Menu,
@@ -9,6 +9,7 @@ import {
   TFile,
 } from "obsidian";
 import { Channel, type Config, type DeviceRequest } from "./channel";
+import { SyncLimitError } from "../shared/files.mjs";
 import type { Store } from "./io";
 import { boot, notSetUp, saveDevice, saveEpoch, type Booted } from "./boot";
 import { ConnectModal, RestoreModal, type Joined } from "./connect";
@@ -130,27 +131,33 @@ export default class CobaltSync extends Plugin {
     this.tab = new Preferences(this);
     this.addSettingTab(this.tab);
     // QR codes and links open obsidian://cobalt-sync?server=…&setup|invite=…
-    for (const action of [productId, legacyProtocol]) {
-      this.registerObsidianProtocolHandler(action, (params) =>
-        this.openLink(params),
-      );
-    }
+    this.registerObsidianProtocolHandler(productId, (params) =>
+      this.openLink(params),
+    );
     let booted: Booted | string;
     try {
       booted = await boot(this);
-    } catch {
-      booted = "Could not read this device's setup";
+      if (typeof booted !== "string") {
+        await this.start(booted);
+        return;
+      }
+    } catch (error) {
+      if (error instanceof SyncLimitError) {
+        this.setUp = true;
+        new Notice(error.message);
+        booted = error.message;
+      } else {
+        if (this.setUp) throw error;
+        booted = "Could not read this device's setup";
+      }
     }
-    if (typeof booted === "string") {
-      const status = (this.setupStatus = this.addStatusBarItem());
-      status.addClass("cobalt-sync-status", "mod-clickable");
-      status.setText(
-        `${productName} · ` + (booted === notSetUp ? "Connect" : booted),
-      );
-      status.onclick = () => this.openSettings();
-      return;
-    }
-    await this.start(booted);
+    if (booted !== notSetUp) this.blockedReason = booted;
+    const status = (this.setupStatus = this.addStatusBarItem());
+    status.addClass("cobalt-sync-status", "mod-clickable");
+    status.setText(
+      `${productName} · ` + (booted === notSetUp ? "Connect" : booted),
+    );
+    status.onclick = () => this.openSettings();
   }
   // The settings window is optional and can live in a separate popout.
   get settingsWindow() {
@@ -242,8 +249,7 @@ export default class CobaltSync extends Plugin {
     const { c, store, disk, root } = booted;
     this.c = c;
     this.store = store;
-    // Our launcher provisions a fresh, unconnected vault. A stock Obsidian profile
-    // can have the Sync core plugin enabled before it has any remote connection.
+    // The built-in Sync plugin can be enabled without a remote vault.
     const check = async () => {
       try {
         const community: unknown = JSON.parse(
@@ -336,10 +342,7 @@ export default class CobaltSync extends Plugin {
           p,
         ),
     });
-    store.onFailure = () =>
-      this.channel.stop(
-        "Couldn’t save sync data. Check your storage and reopen the vault.",
-      );
+    store.onFailure = (reason) => this.channel.stop(reason);
     this.books.sharing = preferences?.sharing !== false;
     if (this.room) this.room.sharing = this.books.sharing;
     this.channel.paused = preferences?.paused === true;

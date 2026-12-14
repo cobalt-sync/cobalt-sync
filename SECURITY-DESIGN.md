@@ -55,7 +55,7 @@ A removal invalidates the previous recovery kit, dashboard codes and recovery pa
 
 ### Compatibility across the product rename
 
-The plugin ID and previous link handler remain recognized. PQ2 uses a separate key encoding, protocol labels and invitation format. Classical vaults require their matching earlier build. Never reuse their devices, data volumes, recovery kits or databases in PQ2. See the [migration notes](SELF-HOSTING.md#upgrade-from-tandem).
+The plugin registers only `obsidian://cobalt-sync` and rejects links using the former name. PQ2 uses a separate key encoding, protocol labels and invitation format. Classical vaults require their matching earlier build. Never reuse their devices, data volumes, recovery kits or databases in PQ2. See the [migration notes](SELF-HOSTING.md#upgrade-from-tandem).
 
 ### Removing a device
 
@@ -83,7 +83,7 @@ The [fixture generator](scripts/fixtures.mjs) simulates an already completed pai
 
 - A fresh random challenge requires the connecting device to demonstrate possession of its own signing key. Signed messages use a different context. The server and clients check space, sender, frame type, lengths and signature. Duplicate operation IDs reuse their receipt. SQLite stores only persistent ciphertext frames with routing data. Presence is forwarded in memory.
 - Each [encrypted frame](shared/box.mjs) has a random 192-bit ID, a separate [HKDF-SHA-256](https://www.rfc-editor.org/rfc/rfc5869.html) derived key, a random 96-bit IV and an [AES-256-GCM](https://developer.mozilla.org/en-US/docs/Web/API/AesGcmParams) authentication tag. The version, space, device, kind and ID are bound as authenticated data. ML-DSA-87 signatures cover the header and encrypted body. Retries reuse the original frame.
-- All supported payloads go through that path, including note edits and name, attachment bytes, digest and filename, cursor, selection, viewing state and typing. The demo roster names and initial note are provisioned locally. The [file archive](shared/history.mjs), disk mapping, [feed checkpoint](shared/feed.mjs), outbox and Yjs checkpoint are encrypted in the plugin’s state folder. An ordered list of encrypted piece IDs, total size and SHA-256 digest binds each larger file. The client verifies the assembled bytes before installation. See [recovery limits](RECOVERY.md). The normal local Markdown and attachments remain readable by Obsidian.
+- All supported payloads go through that path, including note edits and name, attachment bytes, digest and filename, cursor, selection, viewing state and typing. The [file archive](shared/history.mjs), disk mapping, [feed checkpoint](shared/feed.mjs), and outbox are encrypted in the plugin’s state folder. An ordered list of encrypted piece IDs, total size and SHA-256 digest binds each larger file. The client verifies the assembled bytes before installation. See [recovery limits](RECOVERY.md). The normal local Markdown and attachments remain readable by Obsidian.
 - The fixed-roster demo is for **loopback only**. It uses local WebSockets, static test identities, readable test key files and a trusted enrollment fixture. It lacks the production HTTPS gateway, accounts, key rotation, trustworthy anti-rollback across a fresh install, recovery enrollment, revocation and scalable encrypted file storage. Test keys must never become real keys. A storage marker scan is a regression check. Independent review is still required.
 
 ## 2. Define what is private

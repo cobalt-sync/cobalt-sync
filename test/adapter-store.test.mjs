@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { AdapterStore } from "../plugin/adapter-store.ts";
+import { maxArchiveBytes, maxBytes, SyncLimitError } from "../shared/files.mjs";
+
+function memory(files = {}) {
+  const data = new Map(Object.entries(files));
+  return {
+    data,
+    async list() {
+      return { files: [...data.keys()], folders: [] };
+    },
+    async exists(p) {
+      return p === "state" || data.has(p);
+    },
+    async stat(p) {
+      return { type: "file", size: Buffer.byteLength(data.get(p)) };
+    },
+    async read(p) {
+      return data.get(p);
+    },
+    async write(p, text) {
+      data.set(p, text);
+    },
+    async remove(p) {
+      data.delete(p);
+    },
+    async rename(a, b) {
+      data.set(b, data.get(a));
+      data.delete(a);
+    },
+  };
+}
+
+test("a recovered temporary file cannot return after removal", async () => {
+  const adapter = memory({
+    "state/a.tmp": "{}",
+    "state/b.tmp": "{",
+    "state/c": "1",
+    "state/c.tmp": "2",
+  });
+  const store = await AdapterStore.load(adapter, "state");
+  assert.equal(store.read("a"), "{}");
+  assert.equal(store.has("b"), false);
+  assert.equal(store.read("c"), "1");
+  await store.remove("a");
+  await store.remove("c");
+  const again = await AdapterStore.load(adapter, "state");
+  assert(!again.has("a"));
+  assert(!again.has("c"));
+});
+
+test("a failed write holds the queue and does not advance a later checkpoint", async () => {
+  const adapter = memory({ "state/frame": "1", "state/feed": "1" });
+  const store = await AdapterStore.load(adapter, "state");
+  const errors = [];
+  store.onFailure = (message) => errors.push(message);
+  adapter.write = async () => {
+    throw Error("No space");
+  };
+  const writes = [store.write("frame", "2"), store.write("feed", "2")];
+  // The shared engine queues some checkpoints without waiting on them.
+  void store.write("members.json", "[]");
+  await store.settled();
+  assert.deepEqual(
+    (await Promise.allSettled(writes)).map((r) => r.status),
+    ["rejected", "rejected"],
+  );
+  assert.equal(errors.length, 1);
+  assert.equal(adapter.data.get("state/frame"), "1");
+  assert.equal(adapter.data.get("state/feed"), "1");
+  assert(!adapter.data.has("state/members.json"));
+});
+
+test("startup checks total size before reading a file that would exceed the budget", async () => {
+  const adapter = memory({ "state/a": "1", "state/b": "2" });
+  adapter.stat = async (p) => ({
+    type: "file",
+    size: p === "state/a" ? 1 : maxArchiveBytes,
+  });
+  const reads = [];
+  adapter.read = async (p) => {
+    reads.push(p);
+    return "1";
+  };
+  await assert.rejects(AdapterStore.load(adapter, "state"), SyncLimitError);
+  assert.deepEqual(reads, ["state/a"]);
+});
+
+test("queued data, replacements, UTF-8 and removals share one archive budget", async () => {
+  const mib = 1024 * 1024;
+  assert.equal(maxBytes, 8 * mib);
+  assert.equal(maxArchiveBytes, 64 * mib);
+  const adapter = memory();
+  const store = await AdapterStore.load(adapter, "state");
+  const errors = [];
+  store.onFailure = (message) => errors.push(message);
+  const chunk = "a".repeat(mib);
+  for (let i = 0; i < 63; i++) void store.write(String(i), chunk);
+  await store.write("last", chunk);
+  await store.write("last", "é".repeat(mib / 2));
+  await store.remove("0");
+  await store.write("next", chunk);
+  assert.throws(() => store.write("excess", "1"), SyncLimitError);
+  assert.match(errors[0], /64 MiB/);
+  assert(!store.has("excess"));
+  await store.settled();
+  assert(!adapter.data.has("state/excess"));
+  assert.equal((await AdapterStore.load(adapter, "state")).read("next"), chunk);
+});

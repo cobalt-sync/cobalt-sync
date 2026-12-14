@@ -85,7 +85,7 @@ export class Recovery extends Modal {
         new Setting(el)
           .setName(path)
           .setDesc(
-            "Close any open editor. Check file access and the 64 MiB limit.",
+            "Close any open editor. Check file access and the 8 MiB file limit.",
           );
     }
     const targets = history.targets();

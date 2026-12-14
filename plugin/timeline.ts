@@ -199,7 +199,7 @@ class HistoryPane extends ItemView {
     this.release();
     el.empty();
     this.backlog = false;
-    const head = el.createDiv({ cls: "th-heading" });
+    const head = el.createDiv({ cls: "cobalt-sync-history-heading" });
     head.createEl("h4", { text: "File history" });
     const all = head.createEl("button", {
       cls: "clickable-icon",
@@ -209,7 +209,7 @@ class HistoryPane extends ItemView {
     all.onclick = () => this.host.review();
     if (!file) {
       el.createDiv({
-        cls: "th-message",
+        cls: "cobalt-sync-history-message",
         text: "Open a file to see its history.",
       });
       return;
@@ -217,7 +217,7 @@ class HistoryPane extends ItemView {
     const path = file.path,
       seed = __COBALT_FIXTURES__ && path === this.host.c.note;
     const label = el.createDiv({
-      cls: "th-file",
+      cls: "cobalt-sync-history-file",
       attr: { "aria-label": path },
     });
     setIcon(label.createSpan(), raster.test(path) ? "image" : "file-text");
@@ -227,7 +227,7 @@ class HistoryPane extends ItemView {
     const record = this.host.files.disk.get(path);
     if (!seed && !record) {
       el.createDiv({
-        cls: "th-message",
+        cls: "cobalt-sync-history-message",
         text: supported(path)
           ? "No saved versions yet."
           : "This file is outside the synced formats.",
@@ -278,7 +278,7 @@ class HistoryPane extends ItemView {
       if (seed) snapshots = h.seedVersions(indices);
     } catch {
       el.createDiv({
-        cls: "th-message",
+        cls: "cobalt-sync-history-message",
         text: "Couldn’t verify the stored history.",
       });
       return;
@@ -286,7 +286,7 @@ class HistoryPane extends ItemView {
     const item = seed ? null : h.files.get(record!.file);
     const merged = item && item.bodies.size > 1 && h.collaborative(record);
     if (merged) {
-      const info = el.createDiv({ cls: "th-combined" });
+      const info = el.createDiv({ cls: "cobalt-sync-history-combined" });
       setIcon(info.createSpan(), "git-merge");
       info.createSpan({ text: "Edits combined automatically" });
     }
@@ -295,15 +295,15 @@ class HistoryPane extends ItemView {
       const rev = group.last,
         first = group.first;
       const name = day(rev.at);
-      if (name !== previousDay) el.createDiv({ cls: "th-day", text: name });
+      if (name !== previousDay) el.createDiv({ cls: "cobalt-sync-history-day", text: name });
       previousDay = name;
       const person = this.host.c.people[rev.device];
       const current = seed
         ? group === visible[0]
         : !merged && item?.bodies.has(rev.id);
-      const line = el.createDiv({ cls: "th-line" });
+      const line = el.createDiv({ cls: "cobalt-sync-history-line" });
       const toggle = line.createEl("button", {
-        cls: "th-entry",
+        cls: "cobalt-sync-history-entry",
         attr: { "aria-expanded": "false" },
       });
       if (person) avatar(toggle, person, h.profiles.get(rev.device)?.pixels);
@@ -312,15 +312,15 @@ class HistoryPane extends ItemView {
           toggle.createSpan({ cls: "cobalt-sync-avatar cobalt-sync-iris" }),
           "file-text",
         );
-      const main = toggle.createSpan({ cls: "th-info" });
-      const who = main.createSpan({ cls: "th-who" });
+      const main = toggle.createSpan({ cls: "cobalt-sync-history-info" });
+      const who = main.createSpan({ cls: "cobalt-sync-history-who" });
       who.createSpan({ text: person?.name ?? "Initial version" });
       if (rev.at)
         who.createEl("time", {
           text: clock.format(rev.at),
           attr: { title: new Date(rev.at).toLocaleString() },
         });
-      const details = main.createSpan({ cls: "th-what" });
+      const details = main.createSpan({ cls: "cobalt-sync-history-what" });
       const isMove = rev.kind === "move";
       const isRemove = rev.kind === "remove";
       const text = readable.test(rev.path) && (rev.size ?? 0) < 262144;
@@ -349,7 +349,7 @@ class HistoryPane extends ItemView {
               : rev.patch
                 ? "Edited"
                 : "Updated";
-      if (current) details.createSpan({ text: "Current", cls: "th-current" });
+      if (current) details.createSpan({ text: "Current", cls: "cobalt-sync-history-current" });
       details.createSpan({
         text: verb + (!text && rev.size != null ? " · " + size(rev.size) : ""),
       });
@@ -369,7 +369,7 @@ class HistoryPane extends ItemView {
             .replace(/^#+\s+/, "");
           if (excerpt)
             main.createSpan({
-              cls: "th-excerpt",
+              cls: "cobalt-sync-history-excerpt",
               text: (offset ? "…" : "") + excerpt,
             });
         } catch {
@@ -381,15 +381,15 @@ class HistoryPane extends ItemView {
         toggle.disabled = true;
         continue;
       }
-      const preview = line.createDiv({ cls: "th-detail" });
+      const preview = line.createDiv({ cls: "cobalt-sync-history-detail" });
       preview.hidden = true;
-      const arrow = toggle.createSpan({ cls: "th-arrow" });
+      const arrow = toggle.createSpan({ cls: "cobalt-sync-history-arrow" });
       setIcon(arrow, "chevron-right");
       toggle.onclick = () => {
         const open = preview.hidden;
-        for (const btn of el.querySelectorAll(".th-entry"))
+        for (const btn of el.querySelectorAll(".cobalt-sync-history-entry"))
           btn.setAttribute("aria-expanded", "false");
-        for (const node of el.querySelectorAll<HTMLElement>(".th-detail")) {
+        for (const node of el.querySelectorAll<HTMLElement>(".cobalt-sync-history-detail")) {
           node.hidden = true;
           node.empty();
         }
@@ -417,11 +417,11 @@ class HistoryPane extends ItemView {
             preview.createEl("img", { attr: { src: url, alt: rev.path } });
           } else
             preview.createDiv({
-              cls: "th-excerpt",
+              cls: "cobalt-sync-history-excerpt",
               text: rev.path + " · " + size(rev.size ?? 0),
             });
           const copy = preview.createEl("button", {
-            cls: "th-copy",
+            cls: "cobalt-sync-history-copy",
             text: "Save a copy",
           });
           copy.onclick = async () => {
@@ -447,7 +447,7 @@ class HistoryPane extends ItemView {
     }
     if (groups.length > this.limit)
       el.createEl("button", {
-        cls: "th-more",
+        cls: "cobalt-sync-history-more",
         text: "Show earlier versions",
       }).onclick = () => {
         this.limit += 12;
@@ -456,7 +456,7 @@ class HistoryPane extends ItemView {
       };
   }
   private previewText(el: HTMLElement, now: string, old?: string) {
-    const body = el.createDiv({ cls: "th-preview" });
+    const body = el.createDiv({ cls: "cobalt-sync-history-preview" });
     const parts =
       old === undefined
         ? undefined
@@ -471,7 +471,7 @@ class HistoryPane extends ItemView {
           });
     };
     if (parts) {
-      const tabs = el.createDiv({ cls: "th-switch" });
+      const tabs = el.createDiv({ cls: "cobalt-sync-history-switch" });
       el.prepend(tabs);
       const changes = tabs.createEl("button", { text: "Changes" });
       const version = tabs.createEl("button", { text: "Version" });

@@ -564,24 +564,24 @@ try {
     .locator(".workspace-leaf.mod-active .cobalt-sync-history-toggle")
     .first()
     .click({ timeout: 4000 });
-  await pane.locator(".th-file").filter({ hasText: "Itinerary" }).waitFor();
-  await pane.locator(".th-entry").first().click();
-  await pane.locator(".th-preview ins").first().waitFor();
+  await pane.locator(".cobalt-sync-history-file").filter({ hasText: "Itinerary" }).waitFor();
+  await pane.locator(".cobalt-sync-history-entry").first().click();
+  await pane.locator(".cobalt-sync-history-preview ins").first().waitFor();
   assert(
-    (await pane.locator(".th-preview").innerText()).includes("Bring maps."),
+    (await pane.locator(".cobalt-sync-history-preview").innerText()).includes("Bring maps."),
   );
   await a.mouse.move(475, 420);
   await delay(450);
   await shot(a, "file-history");
   await pane.getByRole("button", { name: "Version", exact: true }).click();
-  assert.equal(await pane.locator(".th-preview").textContent(), merged);
-  assert.equal(await pane.locator(".th-preview ins").count(), 0);
+  assert.equal(await pane.locator(".cobalt-sync-history-preview").textContent(), merged);
+  assert.equal(await pane.locator(".cobalt-sync-history-preview ins").count(), 0);
   console.log(
     "PASS file header opens the right sidebar with an inline diff and exact preview",
   );
-  await pane.locator(".th-entry").nth(1).click();
+  await pane.locator(".cobalt-sync-history-entry").nth(1).click();
   await pane.getByRole("button", { name: "Version", exact: true }).click();
-  const priorText = await pane.locator(".th-preview").textContent();
+  const priorText = await pane.locator(".cobalt-sync-history-preview").textContent();
   assert.notEqual(priorText, merged);
   await pane.getByRole("button", { name: "Save a copy" }).click();
   await until(
@@ -594,10 +594,10 @@ try {
   );
   await openNote(a, imageName);
   await pane
-    .locator(".th-file")
+    .locator(".cobalt-sync-history-file")
     .filter({ hasText: "Coast study.png" })
     .waitFor();
-  await pane.locator(".th-entry").first().click();
+  await pane.locator(".cobalt-sync-history-entry").first().click();
   await until(
     "file history follows an attachment and previews its archived image",
     () =>
@@ -614,10 +614,10 @@ try {
       (await value(b)) === text &&
       (await both(a, b)),
   );
-  await pane.locator(".th-file").filter({ hasText: "Field notes" }).waitFor();
-  await pane.locator(".th-entry").first().click();
+  await pane.locator(".cobalt-sync-history-file").filter({ hasText: "Field notes" }).waitFor();
+  await pane.locator(".cobalt-sync-history-entry").first().click();
   await pane.getByRole("button", { name: "Version", exact: true }).click();
-  assert.equal(await pane.locator(".th-preview").textContent(), text);
+  assert.equal(await pane.locator(".cobalt-sync-history-preview").textContent(), text);
   await a.evaluate(() =>
     app.commands.executeCommandById("cobalt-sync:file-history"),
   );

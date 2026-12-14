@@ -2,7 +2,6 @@
 export const productName = "Cobalt Sync";
 export const productId = "cobalt-sync";
 export const commandName = productId;
-export const legacyProtocol = "tandem";
 
 // Set this to the exact HTTPS origin only after the managed service has a
 // verified deployment. Never trust a brand or display name from a QR code.

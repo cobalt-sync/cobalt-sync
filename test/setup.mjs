@@ -13,6 +13,7 @@ import { join, resolve } from "node:path";
 import {
   mkdirSync,
   writeFileSync,
+  truncateSync,
   mkdtempSync,
   readFileSync,
   renameSync,
@@ -322,7 +323,7 @@ try {
   const phoneApp = await launch(phoneClient, true, {
     emptyVault: true,
     phone: { width: 393, height: 852 },
-    env: { COBALT_SYNC_FIXTURE: "", COBALT_SYNC_MOBILE_IO: "1" },
+    env: { COBALT_SYNC_FIXTURE: "" },
   });
   apps.push(phoneApp);
   const b = phoneApp.page;
@@ -1071,6 +1072,27 @@ try {
     }),
   );
   console.log("PASS local write failure stops sync");
+  // Opening an over-budget archive must not claim this is an unpaired vault.
+  await reopened.app.close();
+  apps.pop();
+  const large = join(plugins, "cobalt-sync", "state", "limit-test.json");
+  writeFileSync(large, "{}", { flag: "wx" });
+  truncateSync(large, 64 * 1024 * 1024 + 1);
+  const limited = await launch(restoreClient, true, { emptyVault: true });
+  apps.push(limited);
+  await until("large archive stops before replay and keeps pairing", () =>
+    plugin(
+      limited.page,
+      (t) => t?.setUp && !t.channel && t.blockedReason.includes("64 MiB"),
+    ),
+  );
+  const heldSettings = await openSettings(limited.page);
+  const heldTab = heldSettings.locator(".cobalt-sync-settings");
+  assert.match(await heldTab.innerText(), /64 MiB/);
+  assert.equal(await heldTab.locator("input").count(), 0);
+  await limited.app.close();
+  apps.pop();
+  rmSync(large);
   // Windows holds exclusive locks on Chromium profile files and SQLite
   // while running. Close all writers before scanning every file.
   for (const x of apps) await x.app.close();

@@ -119,10 +119,7 @@ test("links: only well-formed Cobalt Sync links on safe addresses are accepted",
   );
   const link = setupLink("https://notes.example.com", code);
   assert(link.startsWith("obsidian://cobalt-sync?"));
-  assert.deepEqual(
-    parseLink(link.replace("cobalt-sync", "tandem")),
-    parseLink(link),
-  );
+  assert.equal(parseLink(link.replace("cobalt-sync", "tandem")), null);
   assert.equal(
     parseLink(link.replace("cobalt-sync", "cobalt-sync-invalid")),
     null,

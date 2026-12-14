@@ -78,10 +78,7 @@ function provision(client) {
 }
 async function openPhone(client) {
   provision(client);
-  const instance = await launch(client, true, {
-    phone,
-    env: { COBALT_SYNC_MOBILE_IO: "1" },
-  });
+  const instance = await launch(client, true, { phone });
   apps.push(instance);
   const p = instance.page;
   const info = await until("phone layout running the full plugin", () =>

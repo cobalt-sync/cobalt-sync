@@ -3,7 +3,9 @@ import { sha256Hex } from "./crypto.mjs";
 // Pure path and content rules shared by every platform. Disk access lives in
 // the Obsidian adapter on all devices or node-disk.mjs in tests.
 
-export const maxBytes = 64 * 1024 * 1024;
+export const maxBytes = 8 * 1024 * 1024;
+export const maxArchiveBytes = 64 * 1024 * 1024;
+export class SyncLimitError extends Error {}
 export const digest = (bytes) => sha256Hex(bytes);
 export const fold = (name) => name.normalize("NFC").toUpperCase();
 const extension =

@@ -1,7 +1,8 @@
 import { productId, productName } from "../shared/product.mjs";
-import { FileSystemAdapter, type Plugin } from "obsidian";
+import { FileSystemAdapter, normalizePath, type Plugin } from "obsidian";
 import type { Config } from "./channel";
-import { AdapterStore, ObsidianDisk, type Disk, type Store } from "./io";
+import { AdapterStore } from "./adapter-store";
+import { ObsidianDisk, type Disk, type Store } from "./io";
 import { checkDevice } from "../shared/device.mjs";
 
 export type Booted = { c: Config; store: Store; disk: Disk; root: string };
@@ -81,7 +82,10 @@ export async function boot(plugin: Plugin): Promise<Booted | string> {
   const problem = checkDevice(raw);
   if (problem) return problem;
   const c = raw as Config;
-  if (!__COBALT_FIXTURES__ && (c.note !== undefined || c.seed !== undefined))
+  if (
+    !__COBALT_FIXTURES__ &&
+    (!c.relay || c.note !== undefined || c.seed !== undefined)
+  )
     return "Invalid device configuration";
   // Move the encrypted archive and unsent edits together on the first upgrade.
   // Refuse to choose a winner if someone has already created two archives.
@@ -92,7 +96,7 @@ export async function boot(plugin: Plugin): Promise<Booted | string> {
   }
   return {
     c,
-    store: await AdapterStore.load(adapter, state),
+    store: await AdapterStore.load(adapter, normalizePath(state)),
     disk: new ObsidianDisk(plugin.app, plugin.app.vault.configDir),
     root: desktop ? adapter.getBasePath() : "",
   };
