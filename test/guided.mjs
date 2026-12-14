@@ -126,6 +126,7 @@ test("Tailscale first run, passkey renewal after restart and one-time Obsidian c
   );
   assert.equal((await send("/v1/admin")).status, 401);
   await page.reload();
+  assert.doesNotMatch(await page.locator("body").innerText(), /docker exec/i);
   await click("Sign in with a passkey");
   await page.getByText("Test phone", { exact: false }).first().waitFor();
 });

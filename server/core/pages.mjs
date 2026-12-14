@@ -25,7 +25,7 @@ function layout(title, body) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${esc(title)} · ${productName}</title>
-<link rel="stylesheet" href="/app.css?v=3">
+<link rel="stylesheet" href="/app.css?v=4">
 <script src="/app.js?v=3" defer></script>
 </head><body><main>
 <header><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none"><path fill="#2047D7" d="M10 55.3333V29C10 -5 70 -5 70 29V32.6667L47 48V28A7 7 0 0 0 33 28V40Z"/><path fill="#4084FF" d="M10 63.7463 40 43.7463 40 61.0796 70 41.0796 70 47C70 63 57 76 40 76 25 76 16 72 10 63.7463Z"/></svg>${productName}</header>
@@ -112,7 +112,6 @@ export function dashboard() {
   <h1>Sign in</h1>
   <p class="lede">Open Obsidian, go to <strong>Settings → ${productName}</strong> and choose <strong>Open dashboard</strong>.</p>
   <p class="passkey-only" hidden><button type="button" data-passkey-signin>Sign in with a passkey</button></p>
-  <p class="fine">Running the server yourself? <code>docker exec ${commandName} ${commandName} login</code> prints a one-time sign-in link.</p>
 </template>
 <template id="step-up">
   <h1>Confirm it’s you</h1>
@@ -140,8 +139,8 @@ export function approve() {
 }
 
 export const css = `
-:root{--bg:#f7f6f3;--fg:#1f1e1c;--muted:#6b6862;--line:#e4e1da;--card:#fff;--accent:#2254cf;--bad:#c92a2a;color-scheme:light dark}
-@media (prefers-color-scheme:dark){:root{--bg:#191918;--fg:#ecebe8;--muted:#9c9a94;--line:#2e2d2b;--card:#222220;--accent:#7b93f2;--bad:#ff8787}}
+:root{--bg:#f7f6f3;--fg:#1f1e1c;--muted:#6b6862;--line:#e4e1da;--card:#fff;--primary:#2254cf;--accent:#2254cf;--bad:#c92a2a;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#191918;--fg:#ecebe8;--muted:#9c9a94;--line:#2e2d2b;--card:#222220;--primary:#355feb;--accent:#8daaff;--bad:#ff8787}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif}
 main{max-width:640px;margin:0 auto;padding:32px 20px 64px}
@@ -156,7 +155,7 @@ code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--line
 .qr{width:min(260px,100%);background:white;padding:14px;margin:8px 0 20px}.qr svg{display:block;width:100%;height:auto;border-radius:6px}
 label{display:block;font-weight:600;margin-bottom:8px}
 input{width:100%;font:18px ui-monospace,Menlo,monospace;letter-spacing:.08em;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
-button,.button{display:inline-block;font:inherit;font-weight:600;border:0;border-radius:10px;padding:10px 16px;background:var(--accent);color:#fff;cursor:pointer;text-decoration:none;margin-top:14px}
+button,.button{display:inline-block;font:inherit;font-weight:600;border:0;border-radius:10px;padding:10px 16px;background:var(--primary);color:#fff;cursor:pointer;text-decoration:none;margin-top:14px}
 button.quiet{background:transparent;color:var(--bad);border:1px solid var(--line);padding:6px 12px;margin:0;font-size:14px}
 .actions{display:flex;gap:10px;flex-wrap:wrap}.actions button{background:var(--card);color:var(--fg);border:1px solid var(--line)}
 .error{color:var(--bad);margin:10px 0 0}
@@ -165,7 +164,7 @@ button.quiet{background:transparent;color:var(--bad);border:1px solid var(--line
 .row{display:flex;align-items:center;gap:12px;padding:14px 16px;border-top:1px solid var(--line)}.row:first-child{border-top:0}
 .row .who,h1{overflow-wrap:anywhere}.row .who{flex:1;min-width:0}.row .sub{color:var(--muted);font-size:14px}
 .dot{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:600;font-size:14px;flex:none}
-.iris{background:#7048e8}.jade{background:#0ca678}
+.iris{background:#284fc5}.jade{background:#087460}
 .tag{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:1px 8px;margin-left:6px}
 [data-code-form],.verify{max-width:390px}
 #otp,#remove-code{display:block;width:14ch;letter-spacing:.18em}

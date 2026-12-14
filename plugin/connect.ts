@@ -607,7 +607,7 @@ export function connectView(
     scan.createSpan({ text: "Scan QR code" });
     scan.onclick = () => {
       reset("Scan QR code");
-      stop = scanView(panel, open, home);
+      stop = scanView(panel, open, home, paste);
     };
     panel.createEl("button", { text: "Paste link" }).onclick = paste;
     panel.createEl("button", {

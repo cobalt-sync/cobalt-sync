@@ -36,7 +36,7 @@ export class InviteModal extends Modal {
       this.kind === "device" ? "Add a device" : "Invite someone",
     );
     if (this.kind === "person") return this.askName();
-    void this.show();
+    void this.prepare();
   }
   private askName() {
     let name = "";
@@ -51,32 +51,70 @@ export class InviteModal extends Modal {
         b
           .setCta()
           .setButtonText("Create link")
-          .onClick(() => void this.show(name)),
+          .onClick(() => void this.prepare(name)),
       );
   }
-  private async show(name?: string) {
+  private async prepare(name?: string) {
+    // Obsidian can size a phone sheet before the server replies. Mount the
+    // content immediately and keep space for the QR while the request runs.
     const { contentEl } = this;
     contentEl.empty();
+    contentEl.createEl("p", {
+      cls: "cobalt-sync-connect-lede",
+      text:
+        this.kind === "device"
+          ? "Preparing your QR code…"
+          : "Creating your invitation…",
+      attr: { role: "status" },
+    });
+    try {
+      await this.createInvite(name);
+    } catch {
+      if (this.closed) return;
+      this.revokeActive();
+      this.showError(
+        name,
+        "Couldn’t create a link. Check your connection and try again.",
+      );
+    }
+  }
+  private showError(name: string | undefined, message: string) {
+    this.contentEl.empty();
+    this.contentEl.createEl("p", {
+      cls: "cobalt-sync-connect-error",
+      text: message,
+      attr: { role: "alert" },
+    });
+    this.contentEl.createEl("button", {
+      text: "Try again",
+      cls: "mod-cta",
+    }).onclick = () => void this.prepare(name);
+  }
+  private revokeActive() {
+    const id = this.activeId;
+    this.activeId = "";
+    this.link = "";
+    if (id)
+      void this.host.channel.request({ type: "revoke", id }).catch(() => {});
+  }
+  private async createInvite(name?: string) {
+    const { contentEl } = this;
     const role = this.host.members.find(
       (m) => m.device === this.host.c.device,
     )?.role;
     const made = invite(this.host.c, { kind: this.kind, name, role });
+    if (this.kind === "device") this.activeId = made.record.id;
     const reply = await this.host.channel.request({
       type: "invite",
       invite: made.record,
     });
+    if (this.closed) return;
     if (!reply.ok) {
-      contentEl.createEl("p", {
-        cls: "cobalt-sync-connect-error",
-        text: reply.error ?? "Could not create the invite",
-      });
+      this.revokeActive();
+      this.showError(name, reply.error || "Couldn’t create the invitation.");
       return;
     }
-    if (this.closed) {
-      if (this.kind === "device")
-        void this.host.channel.request({ type: "revoke", id: made.record.id });
-      return;
-    }
+    contentEl.empty();
     this.link = made.link;
     contentEl.createEl("p", {
       cls: "cobalt-sync-connect-lede",
@@ -96,8 +134,19 @@ export class InviteModal extends Modal {
     const row = contentEl.createDiv({ cls: "cobalt-sync-invite-actions" });
     const copy = row.createEl("button", { text: "Copy link" });
     copy.onclick = async () => {
-      await navigator.clipboard.writeText(made.link);
-      copy.setText("Copied");
+      try {
+        await navigator.clipboard.writeText(made.link);
+        copy.setText("Copied");
+      } catch {
+        const input = row.createEl("input", {
+          type: "text",
+          attr: { "aria-label": "Invitation link" },
+        });
+        input.readOnly = true;
+        input.value = made.link;
+        copy.remove();
+        input.select();
+      }
     };
     const expiry = contentEl.createEl("p", {
       cls: "setting-item-description",
@@ -110,7 +159,6 @@ export class InviteModal extends Modal {
     setIcon(this.status.createSpan(), "loader");
     this.status.createSpan({ text: "Waiting for the device to join…" });
     if (this.kind === "device") {
-      this.activeId = made.record.id;
       this.recipient = "";
       const tick = () => {
         if (this.closed || !this.activeId) return;
@@ -233,8 +281,7 @@ export class InviteModal extends Modal {
     this.closed = true;
     window.clearTimeout(this.timer);
     window.clearTimeout(this.clock);
-    if (this.activeId)
-      void this.host.channel.request({ type: "revoke", id: this.activeId });
+    this.revokeActive();
     if (this.host.inviting === this) this.host.inviting = undefined;
   }
 }

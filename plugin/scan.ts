@@ -1,3 +1,4 @@
+import { Platform } from "obsidian";
 import jsQR from "jsqr";
 import { parseLink } from "../shared/pairing.mjs";
 
@@ -25,6 +26,7 @@ export function scanView(
   el: HTMLElement,
   open: (link: string) => void,
   back: () => void,
+  paste: () => void,
 ) {
   const doc = el.ownerDocument;
   const win = el.win;
@@ -43,6 +45,16 @@ export function scanView(
   });
   photo.hidden = true;
   const choose = el.createEl("button", { text: "Choose a photo" });
+  const retry = el.createEl("button", { text: "Try camera again" });
+  const useLink = el.createEl("button", { text: "Paste link" });
+  retry.hidden = useLink.hidden = true;
+  useLink.onclick = paste;
+  retry.onclick = () => {
+    retry.hidden = useLink.hidden = true;
+    status.setText("Opening camera…");
+    cameraRequested = true;
+    void start();
+  };
   const cancel = el.createEl("button", { text: "Back" });
   cancel.onclick = back;
   choose.onclick = () => photo.click();
@@ -53,7 +65,10 @@ export function scanView(
   let imageUrl: string | undefined;
   const stopCamera = () => {
     win.clearTimeout(timer);
-    stream?.getTracks().forEach((t) => t.stop());
+    stream?.getTracks().forEach((t) => {
+      t.onended = null;
+      t.stop();
+    });
     stream = undefined;
     video.srcObject = null;
     video.hidden = true;
@@ -65,7 +80,8 @@ export function scanView(
     if (doc.hidden && !closed) {
       cameraRequested = false;
       stopCamera();
-      status.setText("Camera paused. Go back to start another scan.");
+      retry.hidden = useLink.hidden = false;
+      status.setText("Camera paused.");
     }
   };
   doc.addEventListener("visibilitychange", visibility);
@@ -87,12 +103,24 @@ export function scanView(
     open(value);
     return true;
   }
-  function unavailable() {
+  function unavailable(error?: unknown) {
     if (closed) return;
     cameraRequested = false;
     stopCamera();
+    const reason = (error as { name?: string })?.name;
+    const denied = reason === "NotAllowedError" || reason === "SecurityError";
+    retry.hidden = !win.navigator.mediaDevices?.getUserMedia;
+    useLink.hidden = false;
     status.setText(
-      "Camera unavailable. Choose a photo of the code or go back to paste a link.",
+      denied
+        ? Platform.isMacOS
+          ? "Camera access is blocked. On your Mac, check System Settings → Privacy & Security → Camera for Obsidian."
+          : "Camera access is blocked. Check your camera permissions for Obsidian."
+        : reason === "NotFoundError"
+          ? "No camera found. Connect a webcam or paste the link."
+          : reason === "NotReadableError"
+            ? "Couldn’t start the camera. Close other apps using it and try again."
+            : "Camera unavailable. Choose a photo of the code or paste the link.",
     );
   }
 
@@ -115,8 +143,12 @@ export function scanView(
   }
   async function start() {
     try {
+      const mobile =
+        Platform.isMobile || doc.body.classList.contains("is-phone");
       const media = await win.navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } },
+        video: mobile
+          ? { facingMode: { ideal: "environment" }, width: { ideal: 1280 } }
+          : true,
         audio: false,
       });
       if (closed || !cameraRequested || !el.isConnected || doc.hidden) {
@@ -134,8 +166,8 @@ export function scanView(
       if (closed || !stream) return;
       status.setText("Point your camera at the QR code.");
       frame();
-    } catch {
-      if (cameraRequested) unavailable();
+    } catch (error) {
+      if (cameraRequested) unavailable(error);
     }
   }
   photo.onchange = async () => {

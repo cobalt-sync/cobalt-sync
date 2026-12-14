@@ -172,6 +172,24 @@ try {
     ),
   );
   const settings = await openSettings(a);
+  // Desktop uses the default webcam, without a phone lens preference.
+  await settings.evaluate(() => {
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      configurable: true,
+      value: async (opts) => {
+        if (opts.audio !== false || opts.video !== true)
+          throw Error("Unexpected desktop constraints");
+        throw new DOMException("No webcam", "NotFoundError");
+      },
+    });
+  });
+  await settings.getByRole("button", { name: "Scan QR code" }).click();
+  await settings
+    .getByText("No camera found.", { exact: false })
+    .waitFor({ timeout: 4000 });
+  await settings.evaluate(() => {
+    delete navigator.mediaDevices.getUserMedia;
+  });
   await settings
     .getByRole("button", { name: "Paste link", exact: true })
     .click();
@@ -296,7 +314,9 @@ try {
     });
   });
   await scan.click();
-  await start.getByText("Camera unavailable.", { exact: false }).waitFor();
+  await start
+    .getByText("Camera access is blocked.", { exact: false })
+    .waitFor();
   const upload = start.locator('input[type="file"]');
   await upload.setInputFiles({
     name: "test.png",
@@ -425,6 +445,50 @@ try {
   await until(
     "phone is syncing",
     async () => (await label(b)) === "Up to date",
+  );
+
+  // Exercise the phone as the issuer as well as the scanner.
+  const issuerPage = await openSettings(b);
+  const issue = issuerPage.getByRole("button", {
+    name: "Add a device",
+    exact: true,
+  });
+  const sheet = issuerPage.locator(".modal.cobalt-sync-invite");
+  await plugin(b, (t) => {
+    const original = t.channel.request.bind(t.channel);
+    t.channel.request = async (message) => {
+      if (message.type === "invite") {
+        t.channel.request = original;
+        throw Error("Synthetic disconnect");
+      }
+      return original(message);
+    };
+  });
+  await issue.click();
+  await sheet.getByRole("alert").waitFor({ timeout: 4000 });
+  await sheet.getByRole("button", { name: "Try again" }).click();
+  await sheet.locator(".cobalt-sync-qr svg").waitFor({ timeout: 5000 });
+  await sheet.getByRole("button", { name: "Copy link" }).waitFor();
+  assert(
+    await sheet.locator(".cobalt-sync-qr").evaluate((el) => {
+      const rect = el.getBoundingClientRect(),
+        parent = el.closest(".modal-content").getBoundingClientRect();
+      return (
+        rect.height > 180 &&
+        rect.top >= parent.top &&
+        rect.bottom <= parent.bottom + 1
+      );
+    }),
+    "Phone invitation QR must fit inside the visible sheet",
+  );
+  await issuerPage.screenshot({
+    path: join(lab.dir, "phone-add-device.png"),
+    mask: [sheet.locator(".cobalt-sync-qr")],
+  });
+  await plugin(b, (t) => t.inviting.close());
+  await plugin(b, (t) => t.app.setting.close());
+  console.log(
+    "PASS phone shows retry after creation failure and displays a full QR",
   );
 
   // 6. Both directions sync.
