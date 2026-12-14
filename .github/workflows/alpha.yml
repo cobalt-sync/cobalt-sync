@@ -1,7 +1,7 @@
 name: Private alpha
 on:
   push:
-    branches: [sync-lab]
+    branches: [develop]
     paths:
       - ".github/workflows/alpha.yml"
       - ".dockerignore"
@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.repository == 'cobalt-sync/cobalt-sync' && github.event.repository.private && github.ref == 'refs/heads/sync-lab'
+    if: github.repository == 'cobalt-sync/cobalt-sync' && github.event.repository.private && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

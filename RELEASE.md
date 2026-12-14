@@ -10,7 +10,7 @@ HDS Studios LLC publishes **Cobalt Sync** under the **Cobalt** brand. The plugin
 
 ## Current deployment
 
-The [Compose file](compose.yaml) builds [the local image](Dockerfile) as `cobalt-sync:local` with a pinned Node 24 base and production dependencies. It uses a read-only root and writable storage at `/data`. Normal installations pair through a setup link. Only the [test overlay](compose.lab.yaml) mounts a fixed public roster and restricts the published port to loopback. See [Self-hosting](SELF-HOSTING.md) for setup and backup instructions.
+The [Compose file](compose.yaml) builds [the local image](Dockerfile) as `cobalt-sync:local` with a pinned Node 24 base and production dependencies. It uses a read-only root and writable storage at `/data`. Normal installations pair through a setup link. Only the [test overlay](compose.test.yaml) mounts a fixed public roster and restricts the published port to loopback. See [Self-hosting](SELF-HOSTING.md) for setup and backup instructions.
 
 ## Database choice
 
@@ -34,7 +34,7 @@ PostgreSQL and S3-compatible storage are available as [optional backends](SELF-H
 
 **Data layout.** Use a single writer process per data directory with an exclusive startup lock. Put metadata, memberships, signed envelopes and delivery log in SQLite WAL mode. Put immutable ciphertext chunks on the same local filesystem under opaque IDs. Use staging and garbage collection directories. Verify bytes, flush the blob, rename, then transactionally publish its reference. A failed transaction leaves reclaimable orphan data. No live SQLite over SMB/NFS or concurrent replicas. [SQLite WAL](https://www.sqlite.org/wal.html) requires shared host coordination. For a larger deployment, specify an external transactional database and object store only after measured contention requires it.
 
-**Visibility.** Separate liveness from readiness. Readiness checks durable storage, schema, exclusive writer and minimum space. Publish aggregate queue age, transfer rate, retries, store size, integrity result and backup freshness. Keep metrics private. Use bounded logs with no vault names, usernames, note content, paths, codes or keys. The current lab provides a liveness endpoint only.
+**Visibility.** Separate liveness from readiness. Readiness checks durable storage, schema, exclusive writer and minimum space. Publish aggregate queue age, transfer rate, retries, store size, integrity result and backup freshness. Keep metrics private. Use bounded logs with no vault names, usernames, note content, paths, codes or keys. The preview provides a health endpoint.
 
 ## Upgrades, backups and failure drills
 
