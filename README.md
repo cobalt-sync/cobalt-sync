@@ -18,7 +18,7 @@
 
 ### Get started
 
-Use a local vault with other sync services turned off. Keep it outside iCloud, OneDrive and Dropbox. The preview syncs files up to **8 MiB each** and allows **64 MiB of local sync data per device**. History and queued edits count toward that limit. [What happens at the limit](RECOVERY.md#preview-limits).
+Use a local vault with other sync services turned off. Keep it outside iCloud, OneDrive and Dropbox. The preview syncs files up to **64 MiB each**. Update every device before adding larger attachments. Open **Settings → Cobalt Sync → Sync details** to check file counts, storage and transfers on this device. [What happens at the limit](RECOVERY.md#preview-limits).
 
 1. **Install Cobalt Sync.** [Build the plugin locally](SELF-HOSTING.md#1-install-the-plugin) or download it from a [matching release](https://github.com/cobalt-sync/cobalt-sync/releases). Put `main.js`, `manifest.json` and `styles.css` in `.obsidian/plugins/cobalt-sync/` in the test vault. Restart Obsidian and enable Cobalt Sync in **Settings → Community plugins**.
 2. **Start the server.** From the same version of the source code, run `docker compose up -d --build`. For a local test, open [localhost:8787](http://localhost:8787) and enter the setup code from `docker compose logs cobalt-sync`. To use a phone or a second computer, [configure HTTPS first](SELF-HOSTING.md#guided-setup-with-tailscale-serve). Localhost only works on the server itself.

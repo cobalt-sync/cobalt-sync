@@ -324,14 +324,14 @@ class HistoryPane extends ItemView {
       const isMove = rev.kind === "move";
       const isRemove = rev.kind === "remove";
       const text = readable.test(rev.path) && (rev.size ?? 0) < 262144;
-      const bytes = () => (seed ? snapshots.get(rev.index!)! : h.bytes(rev.id));
+      const bytes = async () => (seed ? snapshots.get(rev.index!)! : h.loadBytes(rev.id));
       const parent = first.parent ? h.revisions.get(first.parent) : undefined;
-      const prior = () => {
+      const prior = async () => {
         if (first.kind === "create") return undefined;
         if (seed) return snapshots.get(first.index! - 1);
         if (!parent || parent.size === undefined || parent.size > 262144)
           return undefined;
-        return h.content({
+        return h.loadContent({
           file: first.file,
           path: first.path,
           body: first.parent,
@@ -354,9 +354,9 @@ class HistoryPane extends ItemView {
         text: verb + (!text && rev.size != null ? " · " + size(rev.size) : ""),
       });
       if (text && !isMove && !isRemove) {
-        try {
-          const now = bytes().toString("utf8"),
-            old = prior()?.toString("utf8") ?? "";
+        void Promise.all([bytes(), prior()]).then(([nowBytes, oldBytes]) => {
+          const now = nowBytes.toString("utf8"),
+            old = oldBytes?.toString("utf8") ?? "";
           let pos = 0;
           while (pos < old.length && pos < now.length && old[pos] === now[pos])
             pos++;
@@ -372,10 +372,10 @@ class HistoryPane extends ItemView {
               cls: "cobalt-sync-history-excerpt",
               text: (offset ? "…" : "") + excerpt,
             });
-        } catch {
+        }).catch(() => {
           details.setText("Version unavailable");
           toggle.disabled = true;
-        }
+        });
       }
       if (isMove || isRemove) {
         toggle.disabled = true;
@@ -385,7 +385,7 @@ class HistoryPane extends ItemView {
       preview.hidden = true;
       const arrow = toggle.createSpan({ cls: "cobalt-sync-history-arrow" });
       setIcon(arrow, "chevron-right");
-      toggle.onclick = () => {
+      toggle.onclick = async () => {
         const open = preview.hidden;
         for (const btn of el.querySelectorAll(".cobalt-sync-history-entry"))
           btn.setAttribute("aria-expanded", "false");
@@ -403,15 +403,15 @@ class HistoryPane extends ItemView {
         preview.hidden = false;
         if (group === visible[0]) el.scrollTop = 0;
         try {
-          if (text)
-            this.previewText(
-              preview,
-              bytes().toString("utf8"),
-              prior()?.toString("utf8"),
-            );
-          else if (raster.test(rev.path) && rev.size! <= 8 * 1024 * 1024) {
+          if (text) {
+            const [now, before] = await Promise.all([bytes(), prior()]);
+            if (this.expanded !== rev.id || !preview.isConnected) return;
+            this.previewText(preview, now.toString("utf8"), before?.toString("utf8"));
+          } else if (raster.test(rev.path) && rev.size! <= 8 * 1024 * 1024) {
+            const image = await bytes();
+            if (this.expanded !== rev.id || !preview.isConnected) return;
             const url = URL.createObjectURL(
-              new Blob([new Uint8Array(bytes())]),
+              new Blob([new Uint8Array(image)]),
             );
             this.urls.push(url);
             preview.createEl("img", { attr: { src: url, alt: rev.path } });
@@ -431,7 +431,7 @@ class HistoryPane extends ItemView {
             }
             try {
               copy.disabled = true;
-              const saved = await this.host.files.saveCopy(path, bytes(), true);
+              const saved = await this.host.files.saveCopy(path, await bytes(), true);
               new Notice("Saved " + saved);
               copy.setText("Copy saved");
               copy.disabled = true;

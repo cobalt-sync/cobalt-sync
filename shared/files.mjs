@@ -3,7 +3,35 @@ import { sha256Hex } from "./crypto.mjs";
 // Pure path and content rules shared by every platform. Disk access lives in
 // the Obsidian adapter on all devices or node-disk.mjs in tests.
 
-export const maxBytes = 8 * 1024 * 1024;
+// Obsidian reads the source as one ArrayBuffer even when transport is chunked.
+export const maxBytes = 64 * 1024 * 1024;
+export function fileSize(size) {
+  if (size < 1024) return size + " B";
+  if (size < 1048576) return Math.ceil(size / 1024) + " KiB";
+  return (
+    (size / 1048576).toLocaleString("en-US", { maximumFractionDigits: 2 }) +
+    " MiB"
+  );
+}
+export class OversizedFile extends Error {
+  constructor(size) {
+    super(
+      "This file is " +
+        size.toLocaleString("en-US") +
+        " bytes. The limit is " +
+        fileSize(maxBytes) +
+        ".",
+    );
+  }
+}
+export class ChangingFile extends Error {}
+export function fileProblem(error) {
+  if (error instanceof OversizedFile) return error.message;
+  if (error instanceof ChangingFile)
+    return "Still copying or saving. Cobalt will try again.";
+  return "Can’t read this file. Make sure it’s downloaded and readable on this device.";
+}
+// Only resident data counts here. Encrypted attachment chunks stay on disk.
 export const maxArchiveBytes = 64 * 1024 * 1024;
 export class SyncLimitError extends Error {}
 export const digest = (bytes) => sha256Hex(bytes);

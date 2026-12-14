@@ -44,7 +44,7 @@ export function toneOf(s) {
           : "",
         s.unreadable
           ? plural(s.unreadable, "file couldn’t", "files couldn’t") +
-            " be read. Sync will try again."
+            " sync. Open file history for details."
           : "",
       ]
         .filter(Boolean)

@@ -85,7 +85,7 @@ export class Recovery extends Modal {
         new Setting(el)
           .setName(path)
           .setDesc(
-            "Close any open editor. Check file access and the 8 MiB file limit.",
+            sync.problems.get(path) ?? "Waiting to sync on this device.",
           );
     }
     const targets = history.targets();
@@ -138,14 +138,13 @@ export class Recovery extends Modal {
           /\.(md|txt|csv|base|json|canvas)$/i.test(op.path) &&
           (op.size ?? 0) < 65536
         ) {
-          try {
-            preview.setText(
-              history.bytes(op.id).toString("utf8").slice(0, 200) ||
-                "Empty file",
-            );
-          } catch {
-            preview.setText("Version unavailable");
-          }
+          void history.loadBytes(op.id).then(
+            (bytes) =>
+              preview.setText(
+                bytes.toString("utf8").slice(0, 200) || "Empty file",
+              ),
+            () => preview.setText("Version unavailable"),
+          );
         } else
           preview.setText(
             (op.size ?? 0) >= 1048576

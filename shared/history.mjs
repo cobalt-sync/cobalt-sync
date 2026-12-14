@@ -1,8 +1,15 @@
 import * as Y from "yjs";
-import { open } from "./box.mjs";
+import { open, seal } from "./box.mjs";
 import { validPhoto, newerProfile } from "./profile.mjs";
 import { validId } from "./wire.mjs";
-import { supported, digest, fold, maxBytes, SyncLimitError } from "./files.mjs";
+import {
+  supported,
+  digest,
+  fold,
+  maxBytes,
+  fileSize,
+  SyncLimitError,
+} from "./files.mjs";
 
 import {
   initialNote,
@@ -24,7 +31,7 @@ export const batchSize = 96;
 export function saveFrame(store, key, frame) {
   return store.write(key, JSON.stringify(frame));
 }
-export function describe(bytes, send) {
+export async function describe(bytes, send, store, text) {
   if (bytes.length > maxBytes) throw Error("File too large");
   const data = { size: bytes.length, hash: digest(bytes) };
   if (bytes.length <= inlineLimit)
@@ -34,9 +41,13 @@ export function describe(bytes, send) {
     parts.push(
       send({
         type: "piece",
+        ...(!text && { attachment: true }),
         bytes: bytes.subarray(i, i + piece).toString("base64"),
       }),
     );
+    // The outbox and the archive both own a copy. Let the adapter finish
+    // this piece before allocating ciphertext for the next.
+    if (store.writeCold) await store.checkpoint();
   }
   return { ...data, parts };
 }
@@ -67,9 +78,46 @@ export class History {
   /** @type {Map<string,{sequence:number,id:string,pixels:string|null}>} */
   profiles = new Map();
   profileVersion = 0;
-  constructor(c, store) {
+  // A signed local index replaces the attachment body during startup.
+  // Original frames remain unchanged and are authenticated again on demand.
+  static async load(c, store) {
+    if (!store.fetch) return new History(c, store);
+    const history = new History(c, store, false);
+    for (const name of store.list("history")) {
+      if (!name.endsWith(".json")) continue;
+      check(name === history.filename());
+      const path = "history/" + name,
+        index = "pieces/" + name;
+      if (store.has(index)) {
+        const frame = JSON.parse(await store.fetch(index));
+        check(frame.device === c.device && frame.kind === "change");
+        const record = open(c, frame);
+        check(
+          record.type === "piece-index" &&
+            record.path === path &&
+            validId(record.id) &&
+            !history.seen.has(record.id) &&
+            Number.isSafeInteger(record.size) &&
+            record.size > 0 &&
+            record.size <= piece,
+        );
+        history.pieces.set(record.id, { path, size: record.size, cold: true });
+        history.seen.add(record.id);
+        history.count++;
+      } else {
+        const raw = await store.fetch(path);
+        const frame = JSON.parse(raw);
+        history.add(frame, true);
+        if (history.pieces.get(frame.id)?.cold) await store.checkpoint();
+        else store.pin(path, raw);
+      }
+    }
+    return history;
+  }
+  constructor(c, store, replay = true) {
     this.c = c;
     this.store = store;
+    if (!replay) return;
     for (const name of store.list("history")) {
       if (!name.endsWith(".json")) continue;
       check(name === this.filename());
@@ -126,7 +174,10 @@ export class History {
           bytes.length <= piece &&
           bytes.toString("base64") === payload.bytes,
       );
-      this.pieces.set(frame.id, { path, size: bytes.length });
+      // Initial Markdown bodies are needed synchronously by the live editor.
+      // Legacy pieces did not specify their purpose.
+      const cold = payload.attachment === true || bytes.length > noteLimit;
+      this.pieces.set(frame.id, { path, size: bytes.length, cold });
     } else {
       check(
         payload.type === "files" &&
@@ -180,7 +231,9 @@ export class History {
           const d = op.data;
           if (d?.size > maxBytes)
             throw new SyncLimitError(
-              "Sync paused. A file in this vault’s history exceeds the 8 MiB preview limit.",
+              "Sync paused. A file in this vault’s history exceeds " +
+                fileSize(maxBytes) +
+                ".",
             );
           check(
             Number.isSafeInteger(d.size) &&
@@ -216,6 +269,8 @@ export class History {
                 Array.isArray(d.parts) &&
                 d.parts.length === Math.ceil(d.size / piece),
             );
+            if (op.kind === "create" && op.text === true && d.size <= noteLimit)
+              check(!this.pieces.get(d.parts[0])?.cold);
             for (let i = 0; i < d.parts.length; i++)
               check(
                 this.pieces.get(d.parts[i])?.size ===
@@ -260,7 +315,17 @@ export class History {
         }
       }
     }
-    if (!replay) saveFrame(this.store, path, frame);
+    const part = this.pieces.get(frame.id);
+    if (part?.cold && this.store.writeCold) {
+      if (!replay) this.store.writeCold(path, JSON.stringify(frame));
+      const index = seal(this.c, "change", {
+        type: "piece-index",
+        path,
+        id: frame.id,
+        size: part.size,
+      });
+      this.store.writeCold("pieces/" + this.filename(), JSON.stringify(index));
+    } else if (!replay) saveFrame(this.store, path, frame);
     this.seen.add(frame.id);
     this.count++;
     return payload.type === "files";
@@ -371,6 +436,36 @@ export class History {
     return row.others?.length && this.textBodies(row)
       ? this.note(row).bytes
       : this.bytes(row.body, cache);
+  }
+  async loadContent(row) {
+    return row.others?.length && this.textBodies(row)
+      ? this.note(row).bytes
+      : this.loadBytes(row.body);
+  }
+  /** @returns {Promise<Buffer>} */
+  async loadBytes(revision) {
+    const rev = this.revisions.get(revision);
+    if (!this.store.fetch || rev.patch || rev.size <= inlineLimit)
+      return this.bytes(revision);
+    const op = this.readFrame(rev.source).ops[rev.index];
+    check(op.id === revision && op.data?.parts);
+    // Obsidian writes a whole file. Fill a single destination buffer instead
+    // of retaining all the decoded chunks and then concatenating them.
+    const result = Buffer.alloc(rev.size);
+    let offset = 0;
+    for (const key of op.data.parts) {
+      const { path, size } = this.pieces.get(key);
+      const frame = JSON.parse(await this.store.fetch(path));
+      check(frame.id === key && frame.kind === "change");
+      const data = open(this.c, frame);
+      check(data.type === "piece");
+      const bytes = Buffer.from(data.bytes, "base64");
+      check(bytes.length === size);
+      result.set(bytes, offset);
+      offset += size;
+    }
+    check(offset === rev.size && digest(result) === rev.hash);
+    return result;
   }
   /** @returns {Buffer} */
   bytes(revision, cache = {}) {

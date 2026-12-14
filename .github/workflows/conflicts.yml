@@ -39,6 +39,8 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm test
+      - name: Restart and resume an encrypted folder transfer
+        run: node --test test/large-vault.mjs
       - name: Check dashboard and passkeys
         if: runner.os == 'Linux'
         run: |

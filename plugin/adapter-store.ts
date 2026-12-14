@@ -1,14 +1,24 @@
 import type { DataAdapter } from "obsidian";
 import type { Store } from "./io";
+import { maxFrame } from "../shared/wire.mjs";
 import { maxArchiveBytes, SyncLimitError } from "../shared/files.mjs";
 
 const archiveFull =
-  "Sync paused. This device reached the 64 MiB sync data limit. Back up your vault before starting a new one.";
+  "Sync paused. Notes and sync records reached the 64 MiB memory limit. Back up this vault.";
 
 // The editor needs synchronous reads. Bound the in-memory archive and serialize
 // writes through temporary files so a failed write stops later checkpoints.
 export class AdapterStore implements Store {
   private files = new Map<string, string>();
+  // The directory is always available synchronously. Large immutable values
+  // live only on disk once their ordered write has completed.
+  private sizes = new Map<string, number>();
+  private staged = new Map<string, string>();
+  get storageBytes() {
+    let total = 0;
+    for (const size of this.sizes.values()) total += size;
+    return total;
+  }
   private chain: Promise<void> = Promise.resolve();
   onFailure?: (reason: string) => void;
   private failed = false;
@@ -37,8 +47,21 @@ export class AdapterStore implements Store {
           stat.size < 0
         )
           throw Error("Could not check sync data size");
+        const key = dest.slice(home.length + 1);
+        const lazy =
+          /^(?:history|pieces)\/\d{12}\.json$|^outbox\/\d{12}-[0-9a-f]{48}\.json$/.test(
+            key,
+          );
+        if (lazy) {
+          if (stat.size > maxFrame)
+            throw new SyncLimitError("Invalid local sync record size.");
+          if (!temp) {
+            store.sizes.set(key, stat.size);
+            continue;
+          }
+        }
         // Refuse oversized files before reading their contents into memory.
-        if (store.bytes + stat.size > maxArchiveBytes)
+        if (!lazy && store.bytes + stat.size > maxArchiveBytes)
           throw new SyncLimitError(archiveFull);
         const text = await adapter.read(file);
         if (temp) {
@@ -47,8 +70,10 @@ export class AdapterStore implements Store {
           } catch {
             continue;
           }
+          await adapter.rename(file, dest);
         }
-        store.keep(dest.slice(home.length + 1), text);
+        if (lazy) store.sizes.set(key, stat.size);
+        else store.pin(key, text);
       }
       for (const folder of folders) await visit(folder);
     };
@@ -56,7 +81,7 @@ export class AdapterStore implements Store {
     return store;
   }
   // Count UTF-8 bytes, including queued edits. A replacement only pays the difference.
-  private keep(key: string, text: string) {
+  pin(key: string, text: string) {
     const next =
       this.bytes -
       Buffer.byteLength(this.files.get(key) ?? "") +
@@ -66,6 +91,7 @@ export class AdapterStore implements Store {
       throw new SyncLimitError(archiveFull);
     }
     this.files.set(key, text);
+    this.sizes.set(key, Buffer.byteLength(text));
     this.bytes = next;
   }
   private full(key: string) {
@@ -75,17 +101,28 @@ export class AdapterStore implements Store {
     if (!(await this.adapter.exists(dir))) await this.adapter.mkdir(dir);
   }
   has(key: string) {
-    return this.files.has(key);
+    return this.sizes.has(key);
   }
   read(key: string) {
     const text = this.files.get(key);
     if (text === undefined) throw Error("Missing local state: " + key);
     return text;
   }
+  async fetch(key: string) {
+    const value = this.files.get(key) ?? this.staged.get(key);
+    if (value !== undefined) return value;
+    const size = this.sizes.get(key);
+    if (size === undefined) throw Error("Missing sync record");
+    const path = this.full(key);
+    const stat = await this.adapter.stat(path);
+    if (!stat || stat.size !== size || size > maxFrame)
+      throw Error("Invalid sync record size");
+    return this.adapter.read(path);
+  }
   list(dir: string) {
     const prefix = dir + "/";
     const names = new Set<string>();
-    for (const key of this.files.keys())
+    for (const key of this.sizes.keys())
       if (key.startsWith(prefix) && !key.slice(prefix.length).includes("/"))
         names.add(key.slice(prefix.length));
     return [...names].sort();
@@ -107,30 +144,50 @@ export class AdapterStore implements Store {
     return next;
   }
   write(key: string, text: string) {
-    this.keep(key, text);
+    this.pin(key, text);
+    return this.persist(key, text);
+  }
+  writeCold(key: string, text: string) {
+    if (this.has(key)) throw Error("Duplicate sync record");
+    const size = Buffer.byteLength(text);
+    if (size > maxFrame) throw Error("Oversized sync record");
+    this.sizes.set(key, size);
+    this.staged.set(key, text);
+    return this.persist(key, text);
+  }
+  private persist(key: string, text: string) {
     return this.queue(async () => {
       const dest = this.full(key);
       const parts = key.split("/").slice(0, -1);
       for (let i = 1; i <= parts.length; i++)
         await this.ensure(this.full(parts.slice(0, i).join("/")));
       // Superseded by a later write or removal: skip the stale copy.
-      if (this.files.get(key) !== text) return;
+      if ((this.files.get(key) ?? this.staged.get(key)) !== text) return;
       await this.adapter.write(dest + ".tmp", text);
       if (await this.adapter.exists(dest)) await this.adapter.remove(dest);
       await this.adapter.rename(dest + ".tmp", dest);
+      this.staged.delete(key);
     });
   }
   remove(key: string) {
     this.bytes -= Buffer.byteLength(this.files.get(key) ?? "");
     this.files.delete(key);
+    this.staged.delete(key);
+    this.sizes.delete(key);
     return this.queue(async () => {
-      if (this.files.has(key)) return;
+      if (this.has(key)) return;
       const dest = this.full(key);
       // Remove the temporary copy first, or a restart could resurrect this key.
       if (await this.adapter.exists(dest + ".tmp"))
         await this.adapter.remove(dest + ".tmp");
       if (await this.adapter.exists(dest)) await this.adapter.remove(dest);
     });
+  }
+  // Callers waiting for an attachment must stop immediately on a failed
+  // write, even before the channel's error handler is installed on startup.
+  async checkpoint() {
+    await this.chain;
+    if (this.failed) throw Error("Could not save local sync data");
   }
   settled() {
     return this.chain;

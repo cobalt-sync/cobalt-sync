@@ -97,7 +97,8 @@ export class FirstSync extends Modal {
       const local = await (files.io as Disk).read(q.path);
       if (!el.isConnected) return;
       if (!local || digest(local) !== q.hash) throw Error();
-      const synced = files.history.content(q.target);
+      const synced = await files.history.loadContent(q.target);
+      if (!el.isConnected) return;
       const show = (label: string, value: string) => {
         const row = el.createDiv();
         row.createDiv({ cls: "setting-item-description", text: label });

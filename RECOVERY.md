@@ -56,7 +56,7 @@ In the [desktop test](test/desktop.mjs), Maya changes “Ferry at nine” to “
 
 ## What can travel
 
-- [Supported paths](shared/files.mjs) include Markdown, Canvas, Bases, plain text, CSV, JSON, PNG, JPG, JPEG, GIF, WebP, AVIF, PDF, MP3, M4A, OGG, WAV, WebM, MP4 and MOV. The maximum is **8 MiB per file**. Hidden paths including the Obsidian configuration directory, executable extensions, SVG and nonportable paths are excluded or held. Keep symbolic links and hard links out of the vault. Obsidian’s adapter cannot reliably detect them. A synced status covers the supported set only.
+- [Supported paths](shared/files.mjs) include Markdown, Canvas, Bases, plain text, CSV, JSON, PNG, JPG, JPEG, GIF, WebP, AVIF, PDF, MP3, M4A, OGG, WAV, WebM, MP4 and MOV. The maximum is **64 MiB per file**. Hidden paths including the Obsidian configuration directory, executable extensions, SVG and nonportable paths are excluded or held. Keep symbolic links and hard links out of the vault. Obsidian’s adapter cannot reliably detect them. A synced status covers the supported set only.
 - Use NFC names, at most 24 path components, 180 UTF-8 bytes per component and 400 UTF-16 code units for the relative path. Local filesystem limits still apply. Empty folders have no independent identity and old empty folders may remain. Moves reported by Obsidian update the known descendants. A move made with the app closed can appear as a new file and a missing old path.
 - File contents written by other plugins can travel. Their code, local caches, private databases, credentials in hidden settings and rendering capabilities stay local. A normal supported file can contain sensitive content, including JSON. Every vault member can read it. Only share with trusted peers. No remote content sandbox is provided.
 - Startup scanning and the rescan command inspect the filesystem. During use the client listens for Obsidian vault events. If Obsidian misses an external write, rescan to pick it up. The client checks the current bytes again before replacing a known version. Programmatic changes to open non-Markdown editors and races with other processes still need broader testing.
@@ -75,8 +75,14 @@ The [engine tests](test/vault.test.mjs) use temporary directories and authentica
 
 ## Preview limits
 
-**8 MiB per file.** A larger local file stays on your device. Other files continue to sync. If an older installation already added a larger file to history, this preview pauses. Keep the earlier build and a backup so you can export your files.
+**64 MiB per file.** Update all devices before importing files over 8 MiB. Older previews can pause when they receive a larger file. Obsidian reads and writes whole files, so a single large file still needs room in memory.
 
-**64 MiB of sync data per device.** Cobalt loads its encrypted archive into memory and checks the full history on startup. Saved versions, pending uploads and checkpoints all count, so this limit can be reached with fewer than 64 MiB of notes. The app also needs memory to decrypt and assemble files.
+**Settings → Cobalt Sync → Sync details** shows tracked files, their last recorded sizes, queued changes, and the storage used by this device’s sync data. One attachment can take several transfers. Counts reflect what this device knows. If a new file can’t be read here, other devices won’t know it exists yet.
 
-When a change would exceed the budget, Cobalt pauses sync. It keeps the local files and the existing archive. Deleting a note does not free its history. Back up each device separately, including unsynced edits. To continue with the preview, start a fresh vault with new server storage and copy over a smaller set of notes. Keep the original vault and server data for access to older versions. Store the recovery kit separately. Never delete the plugin state to free space.
+- When a file is still copying, Cobalt retries automatically. Choose **Rescan files** to check again immediately.
+- A file over the limit stays local. Keep the original and make a smaller copy if you want to sync it. Other supported files continue syncing in a connected vault. During first sync, resolve unreadable files before approving a merge.
+- If an editor is holding a change, close the note on this device. Use **File history** to review missing files or restore an earlier version.
+
+**Local storage.** Cobalt keeps encrypted attachment chunks on disk and loads them when needed. The archive can grow beyond 64 MiB. History and pending uploads take extra disk space, and deleting a file keeps its earlier versions.
+
+**Memory.** The preview limits the serialized records kept in memory to 64 MiB. These include note edits, small inline files, version records and checkpoints. That budget does not measure total app memory. If sync pauses at this limit, back up each device separately, including unsynced edits. Keep the recovery kit and original vault. Never delete the plugin state to free space.

@@ -9,6 +9,7 @@ import { photoControls } from "./photo";
 import type CobaltSync from "./main";
 import { connectView } from "./connect";
 import { RecoveryKit, replaceKitSetting, recoveryPasskeySetting } from "./kit";
+import { SyncDetails } from "./sync-details";
 import { deviceList } from "./devices";
 
 export class Preferences extends PluginSettingTab {
@@ -118,6 +119,12 @@ export class Preferences extends PluginSettingTab {
       .setDesc("Others can still see when you’re here.")
       .addToggle((t) =>
         t.setValue(p.books.sharing).onChange((v) => p.setSharing(v)),
+      );
+    new Setting(el)
+      .setName("Sync details")
+      .setDesc("See what’s synced and what’s waiting on this device.")
+      .addButton((b) =>
+        b.setButtonText("View").onClick(() => new SyncDetails(p).open()),
       );
     new Setting(el)
       .setName("File history")

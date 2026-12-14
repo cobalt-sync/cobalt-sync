@@ -8,7 +8,7 @@ import {
   nameKey,
   parents,
 } from "./history.mjs";
-import { supported, digest } from "./files.mjs";
+import { supported, digest, fileProblem, OversizedFile } from "./files.mjs";
 import { id } from "./wire.mjs";
 import { validPhoto } from "./profile.mjs";
 import { importable, delta, importChange, encodeText } from "./notes.mjs";
@@ -39,6 +39,38 @@ export class VaultSync {
   missing = new Set();
   /** @type {Set<string>} */
   held = new Set();
+  /** @type {Map<string,string>} */
+  problems = new Map();
+  // Only source reads need explicit retries. Destination writes and busy
+  // editors are checked again by project() against the latest revision.
+  retries = new Map();
+  waitingToApply = new Set();
+  hold(path, message) {
+    this.waitingToApply.add(path);
+    this.held.add(path);
+    this.problems.set(path, message);
+  }
+  clearHold(path) {
+    this.waitingToApply.delete(path);
+    this.held.delete(path);
+    this.problems.delete(path);
+    this.retries.delete(path);
+  }
+  readFailed(path, error) {
+    this.hold(path, fileProblem(error));
+    this.waitingToApply.delete(path);
+    if (error instanceof OversizedFile) {
+      this.retries.delete(path);
+      return;
+    }
+    const delay = Math.min(60000, (this.retries.get(path)?.delay ?? 1200) * 2);
+    this.retries.set(path, { delay, at: Date.now() + delay });
+  }
+  get retryDue() {
+    for (const entry of this.retries.values())
+      if (entry.at <= Date.now()) return true;
+    return false;
+  }
   // Open editors own their own save schedule. Acknowledge those saves
   // against the version the editor actually displayed, even if they arrive late.
   echoes = new Map();
@@ -52,11 +84,11 @@ export class VaultSync {
   }
   // store: device-local state (sync API, see node-store.mjs).
   // disk: the vault itself, always async (read, scan, replace).
-  constructor(c, store, disk, enqueue) {
+  constructor(c, store, disk, enqueue, history = new History(c, store)) {
     this.c = c;
     this.store = store;
     this.io = disk;
-    this.history = new History(c, store);
+    this.history = history;
     this.state = "projection.json";
     if (store.has(this.state)) {
       const frame = JSON.parse(store.read(this.state));
@@ -172,7 +204,7 @@ export class VaultSync {
         if (!supported(dest) || this.disk.has(dest)) continue;
         this.disk.delete(path);
         this.missing.delete(path);
-        this.held.delete(path);
+        this.clearHold(path);
         this.disk.set(dest, { ...row, path: dest });
         moved.set(row.file, {
           id: id(),
@@ -204,14 +236,15 @@ export class VaultSync {
       let bytes;
       try {
         bytes = await this.io.read(path);
-      } catch {
-        this.held.add(path);
+      } catch (error) {
+        this.readFailed(path, error);
         continue;
       }
       // Read the projection after the await: a live editor may have
       // advanced this row while the bytes were loading.
       const row = this.disk.get(path);
-      this.held.delete(path);
+      if (this.held.has(path)) this.pending = true;
+      this.clearHold(path);
       if (!bytes) {
         // Authorization belongs to the exact local version from the prompt.
         // A rename, replacement or edit during the prompt invalidates it.
@@ -266,7 +299,11 @@ export class VaultSync {
       let change;
       if (row && text && this.history.collaborative(row)) {
         change = importChange(this.history.note(row), bytes);
-      } else change = { text: !row && text, data: describe(bytes, this.send) };
+      } else
+        change = {
+          text: !row && text,
+          data: await describe(bytes, this.send, this.store, !row && text),
+        };
       ops.push({
         id: rev,
         file: row?.file ?? rev,
@@ -305,10 +342,22 @@ export class VaultSync {
   } = {}) {
     if (this.awaitingFirstSync) return;
     const dirty = new Set(paths);
+    if (!all) {
+      let slots = budget;
+      for (const [path, entry] of this.retries) {
+        if (slots <= 0) break;
+        if (entry.at <= Date.now()) {
+          dirty.add(path);
+          slots--;
+        }
+      }
+    }
     let changed = this.rename(moves, dirty);
     if (all) {
       const found = await this.io.scan();
-      this.backlog = [...new Set([...this.disk.keys(), ...found])];
+      this.backlog = [
+        ...new Set([...this.disk.keys(), ...found, ...this.held]),
+      ];
     }
     // A scan or a group of deletions always needs review.
     const deletion =
@@ -360,7 +409,7 @@ export class VaultSync {
           this.disk.set(path, after);
           changed = true;
         }
-        this.held.delete(path);
+        this.clearHold(path);
         continue;
       }
       if (
@@ -384,7 +433,7 @@ export class VaultSync {
         continue;
       }
       if (busy.has(path)) {
-        this.held.add(path);
+        this.hold(path, "Close this note to finish syncing.");
         hold();
         continue;
       }
@@ -409,7 +458,7 @@ export class VaultSync {
           // before a remote update can overwrite it.
           if (!before && after && digest(bytes) === this.hash(after)) {
             this.disk.set(path, after);
-            this.held.delete(path);
+            this.clearHold(path);
             this.save();
             continue;
           }
@@ -417,17 +466,16 @@ export class VaultSync {
           this.pending = true;
           return;
         }
-        this.held.delete(path);
+        this.clearHold(path);
         plan.push({ path, before, after });
-      } catch {
-        this.held.add(path);
+      } catch (error) {
+        this.readFailed(path, error);
         hold();
       }
     }
     // Install destinations before removing old names. Never remove a source
     // on a failed destination write. Every revision remains in the archive.
     plan.sort((a, b) => Number(!a.after) - Number(!b.after));
-    const cache = {};
     for (const { path, before, after } of plan) {
       if (skip.has(before?.file) || skip.has(after?.file)) continue;
       if (this.disk.get(path) !== before) {
@@ -437,15 +485,35 @@ export class VaultSync {
       const expected = before && this.hash(before);
       try {
         if (!after || this.hash(after) !== expected) {
-          const bytes = after && this.history.content(after, cache);
+          let bytes;
+          try {
+            bytes = after && (await this.history.loadContent(after));
+          } catch {
+            this.hold(
+              path,
+              "Couldn’t verify this saved version. Your local file hasn’t changed.",
+            );
+            this.waitingToApply.delete(path);
+            if (before) skip.add(before.file);
+            if (after) skip.add(after.file);
+            continue;
+          }
+          if (this.disk.get(path) !== before) {
+            this.pending = true;
+            if (after) skip.add(after.file);
+            continue;
+          }
           await this.io.replace(path, expected, bytes);
         }
         if (after) this.disk.set(path, after);
         else this.disk.delete(path);
-        this.held.delete(path);
+        this.clearHold(path);
         changed = true;
       } catch {
-        this.held.add(path);
+        this.hold(
+          path,
+          "Couldn’t restore this file. Check free space and file access.",
+        );
         if (before) skip.add(before.file);
         if (after) skip.add(after.file);
       }
@@ -493,14 +561,14 @@ export class VaultSync {
     const row = this.disk.get(path);
     if (!this.missing.has(path) || row?.body !== body)
       throw Error("The file changed. Review it again.");
-    await this.io.replace(path, undefined, this.history.content(row));
+    await this.io.replace(path, undefined, await this.history.loadContent(row));
     this.missing.delete(path);
     this.pending = true;
   }
   /** @returns {Promise<string>} */
-  restore(rev) {
+  async restore(rev) {
     const op = this.history.revisions.get(rev);
-    const bytes = this.history.bytes(rev);
+    const bytes = await this.history.loadBytes(rev);
     return this.saveCopy(op.path, bytes);
   }
   saveCopy(path, bytes, alwaysCopy = false) {

@@ -32,7 +32,7 @@ import { Notebooks } from "./notebooks";
 import { FirstSync } from "./first-sync";
 import { Recovery } from "./recovery";
 import { watchDeletions } from "./deletions";
-import type { Version } from "../shared/history.mjs";
+import { History, type Version } from "../shared/history.mjs";
 import { installHistoryPane } from "./timeline";
 import { VaultSync } from "../shared/vault.mjs";
 import { supported } from "../shared/files.mjs";
@@ -317,8 +317,13 @@ export default class CobaltSync extends Plugin {
       if (!Array.isArray(list)) throw Error("Invalid saved device list");
       this.applyRoster(list, false);
     }
-    this.files = new VaultSync(c, store, disk, (payload: unknown) =>
-      this.channel.enqueue(payload),
+    const history = await History.load(c, store);
+    this.files = new VaultSync(
+      c,
+      store,
+      disk,
+      (payload: unknown) => this.channel.enqueue(payload),
+      history,
     );
     if (!store.has(this.files.state)) {
       this.files.awaitingFirstSync = true;
@@ -389,6 +394,7 @@ export default class CobaltSync extends Plugin {
         ),
     });
     store.onFailure = (reason) => this.channel.stop(reason);
+    await this.channel.restoreOutbox(history.seen);
     try {
       this.books.edits.recover();
     } catch (err) {
@@ -426,10 +432,7 @@ export default class CobaltSync extends Plugin {
     this.addCommand({
       id: "scan",
       name: "Rescan vault",
-      callback: () => {
-        this.initial = true;
-        this.checkAt = Date.now();
-      },
+      callback: () => this.rescan(),
     });
     this.loaded = true;
     installHistoryPane(this);
@@ -523,6 +526,10 @@ export default class CobaltSync extends Plugin {
     if (this.firstSync) return this.firstSync.open();
     new Recovery(this).open();
   }
+  rescan() {
+    this.initial = true;
+    this.checkAt = Date.now();
+  }
   private reconciling = false;
   private async reconcile() {
     if (this.reconciling) return;
@@ -541,7 +548,8 @@ export default class CobaltSync extends Plugin {
       !this.files.scanning &&
       !this.dirty.size &&
       !this.moves.length &&
-      !(project && (this.files.pending || this.files.held.size))
+      !this.files.retryDue &&
+      !(project && (this.files.pending || this.files.waitingToApply.size))
     )
       return;
     const busy = new Set<string>();
@@ -573,11 +581,11 @@ export default class CobaltSync extends Plugin {
         budget: 3,
       });
       this.checkAt = this.files.held.size ? Date.now() + 2400 : 0;
-      this.draw();
     } catch {
       this.channel.stop("File sync held · check local storage");
     } finally {
       this.reconciling = false;
+      this.draw();
     }
   }
   onunload() {
@@ -634,6 +642,7 @@ export default class CobaltSync extends Plugin {
     if (this.room?.awaitingMatch ?? false)
       return "Check local edits · no overwrite";
     if (
+      this.reconciling ||
       !ch.current ||
       this.books.edits.pending ||
       this.files.pending ||

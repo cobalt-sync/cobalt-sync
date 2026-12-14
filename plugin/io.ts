@@ -1,16 +1,28 @@
 import { normalizePath, TFile, type App } from "obsidian";
-import { supported, segment, digest, maxBytes } from "../shared/files.mjs";
+import {
+  supported,
+  segment,
+  digest,
+  maxBytes,
+  OversizedFile,
+  ChangingFile,
+} from "../shared/files.mjs";
 
 // Device-local state, addressed by POSIX keys under one home folder.
 // Reads are synchronous so the merge engine and live editor stay synchronous.
 // Writes report durability through the returned promise.
 export interface Store {
   onFailure?: (reason: string) => void;
+  readonly storageBytes?: number;
+  fetch?(key: string): Promise<string>;
+  pin?(key: string, text: string): void;
+  writeCold?(key: string, text: string): Promise<void>;
   has(key: string): boolean;
   read(key: string): string;
   list(dir: string): string[];
   write(key: string, text: string): Promise<void>;
   remove(key: string): Promise<void>;
+  checkpoint?(): Promise<void>;
   settled(): Promise<void>;
 }
 
@@ -22,7 +34,14 @@ export interface Disk {
 }
 
 const toArrayBuffer = (b: Uint8Array) =>
-  b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+  b.buffer instanceof ArrayBuffer &&
+  b.byteOffset === 0 &&
+  b.byteLength === b.buffer.byteLength
+    ? b.buffer
+    : (b.buffer.slice(
+        b.byteOffset,
+        b.byteOffset + b.byteLength,
+      ) as ArrayBuffer);
 
 // Vault access through Obsidian's own APIs, so the file explorer, link
 // index and open views update on mobile where there is no file watcher.
@@ -41,7 +60,7 @@ export class ObsidianDisk implements Disk {
     const stat = await this.adapter.stat(path);
     if (!stat) return undefined;
     if (stat.type !== "file") throw Error("Unsafe file or directory");
-    if (stat.size > maxBytes) throw Error("Oversized file");
+    if (stat.size > maxBytes) throw new OversizedFile(stat.size);
     const bytes = Buffer.from(await this.adapter.readBinary(path));
     const end = await this.adapter.stat(path);
     if (
@@ -50,7 +69,7 @@ export class ObsidianDisk implements Disk {
       end.size !== stat.size ||
       end.mtime !== stat.mtime
     )
-      throw Error("File changed during read");
+      throw new ChangingFile("File changed during read");
     return bytes;
   }
   async scan() {

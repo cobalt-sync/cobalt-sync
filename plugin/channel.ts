@@ -144,7 +144,7 @@ function message(data: unknown): Incoming {
 export class Channel {
   private socket?: WebSocket;
   private reconnect?: number;
-  private out = new Map<string, Frame>();
+  private flushing = false;
   // Only frames already durable in local storage may leave the device.
   private durable = new Set<string>();
   private filenames = new Map<string, string>();
@@ -167,8 +167,11 @@ export class Channel {
   online = false;
   paused = false;
   error = "";
+  get remaining() {
+    return Math.max(0, this.target - this.cursor);
+  }
   get pending() {
-    return this.out.size;
+    return this.filenames.size;
   }
   get caughtUp() {
     return (
@@ -195,17 +198,36 @@ export class Channel {
     private hooks: Hooks,
   ) {
     this.guard = new FeedGuard(c, store);
-    for (const file of store.list("outbox")) {
+  }
+  private async queued(path: string, id: string) {
+    const raw = this.store.fetch
+      ? await this.store.fetch(path)
+      : this.store.read(path);
+    const frame = JSON.parse(raw) as Frame;
+    if (
+      frame.device !== this.c.device ||
+      frame.id !== id ||
+      frame.kind !== "change"
+    )
+      throw Error("Unexpected local entry");
+    return frame;
+  }
+  async restoreOutbox(known: ReadonlySet<string>) {
+    for (const file of this.store.list("outbox")) {
       const match = /^(\d{12})-([0-9a-f]{48})\.json$/.exec(file);
       if (!match) continue;
       this.serial = Math.max(this.serial, Number(match[1]));
-      const f = JSON.parse(store.read("outbox/" + file)) as Frame;
-      if (f.device !== c.device || match[2] !== f.id || f.kind !== "change")
-        throw Error("Unexpected local entry");
-      hooks.change(readChange(c, f), f);
-      this.filenames.set(f.id, "outbox/" + file);
-      this.out.set(f.id, f);
-      this.durable.add(f.id);
+      const id = match[2],
+        path = "outbox/" + file;
+      // Only a crash between the queue write and history write needs replay.
+      // Otherwise authenticate the queued bytes just before sending them.
+      if (!known.has(id)) {
+        const frame = await this.queued(path, id);
+        this.hooks.change(readChange(this.c, frame), frame);
+        await this.store.checkpoint?.();
+      }
+      this.filenames.set(id, path);
+      this.durable.add(id);
     }
   }
   enqueue(payload: unknown) {
@@ -217,9 +239,10 @@ export class Channel {
       "-" +
       f.id +
       ".json";
-    const saved = this.store.write(dest, JSON.stringify(f));
+    const saved = this.store.writeCold
+      ? this.store.writeCold(dest, JSON.stringify(f))
+      : this.store.write(dest, JSON.stringify(f));
     this.filenames.set(f.id, dest);
-    this.out.set(f.id, f);
     saved.then(
       () => {
         this.durable.add(f.id);
@@ -274,25 +297,44 @@ export class Channel {
     if (this.socket?.readyState === 1) this.socket.send(JSON.stringify(data));
   }
   private flush() {
-    if (
-      this.rotating ||
-      !this.online ||
-      this.pulling ||
-      this.error ||
-      this.cursor < this.target
-    )
-      return;
-    for (const [key, frame] of this.out) {
-      if (this.sent.size >= 4) break;
-      // Preserve order: never send past a frame that is not yet durable.
-      if (!this.durable.has(key)) break;
+    if (this.flushing || !this.caughtUp || !this.pending) return;
+    this.flushing = true;
+    void this.drain()
+      .catch(() =>
+        this.stop("Couldn’t read a queued change. Check local storage."),
+      )
+      .finally(() => {
+        this.flushing = false;
+        // A reconnect, receipt or completed write may have raced the read.
+        if (this.caughtUp && this.sent.size < 4) {
+          for (const key of this.filenames.keys()) {
+            if (this.sent.has(key)) continue;
+            if (this.durable.has(key)) this.flush();
+            break;
+          }
+        }
+      });
+  }
+  private async drain() {
+    const ws = this.socket;
+    for (const [key, path] of this.filenames) {
+      if (this.sent.size >= 4 || !this.durable.has(key)) break;
       if (this.sent.has(key)) continue;
-      // The feed has caught up, so this id has no receipt yet. Keep the
-      // durable local original and history references intact across retries.
+      let frame;
+      try {
+        frame = await this.queued(path, key);
+      } catch (error) {
+        if (!this.filenames.has(key)) continue;
+        throw error;
+      }
+      if (ws !== this.socket || !this.caughtUp) return;
+      if (!this.filenames.has(key)) continue;
+      // Verify disk bytes before forwarding, including after key rotation.
+      const payload = readChange(this.c, frame);
       const outgoing =
         (frame.epoch ?? 0) === (this.c.epoch ?? 0)
           ? frame
-          : seal(this.c, "change", open(this.c, frame), frame.id);
+          : seal(this.c, "change", payload, frame.id);
       this.send({ type: "push", frame: outgoing });
       this.sent.add(key);
     }
@@ -431,19 +473,29 @@ export class Channel {
           this.hooks.change(payload, m.frame);
           ++this.cursor;
           // Keep unconfirmed changes until they return on the ordered, authenticated feed.
-          if (m.frame.device === this.c.device && this.out.has(m.frame.id)) {
+          if (
+            m.frame.device === this.c.device &&
+            this.filenames.has(m.frame.id)
+          ) {
             const filename = this.filenames.get(m.frame.id)!;
             this.filenames.delete(m.frame.id);
             void this.store.remove(filename);
             this.sent.delete(m.frame.id);
-            this.out.delete(m.frame.id);
             this.durable.delete(m.frame.id);
           }
           return;
         } else if (m.type === "end") {
           if (!this.pulling || m.seq < this.cursor) throw Error();
           this.guard.commit();
-          this.pulling = false;
+          this.target = Math.max(this.target, m.seq);
+          // One server page at a time, even on slow phone storage.
+          void this.store.settled().then(() => {
+            if (ws !== this.socket) return;
+            this.pulling = false;
+            this.catchUp();
+            this.hooks.state();
+          });
+          return;
         } else if (m.type !== "receipt" || !this.sent.has(m.id)) throw Error();
         this.target = Math.max(this.target, m.seq);
         this.catchUp();

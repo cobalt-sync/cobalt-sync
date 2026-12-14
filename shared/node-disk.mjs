@@ -11,7 +11,14 @@ import {
   unlinkSync,
 } from "node:fs";
 import { id } from "./wire.mjs";
-import { supported, segment, digest, maxBytes } from "./files.mjs";
+import {
+  supported,
+  segment,
+  digest,
+  maxBytes,
+  OversizedFile,
+  ChangingFile,
+} from "./files.mjs";
 
 function inspect(path, dir) {
   const s = lstatSync(path, { throwIfNoEntry: false });
@@ -44,7 +51,7 @@ export function read(root, name) {
   if (!path) return;
   const s = inspect(path, false);
   if (!s) return;
-  if (s.size > maxBytes) throw Error("Oversized file");
+  if (s.size > maxBytes) throw new OversizedFile(s.size);
   const bytes = readFileSync(path);
   const end = inspect(path, false);
   if (
@@ -54,7 +61,7 @@ export function read(root, name) {
     s.mtimeMs !== end.mtimeMs ||
     s.size !== end.size
   )
-    throw Error("File changed during read");
+    throw new ChangingFile("File changed during read");
   return bytes;
 }
 export function scan(root) {

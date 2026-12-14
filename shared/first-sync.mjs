@@ -1,4 +1,4 @@
-import { digest, fold, supported } from "./files.mjs";
+import { digest, fold, supported, fileProblem } from "./files.mjs";
 import { parents } from "./history.mjs";
 
 /** @typedef {import("./history.mjs").Version} Version */
@@ -12,7 +12,7 @@ function changed() {
 
 // A path alone is not a common ancestor. Follow only this file’s live
 // branches, and check the actual archived bytes before replacing a copy.
-function older(history, target, hash) {
+async function older(history, target, hash) {
   // A concurrent attachment version is still live, even if another branch
   // currently occupies the path.
   if (target.others?.length && !history.textBodies(target)) return false;
@@ -23,7 +23,8 @@ function older(history, target, hash) {
     if (seen.has(id)) continue;
     seen.add(id);
     const rev = history.revisions.get(id);
-    if (rev.hash === hash && digest(history.bytes(id)) === hash) return true;
+    if (rev.hash === hash && digest(await history.loadBytes(id)) === hash)
+      return true;
     stack.push(...rev.parents);
   }
   return false;
@@ -56,12 +57,8 @@ async function inventory(files) {
     let bytes;
     try {
       bytes = await files.io.read(path);
-    } catch {
-      throw new ReviewError(
-        "Can’t read “" +
-          path +
-          "”. Check that it’s available on this device and under 8 MiB.",
-      );
+    } catch (error) {
+      throw new ReviewError("“" + path + "” · " + fileProblem(error));
     }
     if (!bytes) changed();
     local.set(path, digest(bytes));
@@ -143,7 +140,7 @@ export async function compareFiles(files) {
       prior?.size === 1 &&
       prior.has(target.file) &&
       (row || downloads.has(target.path)) &&
-      older(h, target, hash)
+      (await older(h, target, hash))
     ) {
       updates.push({ path, hash, target });
       downloads.delete(target.path);
@@ -215,7 +212,7 @@ export async function applyFirstSync(files, plan, choices, ready, busy) {
   check();
   const rows = new Map(plan.matches.map((row) => [row.path, row]));
   async function install(path, hash, target) {
-    const bytes = history.content(target);
+    const bytes = await history.loadContent(target);
     check(path);
     await io.replace(
       target.path,

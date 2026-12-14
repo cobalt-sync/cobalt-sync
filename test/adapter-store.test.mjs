@@ -89,7 +89,7 @@ test("startup checks total size before reading a file that would exceed the budg
 
 test("queued data, replacements, UTF-8 and removals share one archive budget", async () => {
   const mib = 1024 * 1024;
-  assert.equal(maxBytes, 8 * mib);
+  assert.equal(maxBytes, 64 * mib);
   assert.equal(maxArchiveBytes, 64 * mib);
   const adapter = memory();
   const store = await AdapterStore.load(adapter, "state");
