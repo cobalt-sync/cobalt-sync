@@ -296,7 +296,10 @@ export default class CobaltSync extends Plugin {
     this.books = new Notebooks(
       this.files,
       this.room,
-      (p) => this.channel?.presence(p),
+      (p) => {
+        if (this.members.some((m) => m.device !== c.device && !m.removed))
+          this.channel?.presence(p);
+      },
       () => this.draw(),
       (reason) => this.channel?.stop(reason),
     );
@@ -343,6 +346,19 @@ export default class CobaltSync extends Plugin {
         ),
     });
     store.onFailure = (reason) => this.channel.stop(reason);
+    try {
+      this.books.edits.recover();
+    } catch (err) {
+      this.channel.stop(
+        err instanceof SyncLimitError
+          ? err.message
+          : "Could not recover a pending note edit. Keep the local sync data and back up your vault.",
+      );
+    }
+    const doc = activeDocument;
+    this.registerDomEvent(doc, "visibilitychange", () => {
+      if (doc.hidden) this.books.edits.flush();
+    });
     this.books.sharing = preferences?.sharing !== false;
     if (this.room) this.room.sharing = this.books.sharing;
     this.channel.paused = preferences?.paused === true;
@@ -378,11 +394,16 @@ export default class CobaltSync extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       if (!this.loaded) return;
       this.registerEvent(
-        this.app.workspace.on("active-leaf-change", () => this.draw()),
+        this.app.workspace.on("active-leaf-change", () => {
+          this.books.edits.flush();
+          this.draw();
+        }),
       );
       this.registerEvent(this.app.workspace.on("file-open", () => this.draw()));
       const stage = (path: string) => {
         if (!supported(path)) return;
+        if (this.books.edits.pending?.op.path === path)
+          this.books.edits.flush();
         this.dirty.add(path);
         this.checkAt = Date.now() + 350;
       };
@@ -402,6 +423,7 @@ export default class CobaltSync extends Plugin {
       );
       this.registerEvent(
         this.app.vault.on("rename", (entry, oldPath) => {
+          this.books.edits.flush();
           this.moves.push([oldPath, entry.path]);
           stage(oldPath);
           stage(entry.path);
@@ -494,10 +516,11 @@ export default class CobaltSync extends Plugin {
     this.rail?.remove();
     this.chip.remove();
     this.channel?.presence({ at: Date.now(), here: false });
-    this.channel?.dispose();
     this.books?.close();
+    this.channel?.dispose();
   }
   toggle() {
+    this.books.edits.flush();
     if (!this.channel.paused)
       this.books.forEach((room) => {
         if (room.mounted)
@@ -529,13 +552,15 @@ export default class CobaltSync extends Plugin {
     const ch = this.channel;
     if (ch.error || this.issue) return ch.error || this.issue;
     if (ch.rotating) return "Updating vault key";
-    const pending = ch.pending ? " · " + ch.pending + " queued" : "";
+    const queued = ch.pending + Number(!!this.books.edits.pending);
+    const pending = queued ? " · " + queued + " queued" : "";
     if (ch.paused) return "Paused" + pending;
     if (!ch.online) return "Offline" + pending;
     if (this.room?.awaitingMatch ?? false)
       return "Check local edits · no overwrite";
     if (
       !ch.current ||
+      this.books.edits.pending ||
       this.files.pending ||
       this.files.scanning ||
       this.initial ||
@@ -650,7 +675,7 @@ export default class CobaltSync extends Plugin {
       paused: ch.paused,
       online: ch.online,
       current: this.label === "Up to date",
-      pending: ch.pending,
+      pending: ch.pending + Number(!!this.books.edits.pending),
       missing: files.missing.size,
       unreadable: [...files.held].filter((p) => !files.missing.has(p)).length,
       unmatched: this.room?.awaitingMatch ?? false,

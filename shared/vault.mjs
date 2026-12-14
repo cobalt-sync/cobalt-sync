@@ -127,8 +127,11 @@ export class VaultSync {
     if (!Number.isSafeInteger(sequence)) throw Error("Invalid profile counter");
     this.send({ type: "profile", sequence, pixels });
   }
-  /** @returns {Version} */
   edit(row, update, text) {
+    return this.commitEdit(this.prepareEdit(row, update, text));
+  }
+  /** @param {Version} row */
+  prepareEdit(row, update, text, revision = id()) {
     const current = this.disk.get(row.path);
     if (
       !current ||
@@ -137,8 +140,8 @@ export class VaultSync {
     )
       throw Error("Unbound note");
     const bytes = encodeText(text, this.history.note(row).crlf);
-    const op = {
-      id: id(),
+    return {
+      id: revision,
       kind: "edit",
       at: Date.now(),
       path: row.path,
@@ -147,6 +150,11 @@ export class VaultSync {
       others: row.others,
       ...delta(update, bytes),
     };
+  }
+  /** @returns {Version} */
+  commitEdit(op) {
+    const current = this.disk.get(op.path);
+    if (!current || current.file !== op.file) throw Error("Unbound note");
     batches([op], this.send);
     const next = { ...current, body: op.id, others: undefined };
     this.expect(next);

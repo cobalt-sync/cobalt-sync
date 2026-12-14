@@ -4,6 +4,12 @@ Use **synthetic data only**. Run `npm ci` on a fresh checkout with Node 22.20 or
 
 Check the [workflow runs](https://github.com/cobalt-sync/cobalt-sync/actions/workflows/conflicts.yml) for the commit under test. The screenshots in this repository illustrate selected local runs.
 
+## Live typing
+
+Run `node --test test/live-edits.test.mjs` for fixed deadlines, concurrent edits, interrupted writes and draft recovery. The first edit starts a 50 ms timer when another device is present in the note or 100 ms otherwise. Local typing is immediate. A 64 KiB patch, a note change or hiding the app can flush the batch early.
+
+The traffic test measures serialized, signed change pushes during a rapid burst. It excludes presence, acknowledgments, downloads and transport overhead. Slower typing can still produce one frame per edit. The setup suite also checks two open Obsidian editors, including edits made on both sides of a disconnect.
+
 ## What a pass means
 
 Three devices agreeing on corrupt text is a failure. Each fixture supplies an independent expected outcome. After reconnection the [replica harness](test/replicas.mjs) compares paths and SHA-256 hashes, reloads the encrypted archive and local checkpoint, redelivers the feed and rescans the vault. It rejects unexpected extra writes, missing files, held files and divergent disk state. The format and mixed-writer cases reconstruct each original from encrypted history and compare a multiset of hashes, including identical edits made by different people.

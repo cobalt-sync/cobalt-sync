@@ -10,6 +10,8 @@
 
 **Scope.** AES-256-GCM protects Markdown, file paths, attachments, history and presence on devices before transmission. Each frame key comes from its epoch key and header. [NIST's symmetric guidance](https://csrc.nist.gov/Projects/post-quantum-cryptography/faqs) supports continued use of AES-256. Each frame, login and rotation carries a post-quantum signature. The implementation uses the portable [Noble library](https://github.com/paulmillr/noble-post-quantum). This is an experimental protocol without independent review or FIPS validation. WebAuthn, transport security, app distribution, disk encryption, and local key protection depend on other software. We make no claim that these are post-quantum. An untrusted plugin or update on an approved device could export plaintext or keys.
 
+**Pending typing.** The plugin queues a local encrypted draft on each editor change. It derives a device-only key with HKDF-SHA-256 from the private device key, vault ID and a separate draft label containing the device ID. Each write uses AES-256-GCM with a fresh random 96-bit nonce and the draft path as authenticated data. Only the merged, signed change enters the sync outbox. On restart, Cobalt loads the outbox first and uses the revision ID to avoid sending the same draft twice. A crash before a local write completes can still lose unsaved input.
+
 | Stored on the server | Protection |
 | --- | --- |
 | Changes and file pieces | AES-256-GCM ciphertext, signed per device; hash-checked on every read |

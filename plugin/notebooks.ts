@@ -1,3 +1,4 @@
+import { LiveEdits } from "../shared/live-edits.mjs";
 import { Room } from "./editor";
 import type { VaultSync } from "../shared/vault.mjs";
 import { bodyKey } from "../shared/history.mjs";
@@ -8,6 +9,7 @@ type Session = { room: Room; version: Version };
 
 export class Notebooks {
   sharing = true;
+  readonly edits: LiveEdits;
   private sessions = new Map<string, Session>();
   private watchers = new Set<() => void>();
   constructor(
@@ -17,10 +19,24 @@ export class Notebooks {
     private refresh: () => void,
     private fail: (message: string) => void,
   ) {
+    this.edits = new LiveEdits(
+      files,
+      (next: Version) => {
+        const entry = this.sessions.get(next.file);
+        if (entry) entry.version = next;
+      },
+      () => this.fail("Could not save this note’s changes"),
+    );
     files.present = (_before: Version, after: Version) => {
       const entry = this.sessions.get(after.file);
       if (!entry?.room.mounted || entry.room.note !== after.path) return false;
       if (bodyKey(entry.version) !== bodyKey(after)) {
+        // A remote revision raced the timer. Commit against the exact
+        // displayed base, then let the next projection merge both heads.
+        if (this.edits.pending?.op.file === after.file) {
+          this.edits.flush();
+          return true;
+        }
         const note = files.history.note(after);
         entry.room.apply(note.state);
         if (entry.room.text.toJSON() !== textOf(note.bytes))
@@ -67,11 +83,13 @@ export class Notebooks {
           error: this.fail,
           local: (u) => {
             try {
-              entry.version = this.files.edit(
+              this.edits.add(
                 entry.version,
                 u,
                 entry.room.text.toJSON(),
+                entry.room.peers.size > 0,
               );
+              this.refresh();
             } catch {
               this.fail("Could not save this note’s changes");
             }
@@ -93,6 +111,7 @@ export class Notebooks {
     for (const [file, { room }] of this.sessions) {
       if (room.views.size) room.tick();
       else {
+        if (this.edits.pending?.op.file === file) this.edits.flush();
         room.announce();
         room.close();
         this.sessions.delete(file);
@@ -105,6 +124,7 @@ export class Notebooks {
     for (const { room } of this.sessions.values()) run(room);
   }
   close() {
+    this.edits.flush();
     this.forEach((room) => room.close());
     this.sessions.clear();
     this.watchers.clear();

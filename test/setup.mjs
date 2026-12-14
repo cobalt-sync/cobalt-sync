@@ -673,6 +673,90 @@ try {
       Boolean(t.app.vault.getAbstractFileByPath("From phone.md")),
     ),
   );
+  // Use an ordinary Markdown editor on the shipping path. One synchronous
+  // typing burst should reach the other open editor as one signed change.
+  for (const page of [a, b]) {
+    await plugin(page, async (t) => {
+      await t.app.workspace
+        .getLeaf()
+        .openFile(t.app.vault.getFileByPath("Welcome.md"));
+    });
+  }
+  await until("both editors see a collaborator", async () =>
+    (
+      await Promise.all(
+        [a, b].map((page) =>
+          plugin(page, (t) => t.books.current("Welcome.md")?.peers.size === 1),
+        ),
+      )
+    ).every(Boolean),
+  );
+  const burst = "Fast typing. ";
+  const revisions = await plugin(
+    a,
+    (t, value) => {
+      const count = t.files.history.revisions.size;
+      const editor = t.app.workspace.activeLeaf.view.editor;
+      for (const [ch, char] of [...value].entries())
+        editor.replaceRange(char, { line: 0, ch });
+      if (!t.books.edits.pending || t.label === "Up to date")
+        throw Error("Missing queued edit");
+      return count;
+    },
+    burst,
+  );
+  await until("live batch reaches the second editor", () =>
+    plugin(
+      b,
+      (t, value) =>
+        t.app.workspace.activeLeaf.view.editor.getValue() ===
+        value + "Hello from the desktop.",
+      burst,
+    ),
+  );
+  await until("live batch is acknowledged and local draft retired", () =>
+    plugin(a, (t) => t.channel.current && !t.store.list("drafts").length),
+  );
+  assert.equal(
+    await plugin(a, (t) => t.files.history.revisions.size),
+    revisions + 1,
+  );
+  console.log("PASS typing burst produced one revision");
+  await plugin(a, (t) => {
+    t.channel.pause(true);
+    const editor = t.app.workspace.activeLeaf.view.editor;
+    editor.replaceRange("Offline ", { line: 0, ch: 0 });
+    editor.replaceRange("edit. ", { line: 0, ch: 8 });
+  });
+  await until("offline typing is durable in one outbox entry", () =>
+    plugin(a, (t) => t.channel.pending === 1 && !t.store.list("drafts").length),
+  );
+  await plugin(b, (t) => {
+    const editor = t.app.workspace.activeLeaf.view.editor;
+    editor.replaceRange(" From phone.", {
+      line: 0,
+      ch: editor.getLine(0).length,
+    });
+  });
+  await until("phone commits its concurrent edit", () =>
+    plugin(b, (t) => !t.books.edits.pending && t.channel.current),
+  );
+  await plugin(a, (t) => t.channel.pause(false));
+  await until("both live editors converge after reconnect", async () =>
+    (
+      await Promise.all(
+        [a, b].map((page) =>
+          plugin(
+            page,
+            (t, value) =>
+              t.app.workspace.activeLeaf.view.editor.getValue() ===
+              "Offline edit. " + value + "Hello from the desktop. From phone.",
+            burst,
+          ),
+        ),
+      )
+    ).every(Boolean),
+  );
   const after = await openSettings(a);
   await after.locator(".cobalt-sync-devices").waitFor();
   assert.equal(

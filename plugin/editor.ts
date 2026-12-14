@@ -157,10 +157,10 @@ export class Room {
               queueMicrotask(() => room.bind(this.view));
               return;
             }
-            if (
+            const localEdit =
               update.docChanged &&
-              !update.transactions.some((tr) => tr.annotation(remote))
-            ) {
+              !update.transactions.some((tr) => tr.annotation(remote));
+            if (localEdit) {
               if (update.startState.doc.toString() !== room.text.toJSON()) {
                 if (update.state.doc.toString() !== room.text.toJSON())
                   room.fail();
@@ -179,7 +179,11 @@ export class Room {
                 queueMicrotask(() => room.project(this.view));
               }
             }
-            if (update.selectionSet || update.docChanged || update.focusChanged)
+            if (
+              room.peers.size &&
+              (update.focusChanged ||
+                (room.sharing && (update.selectionSet || localEdit)))
+            )
               room.announceSoon();
             if (
               update.docChanged ||
@@ -322,6 +326,7 @@ export class Room {
     if (old && p.at <= old.at) return;
     if (!p.here) this.peers.delete(device);
     else {
+      if (!old && this.mounted) this.announceSoon();
       const a = p.anchor && Y.createRelativePositionFromJSON(p.anchor);
       const h = p.head && Y.createRelativePositionFromJSON(p.head);
       const moved =
