@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomInt, randomBytes } from "node:crypto";
 import { join } from "node:path";
 
@@ -70,6 +70,14 @@ export function container(lab) {
       );
     }
   }
+  // WSL can stop an idle distro even while systemd runs Docker. Keep one
+  // foreground process until cleanup. EOF also releases it if Node exits.
+  const keepAlive =
+    wsl &&
+    spawn("wsl.exe", [...prefix, "cat"], {
+      stdio: ["pipe", "ignore", "ignore"],
+      windowsHide: true,
+    });
   let built = false;
   return {
     async start() {
@@ -138,7 +146,11 @@ export function container(lab) {
     },
     // This random Compose project and its volume exist exclusively for this test.
     remove() {
-      run("down", "-v", "--rmi", "local");
+      try {
+        run("down", "-v", "--rmi", "local");
+      } finally {
+        if (keepAlive) keepAlive.stdin.end();
+      }
     },
   };
 }

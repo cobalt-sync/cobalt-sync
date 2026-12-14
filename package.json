@@ -17,6 +17,7 @@
     "lab": "npm run demo --",
     "lab:docker": "npm run demo:docker --",
     "e2e": "npm run build:fixtures && node test/desktop.mjs",
+    "test:pair": "npm run build:fixtures && node test/pair.mjs",
     "e2e:phone": "npm run build && node test/phone.mjs",
     "e2e:mobile": "npm run build:fixtures && node test/mobile.mjs",
     "e2e:recovery": "npm run build && node scripts/build.mjs --desktop-recovery && node test/setup.mjs --desktop-recovery",
