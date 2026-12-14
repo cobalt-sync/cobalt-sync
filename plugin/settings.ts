@@ -85,6 +85,19 @@ export class Preferences extends PluginSettingTab {
         this.button = b.buttonEl;
         b.onClick(() => p.toggle());
       });
+    if (p.firstSync) {
+      new Setting(el)
+        .setName("First sync")
+        .setDesc("Check what will change before sharing files.")
+        .addButton((b) =>
+          b
+            .setCta()
+            .setButtonText("Review files")
+            .onClick(() => p.review()),
+        );
+      this.refreshStatus();
+      return;
+    }
     new Setting(el)
       .setName("Share my cursor and selection")
       .setDesc("Others can still see when you’re here.")

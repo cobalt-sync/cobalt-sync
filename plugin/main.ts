@@ -23,6 +23,7 @@ import { avatar } from "./photo";
 import { Preferences } from "./settings";
 import type { Room } from "./editor";
 import { Notebooks } from "./notebooks";
+import { FirstSync } from "./first-sync";
 import { Recovery } from "./recovery";
 import { installHistoryPane } from "./timeline";
 import { VaultSync } from "../shared/vault.mjs";
@@ -53,7 +54,9 @@ export default class CobaltSync extends Plugin {
   private moves: [string, string][] = [];
   private checkAt = 0;
   private initial = true;
+  firstSync?: FirstSync;
   private get issue() {
+    if (this.firstSync?.waiting) return "Review files";
     if (!this.files) return "";
     const count = new Set([...this.files.missing, ...this.files.held]).size;
     return count ? "Review " + count + (count === 1 ? " file" : " files") : "";
@@ -293,6 +296,17 @@ export default class CobaltSync extends Plugin {
     this.files = new VaultSync(c, store, disk, (payload: unknown) =>
       this.channel.enqueue(payload),
     );
+    if (!store.has(this.files.state)) {
+      this.files.awaitingFirstSync = true;
+      this.firstSync = new FirstSync(this, () => {
+        this.firstSync = undefined;
+        this.moves = [];
+        this.dirty.clear();
+        this.initial = true;
+        this.tab?.refresh();
+        this.draw();
+      });
+    }
     this.books = new Notebooks(
       this.files,
       this.room,
@@ -457,6 +471,7 @@ export default class CobaltSync extends Plugin {
     });
   }
   review() {
+    if (this.firstSync) return this.firstSync.open();
     new Recovery(this).open();
   }
   private reconciling = false;
@@ -470,6 +485,7 @@ export default class CobaltSync extends Plugin {
           (!this.files.scanning && !this.files.pending)))
     )
       return;
+    if (this.firstSync) return this.firstSync.check();
     const project = this.channel.caughtUp;
     if (
       !this.initial &&
@@ -516,6 +532,7 @@ export default class CobaltSync extends Plugin {
     this.tab?.hide();
     this.loaded = false;
     this.updateRequest();
+    this.firstSync?.dispose();
     this.inviting?.close();
     this.rail?.remove();
     this.chip.remove();
@@ -560,6 +577,7 @@ export default class CobaltSync extends Plugin {
     const pending = queued ? " · " + queued + " queued" : "";
     if (ch.paused) return "Paused" + pending;
     if (!ch.online) return "Offline" + pending;
+    if (this.firstSync) return "Checking files";
     if (this.room?.awaitingMatch ?? false)
       return "Check local edits · no overwrite";
     if (

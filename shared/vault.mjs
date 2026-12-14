@@ -45,6 +45,7 @@ export class VaultSync {
   /** @type {((before:Version,after:Version)=>boolean)|undefined} */
   present;
   pending = false;
+  awaitingFirstSync = false;
   backlog = [];
   get scanning() {
     return this.backlog.length > 0;
@@ -96,14 +97,14 @@ export class VaultSync {
     this.lock = next.catch(() => {});
     return next;
   }
-  save() {
-    saveFrame(
+  save(rows = this.disk) {
+    return saveFrame(
       this.store,
       this.state,
       seal(this.c, "change", {
         type: "projection",
         count: this.history.count,
-        rows: [...this.disk.values()],
+        rows: [...rows.values()],
       }),
     );
   }
@@ -290,6 +291,7 @@ export class VaultSync {
     project = true,
     budget = Infinity,
   } = {}) {
+    if (this.awaitingFirstSync) return;
     const dirty = new Set(paths);
     let changed = this.rename(moves, dirty);
     if (all) {
@@ -481,6 +483,7 @@ export class VaultSync {
     return this.serial(() => this.saveCopyNow(path, bytes, alwaysCopy));
   }
   async saveCopyNow(path, bytes, alwaysCopy) {
+    if (this.awaitingFirstSync) throw Error("Finish connecting this vault first.");
     let dest = path;
     const reserved = new Set(
       [...this.history.targets().values()].map((row) => row.path),

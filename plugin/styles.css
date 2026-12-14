@@ -775,3 +775,32 @@ body .cobalt-sync-start h2,
   height: 0;
   border: 0;
 }
+
+.cobalt-sync-first .modal-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--size-4-3);
+  overflow-wrap: anywhere;
+}
+.cobalt-sync-first .modal-content p {
+  margin: 0;
+  color: var(--text-muted);
+}
+.cobalt-sync-first .modal-content button {
+  width: 100%;
+  min-height: 44px;
+  height: auto;
+  white-space: normal;
+}
+.cobalt-sync-first .cobalt-sync-count {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.cobalt-sync-first .cobalt-sync-compare {
+  display: grid;
+  gap: var(--size-4-2);
+  padding: var(--size-4-3);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}

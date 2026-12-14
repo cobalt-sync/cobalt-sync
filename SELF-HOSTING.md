@@ -48,7 +48,7 @@ You can add a passkey, an authenticator app or both under **Sign-in security**. 
 
 ## 4. Add a device or invite someone
 
-**With an owner device nearby** choose **Settings → Cobalt Sync → Add a device**. Leave the window open. Enable the plugin in an empty vault on the new device. Scan the QR code or paste its link within five minutes. Confirm with a passkey or authenticator if asked. Compare the numbers on both screens. Select **Match and approve** only if they agree. Otherwise cancel and start again. If Obsidian shows **Join**, review the vault and files first.
+**With an owner device nearby** choose **Settings → Cobalt Sync → Add a device**. Leave the window open. Enable the plugin on the new device. Use an empty vault or [review an existing one](RECOVERY.md#first-sync). Scan the QR code or paste its link within five minutes. Confirm with a passkey or authenticator if asked. Compare the numbers on both screens. Select **Match and approve** only if they agree. Otherwise cancel and start again. If Obsidian shows **Join**, review the vault and files first.
 
 **From the dashboard** choose **Add a device**. On the new device open the link in Obsidian or scan the code within five minutes. Choose **Approve on another device**.
 

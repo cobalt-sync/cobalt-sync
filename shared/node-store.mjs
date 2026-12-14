@@ -38,7 +38,23 @@ export class NodeStore {
     mkdirSync(dirname(dest), { recursive: true });
     const tmp = dest + "." + process.pid + "." + Date.now() + ".tmp";
     writeFileSync(tmp, text, { mode: 0o600, flag: "wx", flush: true });
-    renameSync(tmp, dest);
+    // Windows can briefly lock a freshly written draft. Retry the same
+    // atomic rename without deleting the previous checkpoint.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(tmp, dest);
+        break;
+      } catch (e) {
+        if (process.platform !== "win32" || e.code !== "EPERM" || attempt === 4)
+          throw e;
+        Atomics.wait(
+          new Int32Array(new SharedArrayBuffer(4)),
+          0,
+          0,
+          10 * 2 ** attempt,
+        );
+      }
+    }
     return Promise.resolve();
   }
   remove(key) {

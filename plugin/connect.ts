@@ -158,7 +158,7 @@ export class ConnectModal extends Modal {
             });
             await this.done(config);
             this.close();
-            new Notice(productName + " is connected and syncing.");
+            new Notice(productName + " is connected.");
             return;
           } finally {
             this.busy = false;
@@ -290,7 +290,7 @@ export class ConnectModal extends Modal {
       contentEl.createEl("p", {
         cls: "cobalt-sync-connect-warning",
         text: mine
-          ? `Joining will sync the ${count(files)} already here with your other devices.`
+          ? `We’ll check the ${count(files)} here against your other devices first.`
           : `This vault already has ${count(files)}. Everyone in ${grant.from}’s vault will be able to read them. Use an empty vault to keep them private.`,
       });
     const error = contentEl.createEl("p", { cls: "cobalt-sync-connect-error" });
@@ -313,7 +313,7 @@ export class ConnectModal extends Modal {
               });
               await this.done(config);
               this.close();
-              new Notice(`${productName} is connected and syncing.`);
+              new Notice(`${productName} is connected.`);
             } catch (e) {
               error.setText((e as Error).message);
               b.setDisabled(false).setButtonText(grant ? "Join" : "Set up");
@@ -682,7 +682,7 @@ export class RestoreModal extends Modal {
       });
       await this.done(config);
       this.close();
-      new Notice("Connected. Your notes are syncing.");
+      new Notice("Connected.");
     } catch (e) {
       if (this.closed || this.expired) return;
       this.screen("Couldn’t connect", (e as Error).message);

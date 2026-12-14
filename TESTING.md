@@ -4,6 +4,12 @@ Use **synthetic data only**. Run `npm ci` on a fresh checkout with Node 22.20 or
 
 Check the [workflow runs](https://github.com/cobalt-sync/cobalt-sync/actions/workflows/conflicts.yml) for the commit under test. The screenshots in this repository illustrate selected local runs.
 
+## First sync
+
+Run `node --test test/first-sync.test.mjs` for mixed vaults, prior versions, renames, deleted paths, attachments, edits during review, interrupted writes and restart safety. These cases run in `npm test` on CI. They compare independent vaults after replay and check that another scan sends no extra changes.
+
+Run `npm run e2e:setup` for a real Obsidian release build joining a populated vault at phone width. It checks that **Later** blocks uploads, review shows both versions, and **Keep both** preserves both notes without duplicating matching files.
+
 ## Live typing
 
 Run `node --test test/live-edits.test.mjs` for fixed deadlines, concurrent edits, interrupted writes and draft recovery. The first edit starts a 50 ms timer when another device is present in the note or 100 ms otherwise. Local typing is immediate. A 64 KiB patch, a note change or hiding the app can flush the batch early.

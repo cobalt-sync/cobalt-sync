@@ -4,6 +4,17 @@
 
 **Keep a separate backup.** To restore access on a new device, open **Settings → Cobalt Sync → Use recovery kit** and choose the newest kit. A kit restores access to data on the server. It contains no notes. [Replace the kit after every device removal](SELF-HOSTING.md#5-remove-a-device).
 
+## First sync
+
+Use an empty vault to download your files, or connect an existing one. If both sides have files, Cobalt checks them on this device before uploading anything. Choose **Later** to pause. Return to **Settings → Cobalt Sync → Review files** when you’re ready.
+
+- Matching files stay in place. Files found on just one side are copied to the other. Everyone sharing the vault can read what you upload.
+- If a local file matches a verified older version, Cobalt updates it and follows recorded renames.
+- If the copies differ and Cobalt can’t establish which came first, **Keep both** saves your local copy under a new name. **Replace with synced copy** discards those local edits. They may never have been saved in history.
+- If a file was deleted elsewhere, choose whether to sync it again or delete the local copy. An empty folder on a new device never deletes files on other devices.
+
+Check the totals and choose **Start syncing**. If files change during review, check again. After setup, Cobalt remembers which version each device last saw so it can merge offline edits.
+
 ## History beside the editor
 
 Click the **clock** in the current file's header or run **Cobalt Sync → Show history for current file**. The [right-sidebar tab](docs/screenshots/desktop-history.png) follows the active file. It tracks the same file ID across folder moves and renames. You can also use **Show file history** from the file menu.
@@ -24,7 +35,7 @@ Open **Settings → Cobalt Sync → File history → Review** or run **Cobalt Sy
 | Two people replace the exact same text | For qualifying simultaneous replacements Cobalt Sync uses a stable order and keeps the other original. More complex interleavings can keep both pieces of text. | Read the result as you would any collaborative edit. No version picker is required. |
 | Two people replace a PDF, image or opaque document | A deterministic revision becomes current. Other originals remain in the encrypted archive. | Use **Save copy** if you want another version in the vault. |
 | Two people rename one file | All devices settle on the same name. Both moves are in history. | A later rename from the synced path supersedes both. |
-| Two people independently create different files with the same path | One keeps the path. The other normally gets an ID suffix. | Inspect the two files and check links before renaming. |
+| After setup, two people independently create different files with the same path | One keeps the path. The other normally gets an ID suffix. | Inspect the two files and check links before renaming. |
 | A tracked file disappears here | Other devices keep their copies. | Choose **Bring back** or **Delete everywhere** and confirm. Each file needs its own decision. |
 | A deletion races an unseen edit | Deletion removes only the content revisions visible to the person confirming. A concurrent edit survives. | Check the surviving version. Earlier bytes remain available in history. |
 | You need an earlier file | Restoring makes a new file from the chosen revision. | Click **Restore** or **Save copy**. Occupied paths receive a numbered fallback. |

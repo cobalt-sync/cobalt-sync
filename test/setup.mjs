@@ -159,8 +159,17 @@ try {
   const [deskClient, phoneClient, restoreClient] = lab.prepare(port, {
     desktopRecovery,
   });
-  // Give only the desktop the initial note. Independently created notes
-  // at the same path are separate documents and must both survive.
+  // Join with matching, different, device-only and server-only notes.
+  for (const client of [deskClient, phoneClient]) {
+    writeFileSync(join(client.root, "Packing list.md"), "Water and snacks");
+    writeFileSync(join(client.root, "Hotel.md"), "Room 5");
+    writeFileSync(join(client.root, "Old tickets.md"), "Cancelled");
+    writeFileSync(
+      join(client.root, "Trip.md"),
+      client === deskClient ? "By train" : "By car",
+    );
+  }
+  writeFileSync(join(phoneClient.root, "Tickets.md"), "Two seats");
   for (const client of [phoneClient, restoreClient])
     renameSync(
       join(client.root, "Field notes.md"),
@@ -306,6 +315,26 @@ try {
   await web.getByRole("button", { name: "Sign in with a passkey" }).click();
   await web.waitForSelector(".stats");
   console.log("PASS passkey signs in to the dashboard");
+
+  // The phone still holds the earlier room number and a cancelled ticket.
+  await plugin(a, async (t) => {
+    const v = t.app.vault;
+    await v.modify(v.getFileByPath("Hotel.md"), "Room 8");
+    await v.delete(v.getFileByPath("Old tickets.md"));
+  });
+  await until("owner sees the missing note", () =>
+    plugin(a, (t) => t.files.missing.has("Old tickets.md")),
+  );
+  await plugin(a, (t) =>
+    t.files.confirmDelete(
+      "Old tickets.md",
+      t.files.disk.get("Old tickets.md").body,
+    ),
+  );
+  await until(
+    "owner synced the update and deletion",
+    async () => (await label(a)) === "Up to date",
+  );
 
   // 5. A phone joins: invite QR, then approval with a 6-digit code.
   await plugin(a, (t) => t.openInvite("device"));
@@ -507,11 +536,71 @@ try {
           ?.textContent,
     ),
   );
+  const first = b.locator(".modal.cobalt-sync-first");
+  await first.getByText("Already match").waitFor({ timeout: 15000 });
+  await first.screenshot({ path: join(lab.dir, "first-sync.png") });
+  await first.getByRole("button", { name: "Later" }).click();
+  await until(
+    "first sync waits for review",
+    async () => (await label(b)) === "Review files",
+  );
+  assert.equal(
+    await plugin(a, (t) => !!t.app.vault.getFileByPath("Tickets.md")),
+    false,
+  );
+  const pendingSettings = await openSettings(b);
+  await pendingSettings
+    .locator(".cobalt-sync-settings")
+    .getByRole("button", { name: "Review files" })
+    .click();
+  await first.getByRole("button", { name: "Review files" }).click();
+  await first.getByText("Old tickets.md", { exact: true }).waitFor();
+  await first.getByRole("button", { name: "Delete local copy" }).click();
+  await first.getByText("Trip.md", { exact: true }).waitFor();
+  assert(
+    await plugin(b, (t) => !!t.app.vault.getFileByPath("Old tickets.md")),
+    "no changes until final confirmation",
+  );
+  await first.getByText("By car", { exact: true }).waitFor();
+  await first.getByText("By train", { exact: true }).waitFor();
+  await first.screenshot({ path: join(lab.dir, "first-review.png") });
+  assert(
+    await first.evaluate((el) =>
+      [...el.querySelectorAll("button")].every(
+        (b) => b.scrollWidth <= b.clientWidth && b.clientWidth > 0,
+      ),
+    ),
+  );
+  await first.getByRole("button", { name: "Keep both" }).click();
+  await first.getByRole("button", { name: "Start syncing" }).click();
+  await until("both copies reach the owner", () =>
+    plugin(a, async (t) => {
+      const v = t.app.vault;
+      return (
+        !!v.getFileByPath("Tickets.md") &&
+        (await v.read(v.getFileByPath("Trip (this device).md"))) === "By car" &&
+        (await v.read(v.getFileByPath("Trip.md"))) === "By train" &&
+        v.getFiles().filter((f) => f.path.startsWith("Packing list")).length ===
+          1
+      );
+    }),
+  );
   await until(
     "phone is syncing",
     async () => (await label(b)) === "Up to date",
   );
 
+  assert(
+    await plugin(b, async (t) => {
+      const v = t.app.vault;
+      return (
+        !v.getFileByPath("Old tickets.md") &&
+        (await v.read(v.getFileByPath("Hotel.md"))) === "Room 8"
+      );
+    }),
+    "stale note updated and confirmed deletion respected",
+  );
+  await plugin(b, (t) => t.app.setting.close());
   // Exercise the phone as the issuer as well as the scanner.
   const issuerPage = await openSettings(b);
   const mobileSettings = issuerPage.locator(".cobalt-sync-settings");

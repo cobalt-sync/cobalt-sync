@@ -2,6 +2,13 @@
 
 These screenshots use sample notes. The mobile views use Obsidian’s phone emulation.
 
+## First sync
+
+Check what will change, then review one file at a time. **Keep both** saves your copy with a new name.
+
+<a href="mobile-first-sync.png"><img src="mobile-first-sync.png" width="43%" alt="First sync summary"></a>
+<a href="mobile-first-review.png"><img src="mobile-first-review.png" width="43%" alt="Two versions of a trip note"></a>
+
 ## Live editing
 
 See Ben’s selection on the desktop. On the phone, check when the note last synced and who’s editing.
