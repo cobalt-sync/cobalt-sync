@@ -79,16 +79,22 @@ test("the indicator shows one state, problems before progress", () => {
   );
 });
 
-test("brief syncing never flashes a label; a long burst says Synced once", () => {
+test("typing stays in one syncing state until the last acknowledgement settles", () => {
   const s = new Settle();
-  assert.equal(s.step("busy", 0), false);
-  assert.equal(s.step("ok", 300), false);
-  assert.equal(s.step("busy", 1000), false);
-  assert.equal(s.step("busy", 1800), true);
-  assert.equal(s.step("ok", 2000), true);
-  assert.equal(s.step("ok", 3900), false);
-  assert.equal(s.syncedAt, 2000);
-  assert.equal(s.step("off", 4000), true);
+  assert.equal(s.step("ok", 0), "ok");
+  for (let i = 0; i < 5000; i += 100) {
+    assert.equal(s.step("busy", i), "busy");
+    assert.equal(s.step("ok", i + 40), "busy");
+  }
+  assert.equal(s.step("ok", 6100), "busy");
+  assert.equal(s.step("ok", 6140), "ok");
+  assert.equal(s.syncedAt, 4940);
+  for (const kind of ["off", "paused", "issue"]) {
+    s.step("busy", 6200);
+    s.step("ok", 6300);
+    assert.equal(s.step(kind, 6400), kind);
+    assert.equal(s.step("ok", 6500), "ok");
+  }
 });
 
 test("relative times read naturally", () => {

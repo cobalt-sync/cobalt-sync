@@ -8,7 +8,7 @@ import {
   setIcon,
   TFile,
 } from "obsidian";
-import { Channel, type Config } from "./channel";
+import { Channel, type Config, type DeviceRequest } from "./channel";
 import type { Store } from "./io";
 import { boot, notSetUp, saveDevice, saveEpoch, type Booted } from "./boot";
 import { ConnectModal, RestoreModal, type Joined } from "./connect";
@@ -17,7 +17,7 @@ import { InviteModal, type Member } from "./devices";
 import { applyMembers } from "../shared/join.mjs";
 import { parseLink } from "../shared/pairing.mjs";
 import { SyncChip, sheetHeader } from "./status";
-import { toneOf, icons, type Tone } from "../shared/status.mjs";
+import { toneOf, icons, Settle, type Tone } from "../shared/status.mjs";
 import { avatar } from "./photo";
 import { Preferences } from "./settings";
 import { Room } from "./editor";
@@ -41,6 +41,7 @@ export default class CobaltSync extends Plugin {
   }
   private status!: HTMLElement;
   private rail?: HTMLElement;
+  private settle = new Settle();
   private chip = new SyncChip((anchor) => this.menu(anchor));
   tab?: Preferences;
   private loaded = false;
@@ -61,6 +62,66 @@ export default class CobaltSync extends Plugin {
   /** Roster from the server, trusted entries only. Empty in lab vaults. */
   members: Member[] = [];
   inviting?: InviteModal;
+  request?: DeviceRequest;
+  private incomingId?: string;
+  private requestTimer?: number;
+  private prompt?: Notice;
+  private deepLink?: { id: string; server: string };
+  private updateRequest(id?: string) {
+    if (this.incomingId === id) return;
+    this.incomingId = id;
+    this.prompt?.hide();
+    this.request = undefined;
+    window.clearTimeout(this.requestTimer);
+    this.tab?.refreshDevices();
+    if (
+      !id ||
+      !this.members.some(
+        (m) => m.device === this.c.device && m.role === "owner" && !m.removed,
+      )
+    )
+      return;
+    // The first roster arrives before the head message on reconnect.
+    void this.channel
+      .request({ type: "requester", id }, true)
+      .then(({ request }) => {
+        if (
+          !this.loaded ||
+          this.incomingId !== id ||
+          request?.id !== id ||
+          request.until <= Date.now()
+        )
+          return;
+        this.request = request;
+        this.requestTimer = window.setTimeout(
+          () => this.updateRequest(),
+          Math.min(300000, request.until - Date.now()),
+        );
+        this.tab?.refreshDevices();
+        if (
+          this.deepLink?.id === id &&
+          this.deepLink.server === this.c.server
+        ) {
+          this.deepLink = undefined;
+          this.reviewRequest();
+          return;
+        }
+        const content = createFragment((f) => {
+          f.createDiv({ text: "Connect " + request.label + " to this vault?" });
+          f.createEl("button", { text: "Review request" }).onclick = () =>
+            this.reviewRequest();
+        });
+        this.prompt = new Notice(content, 15000);
+      });
+  }
+  reviewRequest() {
+    if (!this.request || this.request.until <= Date.now())
+      return new Notice("This request expired.");
+    if (this.inviting) return new Notice("Finish the open invitation first.");
+    this.prompt?.hide();
+    this.inviting = new InviteModal(this, "device", this.request);
+    this.inviting.open();
+  }
   /** This device has keys (it may still be held by a preflight check). */
   setUp = false;
   private setupStatus?: HTMLElement;
@@ -97,6 +158,16 @@ export default class CobaltSync extends Plugin {
     setting?.openTabById(this.manifest.id);
   }
   openLink(params: Record<string, string> | string) {
+    const query = typeof params === "string" ? undefined : params;
+    if (query?.approve && /^[a-f0-9]{64}$/.test(query.approve)) {
+      if (this.request?.id === query.approve && this.c.server === query.server)
+        return this.reviewRequest();
+      if (!this.channel?.online) {
+        this.deepLink = { id: query.approve, server: query.server };
+        return new Notice("Open the connected vault and keep Obsidian online.");
+      }
+      return new Notice("No matching request in this vault.");
+    }
     const link = parseLink(params);
     if (!link) return new Notice(`This isn’t a valid ${productName} link.`);
     if (this.setUp)
@@ -133,11 +204,13 @@ export default class CobaltSync extends Plugin {
     this.inviting = new InviteModal(this, kind);
     this.inviting.open();
   }
-  async openDashboard() {
+  async dashboardLink() {
     const reply = await this.channel.request({ type: "dashboard" });
-    if (!reply.ok || !reply.token)
-      return new Notice(reply.error ?? "Could not open the dashboard");
-    window.open(this.c.server + "/dashboard#" + reply.token);
+    if (!reply.ok || !reply.token || !this.c.server)
+      throw Error(reply.error || "Couldn’t open the dashboard. Try again.");
+    const url = new URL("/dashboard", this.c.server);
+    url.hash = reply.token;
+    return url.href;
   }
   /** Trust only roster entries MACed with the vault key. */
   private applyRoster(list: unknown[], live: boolean) {
@@ -251,7 +324,10 @@ export default class CobaltSync extends Plugin {
             new RecoveryKit(this, true, true).open();
         }, 250);
       },
-      members: (list) => this.applyRoster(list, true),
+      members: (list, request) => {
+        this.applyRoster(list, true);
+        this.updateRequest(request);
+      },
       change: (p, frame) => {
         if (p.type === "text" && p.note === c.note) {
           this.files.accept(frame);
@@ -272,6 +348,10 @@ export default class CobaltSync extends Plugin {
           p,
         ),
     });
+    store.onFailure = () =>
+      this.channel.stop(
+        "Couldn’t save sync data. Check your storage and reopen the vault.",
+      );
     this.room.sharing = preferences?.sharing !== false;
     this.channel.paused = preferences?.paused === true;
     this.status = this.addStatusBarItem();
@@ -343,13 +423,16 @@ export default class CobaltSync extends Plugin {
           this.draw();
         }, 450),
       );
-      this.registerInterval(window.setInterval(() => this.reconcile(), 90));
+      this.registerInterval(
+        window.setInterval(() => void this.reconcile(), 90),
+      );
       this.channel.connect();
       this.registerInterval(
-        window.setInterval(async () => {
-          const reason = await check();
-          if (reason && !this.channel.error)
-            this.channel.stop("Sync held · " + reason);
+        window.setInterval(() => {
+          void check().then((reason) => {
+            if (reason && !this.channel.error)
+              this.channel.stop("Sync held · " + reason);
+          });
         }, 5000),
       );
       this.draw();
@@ -414,6 +497,8 @@ export default class CobaltSync extends Plugin {
   onunload() {
     this.tab?.hide();
     this.loaded = false;
+    this.updateRequest();
+    this.inviting?.close();
     this.rail?.remove();
     this.chip.remove();
     this.channel?.presence({ at: Date.now(), here: false });
@@ -479,7 +564,10 @@ export default class CobaltSync extends Plugin {
         queueMicrotask(() => this.books.forEach((room) => room.announce()));
       else this.books.forEach((room) => room.clear());
     }
-    const label = this.label;
+    const tone = this.tone;
+    const kind = this.settle.step(tone.kind);
+    const label =
+      kind === "busy" && tone.kind === "ok" ? "Syncing" : this.label;
     if (this.status.dataset.state !== label) {
       this.status.dataset.state = label;
       this.status.empty();
@@ -541,7 +629,8 @@ export default class CobaltSync extends Plugin {
     if (Platform.isMobile)
       this.chip.update(
         view?.containerEl.querySelector<HTMLElement>(".view-actions") ?? null,
-        this.tone,
+        tone,
+        kind,
       );
     this.tab?.refreshStatus();
   }
@@ -577,7 +666,7 @@ export default class CobaltSync extends Plugin {
     const menu = new Menu();
     if (Platform.isMobile) {
       const tone = this.tone;
-      const head = sheetHeader(tone, this.chip.syncedAt);
+      const head = sheetHeader(tone, this.settle.syncedAt);
       menu.addItem((i) =>
         i.setTitle(head).setIcon(icons[tone.kind]).setIsLabel(true),
       );

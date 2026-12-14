@@ -154,7 +154,17 @@ try {
   console.log("PASS setup page shows the QR code for a valid code");
 
   // 2. A fresh desktop Obsidian with Cobalt Sync installed but not connected.
-  const [deskClient, phoneClient, restoreClient] = lab.prepare(port);
+  const desktopRecovery = process.argv.includes("--desktop-recovery");
+  const [deskClient, phoneClient, restoreClient] = lab.prepare(port, {
+    desktopRecovery,
+  });
+  // Give only the desktop the initial note. Independently created notes
+  // at the same path are separate documents and must both survive.
+  for (const client of [phoneClient, restoreClient])
+    renameSync(
+      join(client.root, "Field notes.md"),
+      join(client.home, "fixture.md"),
+    );
   // Neither the launcher environment nor a stray test file may enroll a release build.
   writeFileSync(
     join(deskClient.root, ".obsidian/plugins/cobalt-sync/device.json"),
@@ -239,9 +249,28 @@ try {
   });
   const signIn = async () =>
     (await plugin(a, (t) => t.channel.request({ type: "dashboard" }))).token;
-  await web.goto(base + "/dashboard#" + (await signIn()));
+  const dashboardSettings = await openSettings(a);
+  // Capture external navigation in the Settings window, never launch a real browser.
+  await dashboardSettings.evaluate(() => {
+    const original = window.open;
+    window.open = (url) => {
+      window.open = original;
+      window.testDashboard = String(url);
+      return null;
+    };
+  });
+  await dashboardSettings
+    .getByRole("button", { name: "Open dashboard", exact: true })
+    .click();
+  const desktopLink = await until(
+    "desktop dashboard button opens a sign-in link",
+    () => dashboardSettings.evaluate(() => window.testDashboard),
+  );
+  assert(desktopLink.startsWith(base + "/dashboard#"));
+  await plugin(a, (t) => t.app.setting.close());
+  await web.goto(desktopLink);
   await web.waitForSelector(".row .who");
-  await web.getByRole("button", { name: "Add", exact: true }).click();
+  await web.getByRole("button", { name: "Add passkey", exact: true }).click();
   await web.getByText("Windows Hello", { exact: true }).waitFor();
   console.log("PASS passkey added with WebAuthn");
   await web.getByRole("button", { name: "Set up" }).click();
@@ -291,6 +320,7 @@ try {
     path: join(evidence, "invite-qr.png"),
   });
   const phoneApp = await launch(phoneClient, true, {
+    emptyVault: true,
     phone: { width: 393, height: 852 },
     env: { COBALT_SYNC_FIXTURE: "", COBALT_SYNC_MOBILE_IO: "1" },
   });
@@ -449,6 +479,86 @@ try {
 
   // Exercise the phone as the issuer as well as the scanner.
   const issuerPage = await openSettings(b);
+  const mobileSettings = issuerPage.locator(".cobalt-sync-settings");
+  assert.doesNotMatch(
+    await mobileSettings.innerText(),
+    /In this note|No one else is here/i,
+  );
+  await mobileSettings
+    .getByText("Windows Hello · Sign-in")
+    .waitFor({ timeout: 4000 });
+  const openDashboard = mobileSettings.getByRole("button", {
+    name: "Open dashboard",
+    exact: true,
+  });
+  const mobileLink = mobileSettings.getByRole("link", {
+    name: "Open in browser",
+  });
+  assert.equal(await mobileLink.count(), 0);
+  await plugin(b, (t) => {
+    const original = t.channel.request.bind(t.channel);
+    t.channel.request = async (message) => {
+      if (message.type === "dashboard") {
+        t.channel.request = original;
+        return { ok: false, error: "Connect to the server first" };
+      }
+      return original(message);
+    };
+  });
+  await openDashboard.click();
+  await mobileSettings
+    .getByText("Connect to the server first", { exact: true })
+    .waitFor({ timeout: 3000 });
+  await openDashboard.click();
+  await mobileLink.waitFor({ timeout: 4000 });
+  const mobileHref = await mobileLink.getAttribute("href");
+  assert(mobileHref.startsWith(base + "/dashboard#"));
+  assert.equal(await mobileLink.getAttribute("target"), "_blank");
+  assert.equal(await mobileLink.getAttribute("rel"), "noopener noreferrer");
+  // Keep the disposable sign-in link off the system clipboard.
+  await issuerPage.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async (value) => {
+        window.copiedMatchingLink =
+          value === document.querySelector(".cobalt-sync-dashboard-link").href;
+      },
+    });
+  });
+  await mobileSettings
+    .getByRole("button", { name: "Copy link", exact: true })
+    .click();
+  assert(
+    await issuerPage.evaluate(() => {
+      delete navigator.clipboard.writeText;
+      return window.copiedMatchingLink;
+    }),
+  );
+  await mobileLink.scrollIntoViewIfNeeded();
+  assert(
+    await mobileLink.evaluate((a) => {
+      const range = document.createRange();
+      range.selectNodeContents(a);
+      const r = a.getBoundingClientRect();
+      return (
+        range.getClientRects().length === 1 &&
+        r.width > 240 &&
+        r.right <= innerWidth &&
+        a.scrollWidth <= a.clientWidth
+      );
+    }),
+    "The dashboard link should fit on one line at phone width",
+  );
+  await issuerPage.screenshot({ path: join(lab.dir, "mobile-dashboard.png") });
+  const mobileBrowser = await browser.newPage();
+  await mobileBrowser.goto(mobileHref);
+  await mobileBrowser.locator("#otp").waitFor({ timeout: 5000 });
+  assert.equal(new URL(mobileBrowser.url()).hash, "");
+  await mobileBrowser.close();
+  await plugin(b, (t) => t.tab.display());
+  assert.equal(await mobileLink.count(), 0);
+  await openDashboard.waitFor();
+  console.log("PASS mobile dashboard link, retry, copy, step-up and cleanup");
   const issue = issuerPage.getByRole("button", {
     name: "Add a device",
     exact: true,
@@ -491,7 +601,18 @@ try {
     "PASS phone shows retry after creation failure and displays a full QR",
   );
 
-  // 6. Both directions sync.
+  // 6. Both directions sync. This was once a reserved demo filename.
+  await plugin(a, async (t) => {
+    const f = t.app.vault.getFileByPath("Field notes.md");
+    await t.app.vault.process(f, (text) => text + "\nReal field notes.\n");
+  });
+  await until("Field notes.md syncs like every other note", () =>
+    plugin(b, async (t) =>
+      (
+        await t.app.vault.read(t.app.vault.getFileByPath("Field notes.md"))
+      ).includes("Real field notes."),
+    ),
+  );
   await plugin(a, (t) =>
     t.app.vault
       .create("Welcome.md", "Hello from the desktop.")
@@ -525,15 +646,13 @@ try {
   await plugin(a, (t) => t.app.setting.close());
   console.log("PASS settings list both devices");
 
-  // 7. A passkey in the browser approves an invite instead of a code.
-  const second = await plugin(a, async (t) => {
-    t.openInvite("device");
-    for (let i = 0; i < 50 && !t.inviting?.link; i++)
-      await new Promise((r) => setTimeout(r, 100));
-    const link = t.inviting.link;
-    return link;
-  });
-  const inviteId = new URL(second).searchParams.get("invite").split(".")[0];
+  // 7. The dashboard starts a request. Sign-in alone cannot unlock the vault.
+  await web.goto(base + "/");
+  const issued = web.waitForResponse((r) =>
+    r.url().endsWith("/v1/admin/add-device"),
+  );
+  await web.getByRole("button", { name: "Add a device", exact: true }).click();
+  const second = (await (await issued).json()).link;
   // A fourth isolated, empty vault exercises the fast path. Redirect only
   // the external browser launch to our separate Chromium authenticator.
   const blank = setup(1);
@@ -561,6 +680,31 @@ try {
     second,
   );
   const freshModal = d.locator(".modal.cobalt-sync-connect");
+  await freshModal
+    .getByRole("button", { name: "Approve on another device" })
+    .click();
+  await freshModal.getByText("Show QR code").click();
+  await freshModal.locator(".cobalt-sync-qr svg").waitFor();
+  const incoming = await until("owner sees request", () =>
+    plugin(a, (t) => t.request?.id),
+  );
+  const received = await openSettings(b);
+  await received
+    .locator(".cobalt-sync-settings")
+    .getByRole("button", { name: "Review request" })
+    .waitFor({ timeout: 5000 });
+  await plugin(b, (t) => t.app.setting.close());
+  await plugin(
+    a,
+    (t, id) => {
+      t.openLink({ server: t.c.server, approve: id });
+      return true;
+    },
+    incoming,
+  );
+  const inviteId = await until("owner starts approval", () =>
+    plugin(a, (t) => t.inviting?.activeId),
+  );
   await freshModal.getByRole("button", { name: "Approve in browser" }).click();
   assert(
     (await d.evaluate(() => window.approvalUrl)) ===
@@ -678,12 +822,16 @@ try {
       .getByText("Return to Obsidian", { exact: false })
       .waitFor({ timeout: 12000 });
   }
-  await passkeyFromObsidian(
-    a,
-    kit.getByRole("button", { name: "Add recovery passkey" }),
-  );
-  await kit.getByText(/Recovery passkey saved/).waitFor();
-  console.log("PASS text kit download and desktop recovery passkey enrollment");
+  if (desktopRecovery) {
+    await passkeyFromObsidian(
+      a,
+      kit.getByRole("button", { name: "Add recovery passkey" }),
+    );
+    await kit.getByText(/Recovery passkey saved/).waitFor();
+    console.log(
+      "PASS text kit download and desktop recovery passkey enrollment",
+    );
+  } else assert.equal(await kit.getByText("Add recovery passkey").count(), 0);
   await kit.locator("button.mod-cta").click();
   await b.locator(".cobalt-sync-kit button.mod-cta").click();
   await plugin(a, (t) =>
@@ -694,6 +842,7 @@ try {
   );
   // 9. Every device lost? A new one restores with the recovery key.
   const third = await launch(restoreClient, true, {
+    emptyVault: true,
     env: { COBALT_SYNC_FIXTURE: "" },
   });
   apps.push(third);
@@ -727,23 +876,32 @@ try {
     maskColor: "#d9dde5",
   });
   await plugin(c, (t, url) => t.openLink(url), dashboardLink);
+  await restore.getByRole("button", { name: "Use recovery instead" }).click();
   const use = restore.getByRole("button", { name: "Use passkey", exact: true });
-  await use.waitFor();
-  assert.equal(await restore.locator("input").count(), 0);
-  await restore.screenshot({ path: join(evidence, "restore.png") });
-  await restore.getByText("Use recovery kit instead").click();
+  if (desktopRecovery) {
+    await use.waitFor();
+    assert.equal(await restore.locator("input").count(), 0);
+    await restore.screenshot({ path: join(evidence, "restore.png") });
+    await restore.getByText("Use recovery kit instead").click();
+  } else {
+    await restore.getByText("Choose recovery kit").waitFor();
+    assert.equal(await use.count(), 0);
+  }
   await restore.screenshot({ path: join(evidence, "restore-file.png") });
   await restore.getByText("Enter key instead").click();
   assert.equal(await restore.locator("input").count(), 1);
   await restore.locator("input[type=password]").fill(updatedKey.toLowerCase());
   await restore.getByRole("button", { name: "Continue" }).click();
   await restore.getByRole("button", { name: "Start syncing" }).waitFor();
-  await restore.getByRole("button", { name: "Cancel" }).click();
-  await plugin(c, (t, url) => t.openLink(url), dashboardLink);
-  await passkeyFromObsidian(c, use);
-  await restore.getByRole("button", { name: "Start syncing" }).waitFor();
-  assert.equal(await restore.locator("input").count(), 0);
-  console.log("PASS dashboard QR restores with enrolled PRF passkey");
+  if (desktopRecovery) {
+    await restore.getByRole("button", { name: "Cancel" }).click();
+    await plugin(c, (t, url) => t.openLink(url), dashboardLink);
+    await restore.getByRole("button", { name: "Use recovery instead" }).click();
+    await passkeyFromObsidian(c, use);
+    await restore.getByRole("button", { name: "Start syncing" }).waitFor();
+    assert.equal(await restore.locator("input").count(), 0);
+    console.log("PASS dashboard QR restores with enrolled PRF passkey");
+  } else console.log("PASS dashboard QR restores with typed recovery key");
   await restore.locator("button.mod-cta").click();
   await until(
     "recovery accepted",
@@ -832,6 +990,7 @@ try {
   mkdirSync(join(plugins, "tandem-lab"), { recursive: true });
   renameSync(join(plugins, "cobalt-sync", "state"), oldState);
   const reopened = await launch(restoreClient, true, {
+    emptyVault: true,
     env: { COBALT_SYNC_FIXTURE: "" },
   });
   apps.push(reopened);
@@ -851,6 +1010,29 @@ try {
   console.log(
     "PASS recovered a PQ2 profile from the former plugin path and secret ID",
   );
+  // Reject a synthetic state write after verifying the real cold restart.
+  // Nothing in the live vault or machine settings is changed.
+  assert(
+    await plugin(reopened.page, async (t) => {
+      const store = t.channel.store;
+      await store.settled();
+      const adapter = store.adapter;
+      const original = adapter.write;
+      adapter.write = async function (path, ...args) {
+        if (path.endsWith("/write-test.json.tmp"))
+          throw Error("Synthetic write failure");
+        return original.call(this, path, ...args);
+      };
+      try {
+        await store.write("write-test.json", "{}").catch(() => {});
+        await store.settled();
+        return t.channel.error?.includes("save sync data");
+      } finally {
+        adapter.write = original;
+      }
+    }),
+  );
+  console.log("PASS local write failure stops sync");
   // Windows holds exclusive locks on Chromium profile files and SQLite
   // while running. Close all writers before scanning every file.
   for (const x of apps) await x.app.close();

@@ -53,7 +53,7 @@ export function setupWelcome(resume) {
   <div id="owner" ${resume ? "" : "hidden"}>
     <p class="fine" id="step">Step 1 of 2</p>
     <h1 tabindex="-1" id="owner-title">Secure your server</h1>
-    <p class="lede" id="hint">We recommend a passkey. Use Face ID, a fingerprint, your device PIN or a security key to sign in.</p>
+    <p class="lede" id="hint">This passkey signs you in to the dashboard. It can’t unlock notes or connect a new device on its own.</p>
     <button type="button" id="proceed" data-resume="${resume}">Create passkey</button>
     <div id="alternative" ${resume ? "hidden" : ""}>
       <button type="button" class="link" id="skip">Continue without a passkey</button>
@@ -171,8 +171,9 @@ button.quiet{background:transparent;color:var(--bad);border:1px solid var(--line
 .verify form{margin-top:18px}
 button.danger{background:#b42318}
 button:disabled{opacity:.58;cursor:wait}
-@media(max-width:480px){.row{flex-wrap:wrap}.row .who{flex-basis:70%}.row button{margin-left:44px}main{padding:20px 16px}header{margin-bottom:28px}}
+@media(max-width:480px){.row{flex-wrap:wrap}.row .who{flex-basis:70%}.row>button{width:100%;margin:0;min-height:44px}.row .key-actions{width:100%}.row .key-actions button{flex:1;min-height:44px}.row.key .who{flex-basis:100%}main{padding:20px 16px}header{margin-bottom:28px}}
 .empty{padding:14px 16px;color:var(--muted)}
+.key-actions{display:flex;gap:10px;align-items:center}.row .key-actions button{margin:0;padding:8px 12px;font-size:14px}.key-actions .quiet{background:var(--card)}
 button.link{background:none;color:var(--accent);padding:0;margin:0;font-weight:600}
 button.secondary{background:var(--card);color:var(--fg);border:1px solid var(--line)}
 #alternative{border-top:1px solid var(--line);margin-top:24px;padding-top:20px}
@@ -436,9 +437,9 @@ async function addDevice(app,button) {
     const card=el("div",{class:"card qr"},svg(qr));
     const back=el("button",{class:"secondary",onclick:load},"Back");
     app.replaceChildren(el("h1",{},"Add a device"),
-      el("p",{class:"lede"},"Scan with your new device, then follow the steps in Obsidian."),
-      card,clock,copy,back,
-      el("p",{class:"fine"},"Keep your recovery kit handy. Only enter your key in Obsidian."));
+      el("p",{class:"lede"},"Open this link in Obsidian on the new device. Approve it on a connected device or use your recovery kit."),
+      card,clock,el("a",{class:"button",href:link},"Open in Obsidian"),copy,back,
+      el("p",{class:"fine"},"Your dashboard passkey can’t unlock your notes. Only enter a recovery key in Obsidian."));
     function tick(){
       if(!clock.isConnected)return;
       const seconds=Math.max(0,Math.ceil((until-Date.now())/1000));
@@ -470,7 +471,7 @@ function render(app, d) {
     el("h2", {class:"stats"}, "Devices ("+active.length+")"), el("div", { class: "list" }, ...rows),
     d.owner && !d.pending ? el("button",{onclick:e=>addDevice(app,e.currentTarget)},"Add a device"):"",
     owners.length===1 && d.owner ? el("p",{class:"fine"},"Add another owner device before removing the last one.") : "",
-    el("h2", {}, "Pending invites"), el("div", { class: "list" }, ...(invites.length ? invites : [el("div", { class: "empty" }, "No pending invites. In Obsidian, go to Settings → ${productName} → Add a device.")])),
+    ...(invites.length ? [el("h2", {}, "Pending invites"), el("div", { class: "list" }, ...invites)] : []),
     d.owner ? security(d.security) : "",
     el("h2", {}, "Server"),
     el("p", { class: "fine" }, d.storage.events.toLocaleString()+(d.storage.events===1?" change":" changes")+" stored · " + (d.storage.log==="postgres"?"PostgreSQL":"SQLite") + " · " + (d.storage.blobs==="s3"?"S3 storage":"Local files")),
@@ -496,29 +497,50 @@ async function changeSecurity(s,path,data={}) {
   await load();
 }
 function security(s) {
-  const on = s.totp || s.passkeys.length;
-  const keyRows = s.passkeys.map((k) => el("div", { class: "row" },
-    el("div", { class: "who" }, el("div", {}, k.name), el("div", { class: "sub" }, "Added " + when(k.created) + (k.used?" · Last used "+ago(k.used):" · Not used yet"))),
-    el("button", { class: "quiet", onclick: async () => { if (!confirm("Remove the passkey " + k.name + "?")) return; try { await changeSecurity(s,"/v1/admin/passkey/remove",{id:k.id}); } catch(e) { alert(e.message); } } }, "Remove")));
+  function keyRow(k, recovery) {
+    const path = recovery ? "/v1/admin/recovery-passkey/" : "/v1/admin/passkey/";
+    const current = !recovery && k.id === s.current;
+    async function rename() {
+      const name = prompt("Name this passkey", k.name)?.trim();
+      if (!name || name === k.name) return;
+      try { await changeSecurity(s,path+"rename",{id:k.id,name}); }
+      catch(e) { alert(e.message); }
+    }
+    async function remove() {
+      const effect = recovery ? "This stops future downloads for this recovery passkey. It won’t erase copies already saved."
+        : (s.passkeys.length === 1 && !s.totp ? "This is your last sign-in method. You’ll need a connected device to open the dashboard. Invitations will no longer require a second check." : "You won’t be able to sign in with this passkey.");
+      if (!confirm("Remove “"+k.name+"”? "+effect+(current?" This will sign you out.":""))) return;
+      try { await changeSecurity(s,path+"remove",{id:k.id}); }
+      catch(e) { alert(e.message); }
+    }
+    const info = [k.created ? "Added "+when(k.created) : "", recovery ? "" : k.used ? "Last used "+ago(k.used) : "Not used yet"].filter(Boolean).join(" · ");
+    return el("div",{class:"row key"},
+      el("div",{class:"who"},el("div",{},el("span",{},k.name),current ? el("span",{class:"tag"},"Used to sign in") : ""),el("div",{class:"sub"},info)),
+      el("div",{class:"key-actions"},el("button",{class:"secondary",onclick:rename},"Rename"),el("button",{class:"quiet",onclick:remove},"Remove")));
+  }
   const addKey = el("div", { class: "row" },
     el("div", { class: "who" }, el("div", {}, "Add a passkey or security key"),
-      el("div", { class: "sub" }, passkeys() ? "Face ID, Touch ID, Windows Hello, your phone, or a hardware key like YubiKey." : "Passkeys need HTTPS. Open this page through your HTTPS address.")),
+      el("div", { class: "sub" }, passkeys() ? "Use your phone, computer or a YubiKey." : "Passkeys need HTTPS. Open this page through your HTTPS address.")),
     el("button", { class: "secondary", ...(passkeys() ? {} : { disabled: "" }), onclick: async () => {
       const name = prompt("Name this passkey", "Passkey"); if (name === null) return;
       try { const o = await api("/v1/admin/passkey/options", {}); await changeSecurity(s,"/v1/admin/passkey/add",{response:await createPasskey(o),name}); }
       catch (e) { if (e.name !== "NotAllowedError") alert(e.message); }
-    } }, "Add"));
+    } }, "Add passkey"));
   const totpRow = s.totp
     ? el("div", { class: "row" }, el("div", { class: "who" }, el("div", {}, "Authenticator app ", el("span", { class: "ok" }, "On")), el("div", { class: "sub" }, "6-digit codes from Google Authenticator, 1Password, Authy and others.")),
         el("button", { class: "quiet", onclick: async () => { if (!confirm("Turn off authenticator codes?")) return; try { await changeSecurity(s,"/v1/admin/totp/remove"); } catch(e) { alert(e.message); } } }, "Turn off"))
     : el("div", { class: "row" }, el("div", { class: "who" }, el("div", {}, "Authenticator app"), el("div", { class: "sub" }, "6-digit codes from Google Authenticator, 1Password, Authy and others."), el("div", { class: "setup", id: "totp-setup" })),
         el("button", { class: "secondary", onclick: () => startTotp(s) }, "Set up"));
   return el("div", {},
-    el("h2", {}, "Sign-in security"),
-    el("p", { class: "fine" }, on
-      ? "Invitations and dashboard sign-ins from Obsidian require verification. Recovery uses a separate key."
-      : "Add a passkey or an authenticator app. This protects invitations. Recovery uses a separate key."),
-    el("div", { class: "list" }, ...keyRows, addKey, totpRow));
+    el("h2", {}, "Dashboard passkeys ("+s.passkeys.length+")"),
+    el("p",{class:"fine"},"This passkey signs you in to the dashboard. It can’t unlock notes or connect a new device on its own."),
+    el("div", { class: "list" }, ...s.passkeys.map(k=>keyRow(k,false)), addKey),
+    el("h2", {}, "Verification codes"),
+    el("div", { class: "list" }, totpRow),
+    ...(s.recovery.length ? [
+      el("h2", {}, "Recovery passkeys ("+s.recovery.length+")"),
+      el("p",{class:"fine"},"These restore vault access. They’re separate from dashboard sign-in."),
+      el("div",{class:"list"},...s.recovery.map(k=>keyRow(k,true)))] : []));
 }
 async function startTotp(s) {
   const t = await api("/v1/admin/totp/start", {});

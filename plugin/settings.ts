@@ -1,5 +1,11 @@
-import { PluginSettingTab, Setting, setIcon } from "obsidian";
-import { avatar, photoControls } from "./photo";
+import {
+  ButtonComponent,
+  Platform,
+  PluginSettingTab,
+  Setting,
+  setIcon,
+} from "obsidian";
+import { photoControls } from "./photo";
 import type CobaltSync from "./main";
 import { connectView } from "./connect";
 import { RecoveryKit } from "./kit";
@@ -7,7 +13,7 @@ import { deviceList } from "./devices";
 
 export class Preferences extends PluginSettingTab {
   private badge?: HTMLElement;
-  private list?: HTMLElement;
+  private stopDashboard?: () => void;
   private last = "";
   private button?: HTMLButtonElement;
   constructor(private host: CobaltSync) {
@@ -16,6 +22,8 @@ export class Preferences extends PluginSettingTab {
   }
   private stopScan?: () => void;
   hide() {
+    this.stopDashboard?.();
+    this.stopDashboard = undefined;
     this.stopScan?.();
     this.stopScan = undefined;
   }
@@ -84,24 +92,17 @@ export class Preferences extends PluginSettingTab {
     if (p.c.server) {
       new Setting(el).setName("Devices").setHeading();
       this.devices = el.createDiv();
-      deviceList(this.devices, p);
+      this.refreshDevices();
       new Setting(el).setName("Recovery and security").setHeading();
       if (p.members.find((m) => m.device === p.c.device)?.role === "owner")
         new Setting(el)
           .setName("Recovery kit")
-          .setDesc("Download a text kit or set up a recovery passkey on desktop.")
+          .setDesc("Save your key in case you lose access to your devices.")
           .addButton((b) =>
             b.setButtonText("View").onClick(() => new RecoveryKit(p).open()),
           );
-      new Setting(el)
-        .setName("Dashboard")
-        .setDesc("Manage devices, invites and sign-in methods.")
-        .addButton((b) =>
-          b.setButtonText("Open dashboard").onClick(() => p.openDashboard()),
-        );
+      this.stopDashboard = dashboardSetting(el, p);
     }
-    new Setting(el).setName("In this note").setHeading();
-    this.list = el.createDiv({ cls: "cobalt-sync-people" });
     const security = el.createDiv({ cls: "cobalt-sync-security" });
     setIcon(security.createSpan(), "lock-keyhole");
     security.createSpan({
@@ -119,36 +120,139 @@ export class Preferences extends PluginSettingTab {
   refreshDevices() {
     if (!this.devices?.isConnected) return;
     this.devices.empty();
+    const request = this.host.request;
+    if (request)
+      new Setting(this.devices)
+        .setName("Connect " + request.label + "?")
+        .setDesc("Review only if you started this request.")
+        .addButton((b) =>
+          b
+            .setCta()
+            .setButtonText("Review request")
+            .onClick(() => {
+              this.host.reviewRequest();
+            }),
+        );
     deviceList(this.devices, this.host);
   }
   refreshStatus() {
-    if (!this.badge?.isConnected || !this.list || !this.button) return;
+    if (!this.badge?.isConnected || !this.button) return;
     const p = this.host;
-    const people = [...(p.activeRoom?.peers.values() ?? [])];
-    const key =
-      p.label +
-      p.files.history.profileVersion +
-      people.map((peer) => peer.person.name + p.describe(peer)).join() +
-      p.channel.paused;
+    const key = p.label + p.channel.paused;
     if (key === this.last) return;
     this.last = key;
     this.badge.setText(p.label);
     this.button.setText(p.channel.paused ? "Resume" : "Pause");
-    this.list.empty();
-    if (!people.length)
-      this.list.createDiv({
-        cls: "setting-item-description",
-        text: "No one else is here.",
+  }
+}
+
+function dashboardSetting(el: HTMLElement, host: CobaltSync) {
+  const owner = host.members.some(
+    (m) => m.device === host.c.device && m.role === "owner",
+  );
+  const description = owner
+    ? "Manage devices and passkeys."
+    : "View connected devices.";
+  if (owner && host.channel.supportsKeyNames && host.channel.online) {
+    const keys = new Setting(el).setName("Passkeys").setDesc("Loading…");
+    void host.channel
+      .request({ type: "keyNames" })
+      .then(({ signIn, recovery }) => {
+        if (closed) return;
+        if (!Array.isArray(signIn) || !Array.isArray(recovery)) {
+          keys.setDesc("Open the dashboard to see your passkeys.");
+          return;
+        }
+        keys.setDesc(
+          createFragment((f) => {
+            if (!signIn.length && !recovery.length)
+              f.createDiv({ text: "No passkeys added." });
+            for (const name of signIn)
+              f.createDiv({ text: name + " · Sign-in" });
+            for (const name of recovery)
+              f.createDiv({ text: name + " · Recovery" });
+          }),
+        );
       });
-    people.forEach((peer) => {
-      const row = this.list!.createDiv({ cls: "cobalt-sync-profile" });
-      avatar(
-        row,
-        peer.person,
-        p.files.history.profiles.get(peer.device)?.pixels,
-      );
-      row.createSpan({ text: peer.person.name });
-      row.createSpan({ text: p.describe(peer), cls: "cobalt-sync-summary" });
+  }
+  const setting = new Setting(el).setName("Dashboard").setDesc(description);
+  setting.descEl.setAttribute("aria-live", "polite");
+  const controls = setting.controlEl;
+  const win = el.win;
+  let closed = false;
+  let expiry: number | undefined;
+
+  function reset(message = description) {
+    win.clearTimeout(expiry);
+    controls.empty();
+    setting.setDesc(message);
+    const button = new ButtonComponent(controls);
+    button.setButtonText("Open dashboard").onClick(async () => {
+      button.setDisabled(true).setButtonText("Getting link…");
+      // Count from the request, so network delays cannot extend the link.
+      const until = Date.now() + 120_000;
+      try {
+        const url = await host.dashboardLink();
+        if (closed || !controls.isConnected) return;
+        if (Platform.isMobile || el.ownerDocument.body.hasClass("is-mobile")) {
+          showLink(url, until);
+        } else {
+          win.open(url);
+          reset();
+        }
+      } catch (error) {
+        if (!closed)
+          reset(
+            error instanceof Error
+              ? error.message
+              : "Check your connection and try again.",
+          );
+      }
     });
   }
+
+  // WebKit may block window.open after the server round trip. A real link
+  // keeps navigation on a direct tap without preparing credentials on load.
+  function showLink(url: string, until: number) {
+    controls.empty();
+    setting.setDesc("Use once within 2 minutes.");
+    const link = controls.createEl("a", {
+      cls: "cobalt-sync-dashboard-link",
+      text: "Open in browser",
+      href: url,
+      attr: {
+        target: "_blank",
+        rel: "noopener noreferrer",
+        referrerpolicy: "no-referrer",
+      },
+    });
+    const expired = () =>
+      reset("Link expired. Open the dashboard again for a new link.");
+    expiry = win.setTimeout(expired, Math.max(0, until - Date.now()));
+    link.onclick = (event) => {
+      if (Date.now() >= until) {
+        event.preventDefault();
+        expired();
+      }
+    };
+    const button = new ButtonComponent(controls);
+    button.setButtonText("Copy link").onClick(async () => {
+      if (Date.now() >= until) return expired();
+      try {
+        await win.navigator.clipboard.writeText(url);
+        if (link.isConnected) button.setButtonText("Copied");
+      } catch {
+        if (link.isConnected)
+          setting.setDesc("Press and hold Open in browser to copy the link.");
+      }
+    });
+    link.focus({ preventScroll: true });
+  }
+
+  reset();
+  return () => {
+    closed = true;
+    win.clearTimeout(expiry);
+    controls.empty();
+  };
 }

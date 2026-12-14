@@ -6,7 +6,7 @@ import { credentialOK } from "../shared/recovery.mjs";
 import { validId } from "../shared/wire.mjs";
 import { productName } from "../shared/product.mjs";
 
-const b64 = (bytes) => Buffer.from(bytes).toString("base64url");
+import { b64url as b64 } from "../shared/pairing.mjs";
 
 function page(nonce, options) {
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">

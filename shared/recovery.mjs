@@ -1,5 +1,7 @@
 import { productName, productId } from "./product.mjs";
 import {
+  b64url,
+  fromB64url,
   serverAllowed,
   origin,
   recoveryKey,
@@ -40,7 +42,7 @@ export function recoveryText({ server, space, epoch = 0, ownerRoot }) {
     "Keep this file private and outside your vault. It gives owner access.",
     "Open Obsidian → Settings → " +
       productName +
-      " → Restore and choose this file.",
+      " → Use recovery kit and choose this file.",
     "Replace this file after removing any device.",
     "",
   ].join("\n");
@@ -92,7 +94,7 @@ export function credentialOK(id) {
   return (
     typeof id === "string" &&
     /^[a-zA-Z0-9_-]{1,1366}$/.test(id) &&
-    Buffer.from(id, "base64url").toString("base64url") === id
+    b64url(fromB64url(id)) === id
   );
 }
 export function validWrap(record) {
@@ -115,10 +117,12 @@ export function protectRoot(c, credential, secret) {
   try {
     return {
       credential,
-      box: Buffer.concat([
-        iv,
-        encrypt(key, iv, info, Buffer.from(c.ownerRoot, "base64")),
-      ]).toString("base64url"),
+      box: b64url(
+        Buffer.concat([
+          iv,
+          encrypt(key, iv, info, Buffer.from(c.ownerRoot, "base64")),
+        ]),
+      ),
     };
   } finally {
     key.fill(0);
@@ -127,7 +131,7 @@ export function protectRoot(c, credential, secret) {
 export function unlockRoot(c, record, secret) {
   if (!validWrap(record)) throw Error("Invalid recovery record.");
   const info = context(c, record.credential),
-    box = Buffer.from(record.box, "base64url");
+    box = fromB64url(record.box);
   const key = wrappingKey(secret, info);
   try {
     return recoveryKey(

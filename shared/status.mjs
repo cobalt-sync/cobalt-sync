@@ -101,23 +101,22 @@ export function ago(at, now = Date.now()) {
   });
 }
 
-// Brief work never flashes a label. A finished burst says "Synced" once.
+// Group nearby acknowledgements into one visual update. The transport and
+// the details sheet always report the actual state immediately.
 export class Settle {
-  busySince = 0;
-  settledUntil = 0;
+  busy = false;
   syncedAt = 0;
-  /** @param {Kind} kind @returns {boolean} whether to show the word */
-  step(kind, now = Date.now(), delay = 700, linger = 1800) {
-    if (kind === "busy") {
-      if (!this.busySince) this.busySince = now;
-      return now - this.busySince > delay;
+  /** @param {Kind} kind @returns {Kind} */
+  step(kind, now = Date.now()) {
+    if (kind === "busy") this.busy = true;
+    else if (kind !== "ok") {
+      this.busy = false;
+      this.syncedAt = 0;
+    } else {
+      if (this.busy) this.syncedAt = now;
+      this.busy = false;
+      if (this.syncedAt && now - this.syncedAt < 1200) return "busy";
     }
-    if (kind === "ok") {
-      if (this.busySince && now - this.busySince > delay)
-        this.settledUntil = now + linger;
-      if (this.busySince) this.syncedAt = now;
-    }
-    this.busySince = 0;
-    return kind === "ok" ? now < this.settledUntil : true;
+    return kind;
   }
 }

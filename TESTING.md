@@ -12,19 +12,19 @@ Three devices agreeing on corrupt text is a failure. Each fixture supplies an in
 | --- | --- |
 | `npm run test:conflicts` | Targeted format, lifecycle and schedule tests while developing. |
 | `npm test` | All of the above, the earlier sync and wire tests, 180 editor transactions and the 2,048-note vault. |
-| `npm run build` | Type checking and the actual desktop bundle. |
+| `npm run build` | Type checking and the universal release bundle. |
 | `npm run e2e` | Real isolated Obsidian processes and a loopback server. Includes a returning client encountering a replacement server. |
 | `node --test test/guided.mjs` | Chromium with a virtual passkey and simulated Serve headers. Covers setup with and without passkeys, restart, QR replacement, first-device claim and dashboard sign-in. |
-| `npm run e2e:setup` | First device, QR scanning with a simulated camera, photo fallback, invites, passkeys, authenticator codes, removal from both interfaces, offline edits, recovery and a cold restart. |
+| `npm run e2e:setup` | First device, QR scanning with a simulated camera, photo fallback, dashboard requests, matching numbers, invites, passkeys, authenticator codes, removal from both interfaces, offline edits, recovery and a cold restart. |
 | `npm run e2e:phone` | Two emulated mobile editors with duplicate delivery. |
 | `npm run e2e:mobile` | Full plugin in mobile emulation with a desktop peer and a real server. |
 | `npm run e2e:docker` | Same desktop collaboration with a temporary Compose volume across restarts. For Docker in Ubuntu under WSL, set `$env:COBALT_SYNC_WSL = 'Ubuntu'` first. Run the two desktop jobs sequentially because they update the same screenshot files. |
 
-The [workflow](.github/workflows/conflicts.yml) runs the build and suite on Windows and Ubuntu on push and pull request in a GitHub repository with Actions enabled. Scheduled runs add 128 cases per OS with a rotating first seed. A manual dispatch takes a seed and count. Desktop verification remains a separate local release check.
+The [workflow](.github/workflows/conflicts.yml) runs the build and suite on Windows and Ubuntu on push and pull request in a GitHub repository with Actions enabled. Ubuntu also exercises the dashboard with Chromium and tests the Docker image and Unraid template. Scheduled runs add 128 cases per OS with a rotating first seed. A manual dispatch takes a seed and count. Desktop verification remains a separate local release check.
 
 ## Passkey recovery experiment
 
-Run `node test/passkey-prf.mjs` with Playwright Chromium installed. This offline capability test uses a virtual authenticator and a synthetic recovery secret. The same passkey and input must reopen the encrypted copy. A replacement credential or changed input must fail. Run the setup suite to exercise desktop recovery in the plugin. Passkey sync across physical devices needs separate testing.
+Run `node test/passkey-prf.mjs` with Playwright Chromium installed. This offline capability test uses a virtual authenticator and a synthetic recovery secret. The same passkey and input must reopen the encrypted copy. A replacement credential or changed input must fail. Run `npm run e2e:recovery` for the separate desktop experiment. The standard plugin excludes the local browser helper. Passkey sync across physical devices needs separate testing.
 
 ## Windows and storage
 

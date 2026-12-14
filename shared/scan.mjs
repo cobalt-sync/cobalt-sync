@@ -44,8 +44,49 @@ export function matchCode(link, request) {
     .padStart(8, "0")
     .replace(/^(....)/, "$1 ");
 }
-export function deviceInvite(c, made) {
-  const secret = randomBytes(32),
+// Dashboard-initiated pairing. Commit to the new identity before the owner
+// issues a challenge. Keep the random device id private until the new device
+// has accepted exactly one offer. Neither side can then retry identities or
+// challenges against the other side's displayed number.
+export const requestId = ({ device, key }) =>
+  sha256Hex(bytes(["cobalt/pq2/request", device, key]));
+export function newRequest(generate) {
+  const me = { device: id(), ...generate() };
+  const key = me.publicKey;
+  return { me, request: { key, id: requestId({ device: me.device, key }) } };
+}
+const offerKey = (shared, id) =>
+  hkdf(shared, Buffer.from(id, "hex"), bytes(["cobalt/pq2/offer"]), 32);
+export function acceptOffer(state, server, offer) {
+  if (
+    state.used ||
+    !validId(offer?.invite) ||
+    typeof offer.cipher !== "string" ||
+    !/^[a-f0-9]{64}$/.test(offer.pair) ||
+    !Number.isSafeInteger(offer.until) ||
+    offer.until <= Date.now()
+  )
+    throw Error("This request expired. Start again.");
+  state.used = true;
+  const cipher = Buffer.from(offer.cipher, "base64");
+  if (cipher.length !== kemBytes || cipher.toString("base64") !== offer.cipher)
+    throw Error("Invalid pairing offer");
+  const secret = offerKey(
+    decapsulate(state.me.privateKey, cipher),
+    state.request.id,
+  );
+  const url = new URL(inviteLink(server, offer.invite, secret));
+  url.searchParams.set("pair", offer.pair);
+  url.searchParams.set("until", String(offer.until));
+  const link = parseLink(url.href);
+  if (!link?.pair) throw Error("Invalid pairing link");
+  startScan(link, state.me);
+  return link;
+}
+/** @param {any} c @param {any} made @param {{key:string,id:string}} [request] */
+export function deviceInvite(c, made, request) {
+  const kem = request && encapsulate(request.key);
+  const secret = kem ? offerKey(kem.shared, request.id) : randomBytes(32),
     url = new URL(inviteLink(c.server, made.id, secret));
   const pair = sha256Hex(c.keys[c.device]);
   url.searchParams.set("pair", pair);
@@ -57,18 +98,21 @@ export function deviceInvite(c, made) {
       pair,
       authHash: authHash(inviteAuth(made.id, secret)),
     },
+    ...(kem
+      ? { offer: { id: request.id, cipher: kem.cipherText.toString("base64") } }
+      : {}),
     unlock: made.secret,
   };
 }
 const scans = new WeakMap();
+function startScan(link, me) {
+  const request = { device: me.device, key: me.publicKey };
+  scans.set(link, { me, request: { ...request, mac: mac(link, request) } });
+}
 export function scanner(link, generate) {
   if (!link.pair || link.until <= Date.now())
     throw Error("This code expired. Scan a new one.");
-  if (!scans.has(link)) {
-    const me = { device: id(), ...generate() };
-    const request = { device: me.device, key: me.publicKey };
-    scans.set(link, { me, request: { ...request, mac: mac(link, request) } });
-  }
+  if (!scans.has(link)) startScan(link, { device: id(), ...generate() });
   return scans.get(link);
 }
 const wrapKey = (shared, link, r) =>
@@ -79,6 +123,7 @@ export function approveScan(c, made, r) {
   const link = parseLink(made.link);
   if (
     !link?.pair ||
+    (made.offer && made.offer.id !== requestId(r)) ||
     link.until <= Date.now() ||
     link.pair !== sha256Hex(c.keys[c.device]) ||
     made.record.epoch !== (c.epoch ?? 0)

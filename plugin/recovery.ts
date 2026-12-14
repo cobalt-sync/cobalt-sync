@@ -17,7 +17,7 @@ export class Recovery extends Modal {
     el.empty();
     el.createDiv({
       cls: "setting-item-description",
-      text: `Restore a file to its original location. If the name is taken, ${productName} saves a copy. Open the history tab in Field notes to see its edits.`,
+      text: `Restore a file to its original location. If the name is taken, ${productName} saves a copy.`,
     });
     const search = el.createEl("input", {
       type: "search",
@@ -71,7 +71,7 @@ export class Recovery extends Modal {
               if (b.buttonEl.dataset.confirm !== "true") {
                 b.buttonEl.dataset.confirm = "true";
                 b.setButtonText("Confirm delete").setWarning();
-              } else this.act(() => sync.confirmDelete(path, body));
+              } else void this.act(() => sync.confirmDelete(path, body));
             }),
           );
       }

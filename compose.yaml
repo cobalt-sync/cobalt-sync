@@ -20,7 +20,7 @@ services:
     container_name: cobalt-sync
     user: "${COBALT_SYNC_UID:-1000}:${COBALT_SYNC_GID:-1000}"
     ports:
-      - "${COBALT_SYNC_PORT:-8787}:8787"
+      - "127.0.0.1:${COBALT_SYNC_PORT:-8787}:8787"
     environment:
       PUBLIC_URL: ${PUBLIC_URL:-}
       TRUST_PROXY: ${TRUST_PROXY:-0}

@@ -95,6 +95,7 @@ export function api({
   // A busy round of device pairing polls must not lock an owner out of
   // recovery. Keep the read-only ticket checks and actual proofs separate.
   const allowTicket = limiter();
+  const allowDeviceRequests = limiter(90);
   const allowRecovery = limiter(8);
   // Where devices should connect. Behind a TLS proxy without PUBLIC_URL,
   // trust the proxy's scheme only for building links shown to this visitor.
@@ -265,6 +266,11 @@ export function api({
       const { id, auth, code, request: scan } = await body(request);
       return json(200, await vault.readInvite(id, auth, code, scan));
     }
+    if (method === "POST" && pathname === "/v1/device-request") {
+      if (!allowDeviceRequests(client))
+        throw new VaultError(429, "Wait a minute and try again.");
+      return json(200, await vault.deviceRequest(await body(request)));
+    }
     if (method === "POST" && pathname === "/v1/vault") {
       if (!vault.claimed || vault.fixed)
         return json(404, { error: "This server isn’t set up yet" });
@@ -307,16 +313,18 @@ export function api({
     if (method === "POST" && pathname === "/v1/auth/passkey/verify") {
       limited();
       const { response, purpose, invite } = await body(request);
-      await vault.factors.signIn({
-        response,
-        ...passkeyPlace(request),
-        purpose: passkeyPurpose({ purpose, invite }),
-      });
+      await vault.serialize(() =>
+        vault.factors.signIn({
+          response,
+          ...passkeyPlace(request),
+          purpose: passkeyPurpose({ purpose, invite }),
+        }),
+      );
       if (purpose === "approve") {
         await vault.approveInvite(invite);
         return json(200, { ok: true });
       }
-      const s = await vault.passkeySession();
+      const s = await vault.passkeySession(response.id);
       return json(200, { ok: true }, { "set-cookie": setCookie(request, s) });
     }
     if (method === "POST" && pathname === "/v1/join") {
@@ -353,13 +361,25 @@ export function api({
         const securityPurpose = (path, id) =>
           "security:" +
           sha256Hex(cookieToken(request), JSON.stringify([path, id ?? null]));
+        const keyName = () => {
+          const name = typeof data.name === "string" ? data.name.trim() : "";
+          if (!name || name.length > 40)
+            throw new VaultError(400, "Use a name with 1 to 40 characters.");
+          return name;
+        };
         const changeSecurity = async (run) => {
           owners();
           limited();
           await vault.serialize(async () => {
             if (!(await session(request))?.owner)
               throw new VaultError(403, "Sign in again");
-            if (await f.enabled()) {
+            const enabled = await f.enabled();
+            if (!enabled && pathname.startsWith("/v1/admin/recovery-passkey/"))
+              throw new VaultError(
+                403,
+                "Add a sign-in passkey or authenticator app first.",
+              );
+            if (enabled) {
               if (data.proof?.response) {
                 await f.signIn({
                   ...passkeyPlace(request),
@@ -419,12 +439,15 @@ export function api({
             owners();
             limited();
             if (data.response) {
-              await f.signIn({
-                ...passkeyPlace(request),
-                response: data.response,
-                purpose:
-                  "remove:" + sha256Hex(cookieToken(request), ":", data.device),
-              });
+              await vault.serialize(() =>
+                f.signIn({
+                  ...passkeyPlace(request),
+                  response: data.response,
+                  purpose:
+                    "remove:" +
+                    sha256Hex(cookieToken(request), ":", data.device),
+                }),
+              );
             } else if (!data.code || !(await f.totpUse(data.code))) {
               throw new VaultError(
                 403,
@@ -453,6 +476,17 @@ export function api({
                 ...passkeyPlace(request),
               }),
             );
+            break;
+          case "/v1/admin/passkey/rename":
+            await changeSecurity(() => f.passkeyRename(data.id, keyName()));
+            break;
+          case "/v1/admin/recovery-passkey/rename":
+            await changeSecurity(() =>
+              vault.changeRecoveryPasskey(data.id, keyName()),
+            );
+            break;
+          case "/v1/admin/recovery-passkey/remove":
+            await changeSecurity(() => vault.changeRecoveryPasskey(data.id));
             break;
           case "/v1/admin/passkey/remove":
             await changeSecurity(() => f.passkeyRemove(data.id));
@@ -497,7 +531,9 @@ export function api({
             log: storage.log,
             blobs: storage.blobs,
           },
-          security: await vault.factors.summary(),
+          security: me.owner
+            ? { ...(await vault.securitySummary()), current: me.passkeyId }
+            : undefined,
         });
     }
     return json(404, { error: "Not found" });

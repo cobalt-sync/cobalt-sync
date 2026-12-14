@@ -64,7 +64,7 @@ export function setup(count = 2) {
     dir,
     roster,
     serverDir,
-    prepare(port, { fixtures = false } = {}) {
+    prepare(port, { fixtures = false, desktopRecovery = false } = {}) {
       return devices.map((d, i) => {
         const home = join(dir, "client-" + i);
         const profile = join(home, "profile");
@@ -78,7 +78,14 @@ export function setup(count = 2) {
         mkdirSync(plugin, { recursive: true });
         for (const file of ["main.js", "styles.css", "manifest.json"])
           copyFileSync(
-            resolve(fixtures ? ".lab/plugin" : "dist", file),
+            resolve(
+              fixtures
+                ? ".lab/plugin"
+                : desktopRecovery
+                  ? ".lab/desktop-recovery"
+                  : "dist",
+              file,
+            ),
             join(plugin, file),
           );
         const writer = join(obs, "plugins", "field-study");
@@ -110,6 +117,8 @@ export function setup(count = 2) {
         });
         writeFileSync(join(root, note), initial, { flag: "wx" });
         save(config, { ...d, root, note, port });
+        if (fixtures)
+          save(join(plugin, "device.json"), { ...d, root, note, port });
         save(join(profile, "obsidian.json"), {
           updateDisabled: true,
           vaults: { [vaultId]: { path: root, ts: Date.now(), open: true } },

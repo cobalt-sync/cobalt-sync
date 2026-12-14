@@ -1,3 +1,6 @@
+import { newRequest, acceptOffer } from "../shared/scan.mjs";
+import { generateKeyPair } from "../shared/crypto.mjs";
+import { renderSVG } from "uqr";
 import { scanView } from "./scan";
 import { productName, productId, destination } from "../shared/product.mjs";
 import {
@@ -9,7 +12,7 @@ import {
   Setting,
   requestUrl,
 } from "obsidian";
-import { localPasskey } from "./local-passkey.mjs";
+import { localPasskey } from "./recovery-passkey";
 import {
   readRecoveryText,
   unlockRoot,
@@ -40,7 +43,9 @@ export const http = async (server: string, route: string, body: unknown) => {
   let json: any = null;
   try {
     json = res.json;
-  } catch {}
+  } catch {
+    /* Network errors may return HTML. */
+  }
   return { status: res.status, json };
 };
 
@@ -119,7 +124,7 @@ export class ConnectModal extends Modal {
             cls: "cobalt-sync-match",
             text: result.waiting,
           });
-        this.timer = window.setTimeout(() => this.check(), 3000);
+        this.timer = window.setTimeout(() => void this.check(), 3000);
         return;
       }
       waiting?.remove();
@@ -191,7 +196,7 @@ export class ConnectModal extends Modal {
       cls: "cobalt-sync-connect-lede",
       text: methods.totp
         ? "Enter the 6-digit code from your authenticator app."
-        : "Approve this device with your passkey.",
+        : "Confirm your dashboard sign-in, then compare the numbers on both devices.",
     });
     const empty = !!(this.link as any).pair && vaultFiles(this.app) === 0;
     if (empty)
@@ -203,7 +208,7 @@ export class ConnectModal extends Modal {
       return this.check();
     };
     let code = "";
-    const error = contentEl.createEl("p", {
+    contentEl.createEl("p", {
       cls: "cobalt-sync-connect-error",
       text: problem,
     });
@@ -345,6 +350,7 @@ export class RestoreModal extends Modal {
       const state = await recoveryState(this.server, this.post, this.link);
       if (this.closed || this.expired) return;
       if (
+        localPasskey &&
         Platform.isDesktopApp &&
         Array.isArray(state.wraps) &&
         state.wraps.length > 0 &&
@@ -352,15 +358,100 @@ export class RestoreModal extends Modal {
         state.wraps.every(validWrap)
       ) {
         this.wraps = state.wraps;
-        this.passkey();
-      } else this.file();
+      }
+      if (Array.isArray(state.approvers) && state.approvers.length) {
+        const labels = state.approvers.slice(0, 3).join(" or ");
+        this.screen(
+          "Add this device",
+          "You can approve in Obsidian on " + labels + ".",
+        );
+        this.button("Approve on another device", () => this.startRequest());
+        this.button("Use recovery instead", () => this.recovery(), true);
+      } else this.recovery();
     } catch (e) {
       if (this.closed || this.expired) return;
       this.screen("Can’t use this code", (e as Error).message);
       this.button("Close", () => this.close());
     }
   }
+  private cancelRequest?: () => void;
+  private recovery() {
+    this.cancelRequest?.();
+    if (this.wraps.length) this.passkey();
+    else this.file();
+  }
+  private startRequest() {
+    const link = this.link;
+    if (!link || link.kind !== "restore" || this.closed || this.expired) return;
+    const state = newRequest(generateKeyPair);
+    const { id, key } = state.request;
+    const path = "/v1/device-request";
+    const query = { ticket: link.ticket, id };
+    let stopped = false;
+    let timer: number | undefined;
+    const cancel = () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      this.cancelRequest = undefined;
+      void this.post(path, { ...query, cancel: true }).catch(() => {});
+    };
+    this.cancelRequest = cancel;
+    this.screen(
+      "Check your other device",
+      "Open Obsidian and tap Review request. You can also find it in Settings → " +
+        productName +
+        ".",
+    );
+    const qr = this.button("Show QR code", () => {
+      const url =
+        "obsidian://" +
+        productId +
+        "?" +
+        new URLSearchParams({ server: this.server, approve: id }).toString();
+      const box = this.contentEl.createDiv({ cls: "cobalt-sync-qr" });
+      box.append(
+        new DOMParser().parseFromString(
+          renderSVG(url, { border: 1 }),
+          "image/svg+xml",
+        ).documentElement,
+      );
+      qr.replaceWith(box);
+    });
+    this.button("Use recovery instead", () => this.recovery(), true);
+    const poll = async (first = false) => {
+      try {
+        const result = await this.post(
+          path,
+          first ? { ...query, key, label: deviceLabel() } : query,
+        );
+        if (stopped) {
+          if (first) cancel();
+          return;
+        }
+        if (this.closed || this.expired) return;
+        if (result.status !== 200)
+          throw Error(result.json?.error || "Couldn’t reach the other device.");
+        if (!result.json?.offer) {
+          timer = window.setTimeout(() => void poll(), 1500);
+          return;
+        }
+        if (result.json.offer.until > Number(link.until))
+          throw Error("Request expired.");
+        const invitation = acceptOffer(state, this.server, result.json.offer);
+        this.cancelRequest = undefined;
+        this.close();
+        new ConnectModal(this.app, invitation, this.done).open();
+      } catch (e) {
+        if (stopped || this.closed || this.expired) return;
+        cancel();
+        this.screen("Request ended", (e as Error).message);
+        this.button("Use recovery instead", () => this.recovery());
+      }
+    };
+    void poll(true);
+  }
   private expire() {
+    this.cancelRequest?.();
     if (this.closed) return;
     this.expired = true;
     this.prompt?.abort();
@@ -413,6 +504,7 @@ export class RestoreModal extends Modal {
     this.button("Use recovery kit instead", () => this.file(), true);
   }
   private async unlock() {
+    if (!localPasskey) return this.file();
     const link = this.link!;
     const prompt = (this.prompt = new AbortController());
     this.screen("Confirm in your browser", "Return here when you’re done.");
@@ -453,7 +545,9 @@ export class RestoreModal extends Modal {
     this.server = this.link?.server ?? "";
     this.screen(
       this.link ? "Add this device" : "Restore your vault",
-      "Choose the text file you saved with your recovery key.",
+      this.link
+        ? "Your dashboard passkey signs you in. To unlock your notes, use your recovery kit or pair from another device in Obsidian."
+        : "Choose the text file you saved with your recovery key.",
     );
     const picker = this.contentEl.createEl("input", {
       attr: { type: "file", accept: ".txt,text/plain" },
@@ -576,6 +670,7 @@ export class RestoreModal extends Modal {
   }
   onClose() {
     this.closed = true;
+    this.cancelRequest?.();
     window.clearTimeout(this.deadline);
     this.prompt?.abort();
     this.contentEl.empty();

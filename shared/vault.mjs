@@ -185,7 +185,7 @@ export class VaultSync {
     let matches,
       adopted = false;
     for (const path of dirty) {
-      if (!supported(path)) continue;
+      if (!supported(path) || path === this.c.note) continue;
       let bytes;
       try {
         bytes = await this.io.read(path);

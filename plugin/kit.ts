@@ -1,5 +1,5 @@
 import { recoveryText, protectRoot } from "../shared/recovery.mjs";
-import { localPasskey } from "./local-passkey.mjs";
+import { localPasskey } from "./recovery-passkey";
 import { productId, productName } from "../shared/product.mjs";
 import { Modal, Platform } from "obsidian";
 import { recoveryKey } from "../shared/pairing.mjs";
@@ -36,7 +36,7 @@ export class RecoveryKit extends Modal {
     contentEl.createEl("p", {
       cls: "cobalt-sync-connect-lede",
       text: this.replaced
-        ? "Your old kit and recovery passkeys have expired. Save this kit and set up recovery passkeys again."
+        ? "Your old kit and recovery passkeys have expired. Save this kit now."
         : "Save the server address and recovery key together. You’ll need both if you lose access to all your devices.",
     });
     const card = contentEl.createDiv({ cls: "cobalt-sync-kit-card" });
@@ -90,16 +90,22 @@ export class RecoveryKit extends Modal {
     };
     const copy = row.createEl("button", { text: "Copy kit" });
     copy.onclick = async () => {
-      await navigator.clipboard.writeText(
-        `${productName} recovery key: ${key}\nServer: ${server}`,
-      );
-      copy.setText("Copied");
+      try {
+        await contentEl.win.navigator.clipboard.writeText(
+          `${productName} recovery key: ${key}\nServer: ${server}`,
+        );
+        copy.setText("Copied");
+      } catch {
+        message.setText(
+          "Couldn’t copy the kit. Download it or write down the key.",
+        );
+      }
     };
     if (!Platform.isMobile) {
       const print = row.createEl("button", { text: "Print" });
       print.onclick = () => printKit(key, server);
     }
-    if (Platform.isDesktopApp) {
+    if (localPasskey && Platform.isDesktopApp) {
       const pass = contentEl.createEl("button", {
         text: "Add recovery passkey",
       });
@@ -108,6 +114,7 @@ export class RecoveryKit extends Modal {
         text: "Optional on desktop. Use a compatible browser or security key. Set up each spare separately after every device removal. Keep the text kit too.",
       });
       pass.onclick = async () => {
+        if (!localPasskey) return;
         pass.disabled = true;
         message.setText("Continue in your browser on this computer.");
         const epoch = c.epoch ?? 0;
@@ -160,8 +167,8 @@ export class RecoveryKit extends Modal {
 }
 
 function printKit(key: string, server: string) {
-  const frame = document.body.createEl("iframe", {
-    attr: { style: "position:fixed;width:0;height:0;border:0" },
+  const frame = activeDocument.body.createEl("iframe", {
+    cls: "cobalt-sync-print",
   });
   const doc = frame.contentDocument!;
   const title = doc.createElement("title");
@@ -183,7 +190,7 @@ function printKit(key: string, server: string) {
   add("code", server);
   add(
     "p",
-    `To restore your vault, enable ${productName} in Obsidian, open Settings → ${productName} → Restore, and enter the server and this key. Keep this page private. Anyone with it and access to your server can read your notes.`,
+    `To restore your vault, enable ${productName} in Obsidian, open Settings → ${productName} → Use recovery kit, and enter the server and this key. Keep this page private. Anyone with it and access to your server can read your notes.`,
   );
   add("p", "Printed " + new Date().toLocaleDateString());
   frame.contentWindow!.focus();

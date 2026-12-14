@@ -1,7 +1,8 @@
 import { productName } from "../shared/product.mjs";
 import { Modal, Notice, Setting, setIcon } from "obsidian";
 import { renderSVG } from "uqr";
-import { matchCode, approveScan } from "../shared/scan.mjs";
+import type { DeviceRequest } from "./channel";
+import { matchCode, approveScan, requestId } from "../shared/scan.mjs";
 import { parseLink } from "../shared/pairing.mjs";
 import { invite } from "../shared/join.mjs";
 import type CobaltSync from "./main";
@@ -26,6 +27,7 @@ export class InviteModal extends Modal {
   constructor(
     private host: CobaltSync,
     private kind: "device" | "person",
+    private incoming?: DeviceRequest,
   ) {
     super(host.app);
     this.known = new Set(host.members.map((m) => m.device));
@@ -102,11 +104,17 @@ export class InviteModal extends Modal {
     const role = this.host.members.find(
       (m) => m.device === this.host.c.device,
     )?.role;
-    const made = invite(this.host.c, { kind: this.kind, name, role });
+    const made = invite(this.host.c, {
+      kind: this.kind,
+      name,
+      role,
+      request: this.incoming,
+    });
     if (this.kind === "device") this.activeId = made.record.id;
     const reply = await this.host.channel.request({
       type: "invite",
       invite: made.record,
+      offer: "offer" in made ? made.offer : undefined,
     });
     if (this.closed) return;
     if (!reply.ok) {
@@ -115,39 +123,46 @@ export class InviteModal extends Modal {
       return;
     }
     contentEl.empty();
-    this.link = made.link;
-    contentEl.createEl("p", {
-      cls: "cobalt-sync-connect-lede",
-      text:
-        this.kind === "device"
-          ? `Enable ${productName} in the other vault, then scan this code or paste the link in Settings.`
-          : "Anyone you invite can read and edit this entire vault.",
-    });
-    const qr = contentEl.createDiv({ cls: "cobalt-sync-qr" });
-    // uqr returns a self-contained SVG string built from the link only.
-    qr.appendChild(
-      new DOMParser().parseFromString(
-        renderSVG(made.link, { border: 1 }),
-        "image/svg+xml",
-      ).documentElement,
-    );
-    const row = contentEl.createDiv({ cls: "cobalt-sync-invite-actions" });
-    const copy = row.createEl("button", { text: "Copy link" });
-    copy.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(made.link);
-        copy.setText("Copied");
-      } catch {
-        const input = row.createEl("input", {
-          type: "text",
-          attr: { "aria-label": "Invitation link" },
-        });
-        input.readOnly = true;
-        input.value = made.link;
-        copy.remove();
-        input.select();
-      }
-    };
+    if (this.incoming) {
+      this.titleEl.setText("Check the other device");
+      contentEl.createEl("p", {
+        text: "Keep this window open. You’ll compare a number on both devices before approving.",
+      });
+    } else {
+      this.link = made.link;
+      contentEl.createEl("p", {
+        cls: "cobalt-sync-connect-lede",
+        text:
+          this.kind === "device"
+            ? `Enable ${productName} in the other vault, then scan this code or paste the link in Settings.`
+            : "Anyone you invite can read and edit this entire vault.",
+      });
+      const qr = contentEl.createDiv({ cls: "cobalt-sync-qr" });
+      // uqr returns a self-contained SVG string built from the link only.
+      qr.appendChild(
+        new DOMParser().parseFromString(
+          renderSVG(made.link, { border: 1 }),
+          "image/svg+xml",
+        ).documentElement,
+      );
+      const row = contentEl.createDiv({ cls: "cobalt-sync-invite-actions" });
+      const copy = row.createEl("button", { text: "Copy link" });
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(made.link);
+          copy.setText("Copied");
+        } catch {
+          const input = row.createEl("input", {
+            type: "text",
+            attr: { "aria-label": "Invitation link" },
+          });
+          input.readOnly = true;
+          input.value = made.link;
+          copy.remove();
+          input.select();
+        }
+      };
+    }
     const expiry = contentEl.createEl("p", {
       cls: "setting-item-description",
       text:
@@ -196,12 +211,14 @@ export class InviteModal extends Modal {
           return;
         }
         if (!result.scan) {
-          this.timer = window.setTimeout(check, 1250);
+          this.timer = window.setTimeout(() => void check(), 1250);
           return;
         }
         const request = result.scan;
         let code;
         try {
+          if (this.incoming && this.incoming.id !== requestId(request))
+            throw Error();
           code = matchCode(parseLink(made.link), request);
         } catch {
           this.status.setText(
@@ -274,7 +291,7 @@ export class InviteModal extends Modal {
     this.status.createSpan({
       text: "Device list updated",
     });
-    setTimeout(() => this.close(), 2500);
+    window.setTimeout(() => this.close(), 2500);
   }
   onClose() {
     this.contentEl.empty();

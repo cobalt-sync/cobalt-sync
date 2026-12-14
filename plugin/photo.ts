@@ -51,7 +51,7 @@ async function thumbnail(file: File) {
     throw Error("dimensions");
   const source = await createImageBitmap(file);
   try {
-    const canvas = document.createElement("canvas");
+    const canvas = createEl("canvas");
     canvas.width = canvas.height = photoSize;
     const ctx = canvas.getContext("2d")!;
     const size = Math.min(source.width, source.height);

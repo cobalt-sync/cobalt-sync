@@ -5,6 +5,7 @@ import { supported, segment, digest, maxBytes } from "../shared/files.mjs";
 // Reads are synchronous so the merge engine and live editor stay synchronous.
 // Writes report durability through the returned promise.
 export interface Store {
+  onFailure?: () => void;
   has(key: string): boolean;
   read(key: string): string;
   list(dir: string): string[];
@@ -23,14 +24,16 @@ export interface Disk {
 const toArrayBuffer = (b: Uint8Array) =>
   b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 
-// Mobile state store. Obsidian mobile has no synchronous file API, so the
+// Obsidian has no synchronous cross-platform file API, so the
 // encrypted archive is loaded into memory at startup and every write goes
 // through one ordered queue (temp file, then rename).
 //
-// Lab limitation: the archive, including attachment pieces, stays in memory.
+// The archive, including attachment pieces, stays in memory.
 export class AdapterStore implements Store {
   private files = new Map<string, string>();
   private chain: Promise<void> = Promise.resolve();
+  onFailure?: () => void;
+  private failed = false;
   private constructor(
     private adapter: DataAdapter,
     private home: string,
@@ -58,7 +61,9 @@ export class AdapterStore implements Store {
       try {
         JSON.parse(text);
         store.files.set(key, text);
-      } catch {}
+      } catch {
+        /* Ignore an incomplete temporary write. */
+      }
     }
     return store;
   }
@@ -85,8 +90,17 @@ export class AdapterStore implements Store {
     return [...names].sort();
   }
   private queue(run: () => Promise<void>) {
-    const next = this.chain.then(run);
-    this.chain = next.catch(() => {});
+    // Stop on the first failure. Later checkpoints must not get ahead of
+    // a frame that never reached disk.
+    const next = this.chain.then(() => {
+      if (this.failed) throw Error("Local sync storage is unavailable");
+      return run();
+    });
+    this.chain = next.catch(() => {
+      if (this.failed) return;
+      this.failed = true;
+      this.onFailure?.();
+    });
     return next;
   }
   write(key: string, text: string) {
@@ -180,7 +194,7 @@ export class ObsidianDisk implements Disk {
     const vault = this.app.vault;
     const known = vault.getAbstractFileByPath(name);
     if (bytes === undefined) {
-      if (known instanceof TFile) await vault.delete(known, true);
+      if (known instanceof TFile) await this.app.fileManager.trashFile(known);
       else if (await this.adapter.exists(name)) await this.adapter.remove(name);
       return;
     }

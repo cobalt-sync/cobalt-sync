@@ -1,18 +1,14 @@
 import { setIcon } from "obsidian";
-import { icons, Settle, ago, type Tone } from "../shared/status.mjs";
+import { icons, ago, type Tone } from "../shared/status.mjs";
 
 // The phone's sync indicator: a chip in the note header. Obsidian hides the
 // status bar on phones, so this is the only always-visible state.
 export class SyncChip {
   private el?: HTMLElement;
   private key = "";
-  private settle = new Settle();
   constructor(private open: (anchor: HTMLElement) => void) {}
-  get syncedAt() {
-    return this.settle.syncedAt;
-  }
-  update(where: HTMLElement | null, tone: Tone) {
-    const labelled = this.settle.step(tone.kind);
+  update(where: HTMLElement | null, tone: Tone, kind: Tone["kind"]) {
+    const labelled = kind !== "ok" && kind !== "busy";
     if (!where) return this.remove();
     if (!this.el || !where.contains(this.el)) {
       this.el?.remove();
@@ -21,16 +17,21 @@ export class SyncChip {
       where.prepend(el);
       this.key = "";
     }
-    const key = tone.kind + labelled + tone.short + tone.detail;
+    const el = this.el;
+    const detail =
+      kind === "busy" && tone.kind === "ok" ? "Syncing" : tone.detail;
+    if (el.getAttribute("aria-label") !== "Sync · " + detail)
+      el.setAttribute("aria-label", "Sync · " + detail);
+    // A new queue count must not restart the spinner.
+    const key = kind + (labelled ? tone.short : "");
     if (key === this.key) return;
     this.key = key;
-    const el = this.el;
-    el.dataset.kind = tone.kind;
+    el.dataset.kind = kind;
     el.toggleClass("is-labelled", labelled);
-    el.setAttribute("aria-label", "Sync · " + tone.detail);
     el.empty();
-    setIcon(el.createSpan({ cls: "cobalt-sync-chip-icon" }), icons[tone.kind]);
-    el.createSpan({ cls: "cobalt-sync-chip-label", text: tone.short });
+    setIcon(el.createSpan({ cls: "cobalt-sync-chip-icon" }), icons[kind]);
+    if (labelled)
+      el.createSpan({ cls: "cobalt-sync-chip-label", text: tone.short });
   }
   get element() {
     return this.el;

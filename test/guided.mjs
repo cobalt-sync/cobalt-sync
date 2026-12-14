@@ -129,4 +129,18 @@ test("Tailscale first run, passkey renewal after restart and one-time Obsidian c
   assert.doesNotMatch(await page.locator("body").innerText(), /docker exec/i);
   await click("Sign in with a passkey");
   await page.getByText("Test phone", { exact: false }).first().waitFor();
+  await page.getByText("Owner passkey", { exact: true }).waitFor();
+  await page.getByText("Used to sign in").waitFor();
+  page.once("dialog", (d) => d.accept("Blue YubiKey"));
+  await click("Rename");
+  await page.getByText("Blue YubiKey").waitFor();
+  await page.screenshot({ path: ".lab/keys-phone.png", fullPage: true });
+  page.once("dialog", (d) => d.accept());
+  await click("Remove");
+  await page.waitForSelector("#app .row", { state: "detached" });
+  assert.equal((await send("/v1/auth")).json.passkeys, false);
+  assert.equal(
+    await page.evaluate(async () => (await fetch("/v1/admin")).status),
+    401,
+  );
 });

@@ -195,8 +195,14 @@ export function factors({ records, rpName = productName }) {
         created: Date.now(),
       });
     },
+    async passkeyRename(id, name) {
+      const stored = await records.get("passkey", String(id));
+      if (!stored) fail(404, "This passkey is no longer registered.");
+      await records.put("passkey", stored.id, { ...stored, name });
+    },
     async passkeyRemove(id) {
-      await records.remove("passkey", String(id));
+      if (!(await records.take("passkey", String(id))))
+        fail(404, "This passkey is no longer registered.");
     },
     async signInOptions({ rpID, purpose = "signin" }) {
       const existing = await credentials();

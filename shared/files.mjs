@@ -1,7 +1,7 @@
 import { sha256Hex } from "./crypto.mjs";
 
 // Pure path and content rules shared by every platform. Disk access lives in
-// node-disk.mjs (desktop, tests) or the plugin's Obsidian adapter (mobile).
+// the Obsidian adapter on all devices or node-disk.mjs in tests.
 
 export const maxBytes = 64 * 1024 * 1024;
 export const digest = (bytes) => sha256Hex(bytes);
@@ -27,8 +27,7 @@ export function supported(name) {
     typeof name !== "string" ||
     name.length > 400 ||
     !extension.test(name) ||
-    /(?:^|\/)cobalt-sync-recovery(?:[- (].*)?\.txt$/i.test(name) ||
-    fold(name) === "FIELD NOTES.MD"
+    /(?:^|\/)cobalt-sync-recovery(?:[- (].*)?\.txt$/i.test(name)
   )
     return false;
   const parts = name.split("/");

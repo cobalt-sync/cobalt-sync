@@ -15,13 +15,17 @@
 
 > **Private alpha.** Use an empty test vault and fresh server storage. Keep a separate backup. This build has not had an independent security review. Automated mobile tests use desktop emulation.
 
-### Connect your first vault
+### Get started
 
-1. **Start the server.** Run `docker compose up -d --build` from this checkout. Open [localhost:8787](http://localhost:8787) and enter the one-time code from `docker compose logs cobalt-sync`.
-2. **Install the plugin.** With Node.js 22.20 or later, run `npm ci` and `npm run build`. Copy `main.js`, `manifest.json` and `styles.css` from `dist/` into `.obsidian/plugins/cobalt-sync/` in your test vault. Restart Obsidian and enable Cobalt Sync.
-3. **Pair your device.** In **Settings → Cobalt Sync**, scan the QR code or paste the setup link. Save the recovery kit outside your vault. To pair another device, choose **Add a device** and compare the numbers on both screens.
+Use a local vault with other sync services turned off. Keep it outside iCloud, OneDrive and Dropbox. Start small. Cobalt currently loads encrypted history into memory and checks the full feed on startup.
 
-[Use the prebuilt image and plugin](SELF-HOSTING.md#private-alpha-builds) · [Earlier installations](SELF-HOSTING.md#upgrade-from-tandem) · [Try two local editors](DEVELOPMENT.md#try-two-real-editors)
+1. **Install Cobalt Sync.** In a checkout with Node.js 22.20 or later, run `npm ci` and `npm run build`. Copy `main.js`, `manifest.json` and `styles.css` from `dist/` to `.obsidian/plugins/cobalt-sync/` in the test vault. Restart Obsidian and enable Cobalt Sync in **Settings → Community plugins**.
+2. **Start the server.** Run `docker compose up -d --build`. For a local test, open [localhost:8787](http://localhost:8787) and enter the setup code from `docker compose logs cobalt-sync`. To use a phone or a second computer, [configure HTTPS first](SELF-HOSTING.md#guided-setup-with-tailscale-serve). Localhost only works on the server itself.
+3. **Connect the first device.** Open the setup link in Obsidian or scan the code in **Settings → Cobalt Sync**. Save your recovery kit outside your vault. Replace it after removing any device.
+4. **Connect another device.** Enable the plugin in an empty vault. On the dashboard choose **Add a device** and open the link on the new device. Choose **Approve on another device**. Open Obsidian on a connected owner device and tap **Review request**. Only approve if both screens show the same number.
+5. **Check your first sync.** Create a note on one device, edit it on the other and check that the change comes back.
+
+[Server setup and troubleshooting](SELF-HOSTING.md) · [File limits and history](RECOVERY.md) · [Try two local editors](DEVELOPMENT.md#try-two-real-editors)
 
 ### What stays private?
 
@@ -29,9 +33,9 @@ Your devices encrypt notes and attachments before upload. The server sees device
 
 **Accounts and network access.** Self-hosting requires a compatible server. You don’t need a Cobalt account or a paid plan. The plugin connects to the server you choose for pairing, sign-in, recovery and sync. Use HTTPS for remote access. The plugin sends no analytics.
 
-**Camera and files.** QR scans run on your device. You can paste a link instead. You choose where to save or open a recovery kit. On desktop, optional passkey recovery opens a temporary local page in your browser.
+**Camera and files.** QR scans run on your device. You can paste a link instead. The plugin can read a QR image or recovery file you select outside the vault. You choose where to save your recovery kit. Dashboard passkeys verify your identity. They cannot decrypt notes.
 
-[File limits and history](RECOVERY.md) · [Development guide](DEVELOPMENT.md) · [Report a bug](https://github.com/cobalt-sync/cobalt-sync/issues)
+[Development guide](DEVELOPMENT.md) · [Report a bug](https://github.com/cobalt-sync/cobalt-sync/issues)
 
 ### Licenses
 

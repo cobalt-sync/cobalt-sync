@@ -3,8 +3,8 @@ import {
   sha256Hex,
   validPublicKey,
 } from "../../shared/crypto.mjs";
-import { validResponse, enrollment } from "../../shared/scan.mjs";
-import { validId, validSignature } from "../../shared/wire.mjs";
+import { validResponse, enrollment, requestId } from "../../shared/scan.mjs";
+import { validId, validSignature, id as newId } from "../../shared/wire.mjs";
 import {
   codeHash,
   normalCode,
@@ -16,7 +16,6 @@ import {
   roles,
 } from "../../shared/pairing.mjs";
 import { validWrap } from "../../shared/recovery.mjs";
-import { id as newId } from "../../shared/wire.mjs";
 import { verifyRotation } from "../../shared/rotation.mjs";
 import { factors as makeFactors } from "./factors.mjs";
 
@@ -76,6 +75,10 @@ export async function openVault({ records, roster, guided = false }) {
     return (
       invite &&
       !pending &&
+      (!invite.requestId ||
+        (pairingRequest?.offer?.invite === invite.id &&
+          pairingRequest.source === invite.ticketKey &&
+          pairingRequest.id === invite.requestId)) &&
       (invite.epoch ?? 0) === chain.length &&
       (invite.expires === undefined || invite.expires > Date.now())
     );
@@ -114,13 +117,13 @@ export async function openVault({ records, roster, guided = false }) {
     device === "passkey" ||
     active(device)?.role === "owner";
 
-  async function newSession(device, strong) {
+  async function newSession(device, strong, passkeyId = undefined) {
     const t = token();
     const expires = Date.now() + 12 * 60 * minute;
     await records.put(
       "session",
       tokenHash("session", t),
-      { device, strong },
+      { device, strong, passkeyId },
       expires,
     );
     return { token: t, expires };
@@ -136,11 +139,24 @@ export async function openVault({ records, roster, guided = false }) {
         410,
         "This code expired or was used. Create a new code on the dashboard.",
       );
+    return record;
   }
+  // A single short-lived request per vault. Only the ticket holder can
+  // collect the offer. Restart, removal or expiry cancels a pending request.
+  let pairingRequest;
+  const waiting = () =>
+    current(pairingRequest) && !pairingRequest.offer
+      ? pairingRequest
+      : undefined;
   async function recoveryKeys() {
     const saved = await records.get("meta", "recoveryKeys");
     return current(saved) ? saved.keys : [];
   }
+  // Only a reference and label go to the dashboard. The encrypted recovery
+  // material is returned separately, with a valid recovery ticket.
+  const recoveryId = (k) => tokenHash("recovery-passkey", k.credential);
+  const recoveryLabel = (k) =>
+    k.name || "Recovery passkey " + recoveryId(k).slice(0, 6);
   const vault = {
     fixed,
     serialize,
@@ -153,6 +169,7 @@ export async function openVault({ records, roster, guided = false }) {
     membership() {
       return {
         type: "members",
+        request: waiting()?.id,
         members: vault.roster(),
         rotations: chain,
         pending,
@@ -262,8 +279,96 @@ export async function openVault({ records, roster, guided = false }) {
       return {
         space,
         epoch: chain.length,
-        ...(ticket !== undefined ? { wraps: await recoveryKeys() } : {}),
+        ...(ticket !== undefined
+          ? {
+              approvers: [...members.values()]
+                .filter((m) => active(m.device)?.role === "owner")
+                .map((m) => m.label || "Owner device"),
+              wraps: (await recoveryKeys()).map(({ credential, box }) => ({
+                credential,
+                box,
+              })),
+            }
+          : {}),
       };
+    },
+    async deviceRequest({ ticket, id, key, label, cancel }) {
+      dynamic();
+      const record = await checkTicket(ticket);
+      const source = ticketKey(ticket);
+      if (typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id))
+        fail(400, "Invalid device request.");
+      if (key !== undefined) {
+        if (record.started || !validPublicKey(key))
+          fail(409, "Create a new code on the dashboard.");
+        if (current(pairingRequest))
+          fail(409, "Another device is waiting. Finish that request first.");
+        await records.put(
+          "restore",
+          source,
+          { ...record, started: true },
+          record.until,
+        );
+        pairingRequest = {
+          id,
+          source,
+          key,
+          label: typeof label === "string" ? label.slice(0, 40) : "Device",
+          expires: record.until,
+          epoch: record.epoch,
+        };
+        changed();
+      }
+      if (
+        !current(pairingRequest) ||
+        pairingRequest.source !== source ||
+        pairingRequest.id !== id
+      )
+        fail(410, "This request ended. Start again.");
+      if (cancel) {
+        if (pairingRequest.offer)
+          await records.remove("invite", pairingRequest.offer.invite);
+        pairingRequest = undefined;
+        changed();
+        return {};
+      }
+      return { offer: pairingRequest.offer };
+    },
+    async requester(by, id) {
+      const r = waiting();
+      if (!r || active(by)?.role !== "owner" || r.id !== id)
+        fail(403, "This request is no longer available.");
+      return { request: { id, key: r.key, label: r.label, until: r.expires } };
+    },
+    async securitySummary() {
+      return {
+        ...(await factors.summary()),
+        recovery: (await recoveryKeys()).map((k) => ({
+          id: recoveryId(k),
+          name: recoveryLabel(k),
+          created: k.created,
+        })),
+      };
+    },
+    async keyNames(by) {
+      if (active(by)?.role !== "owner")
+        fail(403, "Only owners can view passkeys.");
+      const { passkeys, recovery } = await vault.securitySummary();
+      return {
+        signIn: passkeys.map((k) => k.name),
+        recovery: recovery.map((k) => k.name),
+      };
+    },
+    // Called within the same serialized owner and step-up check as sign-in keys.
+    async changeRecoveryPasskey(id, name = undefined) {
+      unlocked();
+      const keys = await recoveryKeys();
+      const index = keys.findIndex((k) => recoveryId(k) === id);
+      if (index < 0)
+        fail(404, "This recovery passkey is no longer registered.");
+      if (name === undefined) keys.splice(index, 1);
+      else keys[index] = { ...keys[index], name };
+      await records.put("meta", "recoveryKeys", { epoch: chain.length, keys });
     },
     async recoveryPasskey(by, epoch, record) {
       dynamic();
@@ -283,7 +388,14 @@ export async function openVault({ records, roster, guided = false }) {
         );
       await records.put("meta", "recoveryKeys", {
         epoch,
-        keys: [...keys, { credential: record.credential, box: record.box }],
+        keys: [
+          ...keys,
+          {
+            credential: record.credential,
+            box: record.box,
+            created: Date.now(),
+          },
+        ],
       });
       return { count: keys.length + 1 };
     },
@@ -303,8 +415,15 @@ export async function openVault({ records, roster, guided = false }) {
       if (!memberShape(member) || member.role !== "owner")
         fail(400, "Invalid device");
       if (members.has(member.device)) fail(409, "Device exists");
-      if (ticket !== undefined)
-        await records.remove("restore", ticketKey(ticket));
+      if (ticket !== undefined) {
+        const source = ticketKey(ticket);
+        await records.remove("restore", source);
+        if (pairingRequest?.source === source) {
+          if (pairingRequest.offer)
+            await records.remove("invite", pairingRequest.offer.invite);
+          pairingRequest = undefined;
+        }
+      }
       await save({
         ...publicMember(member),
         added: Date.now(),
@@ -314,7 +433,7 @@ export async function openVault({ records, roster, guided = false }) {
     },
 
     // ---- More devices and people -----------------------------------------
-    async invite(by, record) {
+    async invite(by, record, offer = undefined) {
       dynamic();
       unlocked();
       if (!active(by) || !current(record))
@@ -351,7 +470,23 @@ export async function openVault({ records, roster, guided = false }) {
         )
           fail(400, "Create a fresh device QR code");
       }
+      if (offer !== undefined) {
+        const r = waiting();
+        if (
+          !r ||
+          !pair ||
+          role !== "owner" ||
+          active(by)?.role !== "owner" ||
+          offer?.id !== r.id ||
+          expires > r.expires ||
+          typeof offer.cipher !== "string" ||
+          offer.cipher.length > 4096
+        )
+          fail(409, "This device request has ended.");
+      }
       const stored = {
+        requestId: offer?.id,
+        ticketKey: offer && pairingRequest.source,
         id,
         authHash: verifier,
         bundle,
@@ -365,6 +500,13 @@ export async function openVault({ records, roster, guided = false }) {
       };
       if (!(await records.add("invite", record.id, stored, record.expires)))
         fail(409, "Invite exists");
+      if (offer)
+        pairingRequest.offer = {
+          invite: id,
+          cipher: offer.cipher,
+          pair,
+          until: expires,
+        };
       changed();
     },
     /**
@@ -386,8 +528,10 @@ export async function openVault({ records, roster, guided = false }) {
         if (!(await factors.totpUse(code))) {
           // A leaked link alone can't be brute forced: five wrong codes end it.
           const misses = (invite.misses ?? 0) + 1;
-          if (misses >= 5) await records.remove("invite", id);
-          else
+          if (misses >= 5) {
+            await records.remove("invite", id);
+            if (invite.requestId) pairingRequest = undefined;
+          } else
             await records.put(
               "invite",
               id,
@@ -412,6 +556,8 @@ export async function openVault({ records, roster, guided = false }) {
           !/^[a-f0-9]{64}$/.test(request.mac)
         )
           fail(400, "Scan the device QR code again.");
+        if (invite.requestId && invite.requestId !== requestId(request))
+          fail(403, "This is a different device.");
         const { device, key, mac } = request;
         if (!invite.request) {
           invite.request = { device, key, mac };
@@ -493,6 +639,15 @@ export async function openVault({ records, roster, guided = false }) {
         fail(404, "This invite link is wrong, used or expired");
       if (member.role !== invite.role)
         fail(400, "Role does not match the invite");
+      if (invite.requestId) {
+        if (
+          pairingRequest?.offer?.invite !== id ||
+          pairingRequest.source !== invite.ticketKey ||
+          !current(await records.take("restore", invite.ticketKey))
+        )
+          fail(410, "Start a new device request.");
+        pairingRequest = undefined;
+      }
       await save({ ...publicMember(member), added: Date.now(), by: invite.by });
       return vault.history();
     },
@@ -515,6 +670,7 @@ export async function openVault({ records, roster, guided = false }) {
       if (!invite) return;
       if (invite.by !== by && !owner(by)) fail(403, "Not your invite");
       await records.remove("invite", id);
+      if (pairingRequest?.offer?.invite === id) pairingRequest = undefined;
       changed();
     },
     /** Owners remove anyone; anyone may remove themselves. */
@@ -596,7 +752,7 @@ export async function openVault({ records, roster, guided = false }) {
       return newSession(login.device, true);
     },
     /** Passkeys sign in on their own. */
-    passkeySession: () => newSession("passkey", true),
+    passkeySession: (id) => newSession("passkey", true, id),
     async session(sessionToken) {
       if (typeof sessionToken !== "string" || !sessionToken) return undefined;
       const s = await records.get(
@@ -604,12 +760,18 @@ export async function openVault({ records, roster, guided = false }) {
         tokenHash("session", sessionToken),
       );
       if (!s) return undefined;
+      if (
+        s.device === "passkey" &&
+        (!s.passkeyId || !(await records.get("passkey", s.passkeyId)))
+      )
+        return undefined;
       const special = s.device === "operator" || s.device === "passkey";
       if (!special && !active(s.device)) return undefined;
       return {
         device: s.device,
         owner: special || owner(s.device),
         strong: Boolean(s.strong),
+        passkeyId: s.passkeyId,
       };
     },
     endSession: (sessionToken) =>
@@ -621,6 +783,9 @@ export async function openVault({ records, roster, guided = false }) {
     "recoveryPasskey",
     "recoveryTicket",
     "recoveryInfo",
+    "deviceRequest",
+    "requester",
+    "keyNames",
     "join",
     "invite",
     "readInvite",

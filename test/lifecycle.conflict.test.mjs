@@ -140,6 +140,25 @@ test("an explicit removal on all devices is idempotent and the old ID cannot del
   }
 });
 
+test("independent Field notes documents survive a first sync and restart", async (t) => {
+  const group = lab(t);
+  const [a, b] = group.devices;
+  for (const client of group.devices) client.conf.note = "";
+  const path = "Field notes.md";
+  a.put(path, "from phone");
+  b.put(path, "from laptop");
+  await a.push();
+  await b.push();
+  await settle(group);
+  for (const x of group.devices)
+    assert.deepEqual(
+      scan(x.dir)
+        .map((p) => x.get(p))
+        .sort(),
+      ["from laptop", "from phone"],
+    );
+});
+
 test("two offline renames collide with an independent new file and all three IDs survive", async (t) => {
   const group = lab(t);
   const {

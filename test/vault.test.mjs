@@ -104,12 +104,13 @@ test("authenticated vault paths exclude hidden, unsafe and linked content", asyn
     "file.svg",
     ".obsidian/plugins/x/main.json",
     "dir/.key.md",
-    "Field NOTES.md",
+
     "COM¹.txt",
     "NUL.png",
     "LPT3/test.md",
   ])
     assert.equal(supported(path), false, path);
+  assert(supported("Field NOTES.md"));
   a.put(".obsidian/app.json", "never");
   a.put("Travel/Beach 🐚.canvas", "CANVAS");
   a.put("x.pdf", "private");

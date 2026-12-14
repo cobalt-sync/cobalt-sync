@@ -15,7 +15,12 @@ import {
   memberTrusted,
   serverAllowed,
 } from "../shared/pairing.mjs";
-import { approveScan, matchCode } from "../shared/scan.mjs";
+import {
+  newRequest,
+  acceptOffer,
+  approveScan,
+  matchCode,
+} from "../shared/scan.mjs";
 import { generateKeyPair } from "../shared/crypto.mjs";
 import { id, proof, signature } from "../shared/wire.mjs";
 import { createRotation, advanceEpoch } from "../shared/rotation.mjs";
@@ -624,6 +629,9 @@ test("the dashboard cannot replace sign-in methods with a session cookie alone",
   assert.equal((await post("totp/confirm", { code })).status, 403);
   assert.equal((await post("passkey/add")).status, 403);
   assert.equal((await post("passkey/remove")).status, 403);
+  assert.equal((await post("passkey/rename")).status, 403);
+  assert.equal((await post("recovery-passkey/remove")).status, 403);
+  assert.equal((await post("recovery-passkey/rename")).status, 403);
   assert.equal((await post("totp/remove")).status, 403);
   assert.equal(
     (await post("totp/remove", { proof: { code: totpCode(key, now30()) } }))
@@ -952,6 +960,131 @@ test("only enrolled recovery credentials unlock this vault on this server and ro
     [],
   );
   maya.ws.close();
+});
+
+test("owners can identify and remove one recovery passkey without exposing or changing the other", async (t) => {
+  const s = await setup(t),
+    v = s.r.vault;
+  const other = await addDevice(s, "Guest", "person");
+  const guest = await connect(s.base, other);
+  assert.equal((await guest.request({ type: "keyNames" })).ok, false);
+  guest.ws.close();
+  const records = [1, 2].map((n) =>
+    protectRoot(
+      s.owner,
+      Buffer.from(id()).toString("base64url"),
+      Buffer.alloc(32, n),
+    ),
+  );
+  for (const r of records) await v.recoveryPasskey(s.owner.device, 0, r);
+  const session = await s.http("/v1/session", {
+    token: await v.loginLink(s.owner.device),
+  });
+  const headers = {
+    cookie: session.res.headers.get("set-cookie").split(";")[0],
+    "x-cobalt-sync": "1",
+  };
+  const summary = await (await fetch(s.base + "/v1/admin", { headers })).json();
+  const keys = summary.security.recovery;
+  assert.equal(keys.length, 2);
+  for (const r of records)
+    assert(!JSON.stringify(summary).includes(r.credential));
+  const remove = (proof) =>
+    s.http(
+      "/v1/admin/recovery-passkey/remove",
+      { id: keys[0].id, proof },
+      headers,
+    );
+  assert.equal((await remove()).status, 403);
+  const key = await withTotp(s);
+  assert.equal((await remove({ code: totpCode(key, now30()) })).status, 200);
+  const ticket = await v.recoveryTicket();
+  assert.deepEqual(
+    (await s.http("/v1/vault", { ticket: ticket.ticket })).json.wraps,
+    [records[1]],
+  );
+});
+
+test("dashboard handoff requires a matching device, an active owner and a single signed approval", async (t) => {
+  const s = await setup(t),
+    v = s.r.vault;
+  const guest = await addDevice(s, "Guest", "person");
+  const { ticket } = await v.recoveryTicket();
+  const a = newRequest(generateKeyPair);
+  const begin = { ticket, ...a.request, label: "Mac" };
+  const poll = { ticket, id: a.request.id };
+  await v.deviceRequest(begin);
+  assert.equal(v.membership().request, a.request.id);
+  await assert.rejects(v.requester(guest.device, a.request.id));
+  const { request } = await v.requester(s.owner.device, a.request.id);
+  const made = invite(s.owner, { kind: "device", request });
+  await assert.rejects(v.invite(guest.device, made.record, made.offer));
+  await v.invite(s.owner.device, made.record, made.offer);
+  assert.equal(v.membership().request, undefined);
+  await assert.rejects(v.deviceRequest(begin));
+  const { offer } = await v.deviceRequest(poll);
+  const other = await v.recoveryTicket();
+  await assert.rejects(
+    v.deviceRequest({
+      ticket: other.ticket,
+      ...newRequest(generateKeyPair).request,
+    }),
+    /Another device/,
+  );
+  assert.throws(
+    () =>
+      acceptOffer({ ...a }, s.base, { ...offer, cipher: offer.cipher + "!" }),
+    /Invalid pairing offer/,
+  );
+  const link = acceptOffer(a, s.base, offer);
+  assert.throws(() => acceptOffer(a, s.base, offer));
+  await assert.rejects(preview(made.link, s.http), /different device/);
+  const { waiting } = await preview(link, s.http);
+  const { scan } = await v.pairing(s.owner.device, made.record.id);
+  assert.equal(matchCode(parseLink(made.link), scan), waiting);
+  assert.throws(() => approveScan(s.owner, made, { ...scan, device: id() }));
+  await assert.rejects(join(link, { http: s.http }), /Approve/);
+  const approved = approveScan(s.owner, made, scan);
+  await v.pairing(s.owner.device, made.record.id, approved);
+  const c = await join(link, { http: s.http });
+  assert.equal(c.secret, s.owner.secret);
+  assert.equal(c.device, a.me.device);
+  await assert.rejects(v.deviceRequest(poll));
+  await assert.rejects(join(link, { http: s.http }));
+});
+test("canceling after the owner responds invalidates even a signed handoff", async (t) => {
+  const s = await setup(t),
+    v = s.r.vault;
+  const { ticket } = await v.recoveryTicket();
+  const state = newRequest(generateKeyPair);
+  const poll = { ticket, id: state.request.id };
+  await v.deviceRequest({ ticket, ...state.request });
+  const { request } = await v.requester(s.owner.device, poll.id);
+  const made = invite(s.owner, { kind: "device", request });
+  await v.invite(s.owner.device, made.record, made.offer);
+  const link = acceptOffer(state, s.base, (await v.deviceRequest(poll)).offer);
+  await preview(link, s.http);
+  const { scan } = await v.pairing(s.owner.device, made.record.id);
+  await v.pairing(
+    s.owner.device,
+    made.record.id,
+    approveScan(s.owner, made, scan),
+  );
+  await v.deviceRequest({ ...poll, cancel: true });
+  await assert.rejects(join(link, { http: s.http }));
+  assert.equal(v.membership().request, undefined);
+});
+test("dismissed requests, stale tickets and mismatched approval keys grant no access", async (t) => {
+  const s = await setup(t),
+    v = s.r.vault;
+  const { ticket } = await v.recoveryTicket();
+  const { request } = newRequest(generateKeyPair);
+  await v.deviceRequest({ ticket, ...request });
+  await assert.rejects(v.deviceRequest({ ticket: id(), id: request.id }));
+  await v.deviceRequest({ ticket, id: request.id, cancel: true });
+  assert.equal(v.membership().request, undefined);
+  await assert.rejects(v.requester(s.owner.device, request.id));
+  await assert.rejects(v.deviceRequest({ ticket, ...request }));
 });
 
 test("recovery proofs have a separate limit from dashboard code checks", async (t) => {

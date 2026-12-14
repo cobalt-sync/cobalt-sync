@@ -1,10 +1,8 @@
 import { productId, productName } from "../shared/product.mjs";
-import { FileSystemAdapter, Platform, type Plugin } from "obsidian";
+import { FileSystemAdapter, type Plugin } from "obsidian";
 import type { Config } from "./channel";
 import { AdapterStore, ObsidianDisk, type Disk, type Store } from "./io";
 import { checkDevice } from "../shared/device.mjs";
-
-declare const __COBALT_FIXTURES__: boolean;
 
 export type Booted = { c: Config; store: Store; disk: Disk; root: string };
 export const notSetUp = "Not set up on this device";
@@ -67,38 +65,6 @@ function normalize(c: Config) {
 export async function boot(plugin: Plugin): Promise<Booted | string> {
   const adapter = plugin.app.vault.adapter;
   const desktop = adapter instanceof FileSystemAdapter;
-  // Only the lab build can open synthetic device files outside SecretStorage.
-  if (__COBALT_FIXTURES__) {
-    const vars = typeof process !== "undefined" ? process.env : undefined;
-    const fixture = vars?.COBALT_SYNC_FIXTURE;
-    // Lets the desktop lab run the exact mobile storage path from first launch.
-    const mobile =
-      Platform.isMobile || !desktop || vars?.COBALT_SYNC_MOBILE_IO === "1";
-
-    if (fixture && desktop && !mobile) {
-      const fs: typeof import("node:fs") = require("fs");
-      const path: typeof import("node:path") = require("path");
-      const c = JSON.parse(fs.readFileSync(fixture, "utf8")) as Config;
-      const problem = checkDevice(c);
-      if (problem) return problem;
-      normalize(c);
-      // Refuse to run outside the profile prepared by our test launcher.
-      if (
-        c.root !== adapter.getBasePath() ||
-        c.root !== fs.realpathSync(c.root) ||
-        path.dirname(c.root) !== path.dirname(fixture)
-      )
-        return `Not a ${productName} test vault`;
-      const { NodeStore } = require("../shared/node-store.mjs");
-      const { NodeDisk } = require("../shared/node-disk.mjs");
-      return {
-        c,
-        store: new NodeStore(path.dirname(fixture)),
-        disk: new NodeDisk(c.root),
-        root: c.root,
-      };
-    }
-  }
   const dir = plugin.manifest.dir!;
   const oldId = "tandem-lab";
   const oldState = plugin.app.vault.configDir + "/plugins/" + oldId + "/state";

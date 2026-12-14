@@ -4,7 +4,12 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const fixtures = process.argv.includes("--fixtures");
-const out = fixtures ? ".lab/plugin" : "dist";
+const desktopRecovery = process.argv.includes("--desktop-recovery");
+const out = fixtures
+  ? ".lab/plugin"
+  : desktopRecovery
+    ? ".lab/desktop-recovery"
+    : "dist";
 const manifest = JSON.parse(await readFile("manifest.json", "utf8"));
 const pkg = JSON.parse(await readFile("package.json", "utf8"));
 if (manifest.id !== productId || manifest.name !== productName)
@@ -25,13 +30,26 @@ const result = await build({
   target: "es2022",
   inject: ["plugin/buffer-shim.ts"],
   external: ["obsidian", "electron", "@codemirror/*", "fs", "path", "node:*"],
-  define: { __COBALT_FIXTURES__: String(fixtures) },
+  define: {
+    __COBALT_FIXTURES__: String(fixtures),
+    __DESKTOP_RECOVERY__: String(desktopRecovery),
+  },
   minifySyntax: true, // Drop the disabled fixture branches without renaming symbols.
   metafile: true,
   write: false,
 });
 
 const code = result.outputFiles[0].text;
+if (!fixtures && !desktopRecovery) {
+  for (const output of Object.values(result.metafile.outputs)) {
+    for (const { path } of output.imports) {
+      if (path !== "obsidian" && !path.startsWith("@codemirror/"))
+        throw Error(
+          "Unsupported runtime dependency in community build: " + path,
+        );
+    }
+  }
+}
 if (
   !fixtures &&
   /COBALT_SYNC_(FIXTURE|MOBILE_IO)|device\.json|shared\/node-(disk|store)\.mjs/.test(
@@ -65,5 +83,10 @@ const licenses = notices
   .replaceAll("\r\n", "\n");
 await mkdir(out, { recursive: true });
 await writeFile(join(out, "main.js"), code + "\n/*!\n" + licenses + "\n*/\n");
-await copyFile("manifest.json", join(out, "manifest.json"));
+if (desktopRecovery) {
+  await writeFile(
+    join(out, "manifest.json"),
+    JSON.stringify({ ...manifest, isDesktopOnly: true }, null, 2) + "\n",
+  );
+} else await copyFile("manifest.json", join(out, "manifest.json"));
 await copyFile("plugin/styles.css", join(out, "styles.css"));

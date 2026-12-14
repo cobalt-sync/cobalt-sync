@@ -167,7 +167,22 @@ try {
   await until("desktop typing reached the phone editor", async () =>
     (await value(b))?.includes("Pack a map."),
   );
-  await type(b, 4, " Bring tea.");
+  await until("incoming edit settles", async () => (await chip())?.kind === "ok");
+  await b.evaluate(() => {
+    const chip = document.querySelector(".workspace-leaf.mod-active .cobalt-sync-chip");
+    window.kinds = [];
+    window.observer = new MutationObserver(() => window.kinds.push(chip.dataset.kind));
+    window.observer.observe(chip, { attributes: true, attributeFilter: ["data-kind"] });
+  });
+  for (const c of " Bring tea.") {
+    await type(b, 4, c);
+    await delay(110);
+  }
+  await until("sync icon settles after typing", async () => (await chip())?.kind === "ok");
+  assert.deepEqual(await b.evaluate(() => {
+    window.observer.disconnect();
+    return window.kinds;
+  }), ["busy", "ok"]);
   await until("phone typing reached the desktop editor", async () =>
     (await value(a))?.includes("Bring tea."),
   );

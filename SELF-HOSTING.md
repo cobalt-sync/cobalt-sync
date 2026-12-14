@@ -19,7 +19,7 @@ docker compose up -d --build
 docker compose logs cobalt-sync
 ```
 
-Open `http://localhost:8787` on the host and enter the setup code from the log. If the server is elsewhere, use its address. With `PUBLIC_URL` set, the log also includes a QR code and link. Keep these private. A code works once within five minutes while the server has no owner.
+Open `http://localhost:8787` on the host and enter the setup code from the log. Compose listens only on the server’s loopback interface. For other devices, set up an HTTPS proxy on the server and set `PUBLIC_URL` to its address before pairing. With `PUBLIC_URL` set, the log also includes a QR code and link. Keep these private. A code works once within five minutes while the server has no owner.
 
 Open **Settings → Cobalt Sync → Scan QR code** and point the camera at the code. You can also use your phone’s Camera app or choose **Paste link** in Cobalt Sync. If the camera is unavailable in Obsidian, choose a photo of the code. Keep the photo private and delete it after setup. QR codes are read on the device. Enter your name, give the device a recognizable name and select **Set up**. The first device becomes the owner and creates the vault key locally.
 
@@ -38,7 +38,9 @@ Use a private [Tailscale Serve](https://tailscale.com/docs/features/tailscale-se
 
 ## 3. Protect sign-in
 
-If you skipped the passkey, use **Settings → Cobalt Sync → Open dashboard** on a connected device. Save the recovery kit somewhere safe. You can restore a new device with that kit alone. Never enter your recovery key on the dashboard.
+On a connected device, choose **Settings → Cobalt Sync → Open dashboard**. On mobile, tap **Open in browser**. If your browser doesn’t open, tap **Copy link** and paste it into your browser. Keep this sign-in link private. It works once and expires in two minutes.
+
+Save the recovery kit somewhere safe. You can restore a new device with that kit alone. Never enter your recovery key on the dashboard.
 
 You can add a passkey, an authenticator app or both under **Sign-in security**. Passkeys need HTTPS or localhost. Once you enable a sign-in method, opening the dashboard from Obsidian and accepting an invite require additional verification. Removing a device from the dashboard always requires a passkey or authenticator code.
 
@@ -46,11 +48,15 @@ You can add a passkey, an authenticator app or both under **Sign-in security**. 
 
 **With an owner device nearby** choose **Settings → Cobalt Sync → Add a device**. Leave the window open. Enable the plugin in an empty vault on the new device. Scan the QR code or paste its link within five minutes. Confirm with a passkey or authenticator if asked. Compare the numbers on both screens. Select **Match and approve** only if they agree. Otherwise cancel and start again. If Obsidian shows **Join**, review the vault and files first.
 
-**From the dashboard** sign in as an owner and choose **Add a device**. Scan the QR or copy the link to the new device within five minutes. In Obsidian check the server, then choose your recovery file, enter the key or use a previously enrolled recovery passkey on desktop. The dashboard never needs your recovery key. If the code expires, make a new one or choose **Use recovery kit**.
+**From the dashboard** choose **Add a device**. On the new device open the link in Obsidian or scan the code within five minutes. Choose **Approve on another device**.
 
-**Optional desktop recovery passkeys** are separate from dashboard sign-in. In **Recovery kit**, choose **Add recovery passkey** on a connected owner device. Continue in a compatible browser on the same computer. Confirm the new passkey twice if prompted, then check for confirmation in Obsidian. Repeat for each spare. This experimental feature requires WebAuthn PRF, a browser that supports vault-specific localhost addresses, the same server address, and access to the same credential. A new passkey in the same account cannot unlock a previous kit. Use the text kit if the computer, browser or security key does not support this flow.
+1. Open Obsidian on any connected owner device. Tap **Review request** in the notification or in **Settings → Cobalt Sync**. If you don’t see it, choose **Show QR code** on the new device and scan it with the owner device. The code opens the request. It cannot authorize it.
+2. Confirm your sign-in if asked. Compare all eight digits on both devices. Choose **Match and approve** only if they agree and you started this request.
+3. If you have no connected owner device, choose **Use recovery instead** and open your latest kit or enter the key in Obsidian.
 
- **Invite someone** creates a single-use link valid for three days. Invitees can read and edit the entire vault and its retained history.
+**Dashboard passkeys** verify sign-in and sensitive actions. They cannot decrypt notes. Under **Sign-in security**, you can rename or remove a key. The badge identifies the key used for the current session. Removing a key does not disconnect a paired device. Experimental recovery passkeys require a separate desktop test build and prior enrollment.
+
+**Invite someone** creates a single-use link valid for three days. Invitees can read and edit the entire vault and its retained history.
 
 ## 5. Remove a device
 

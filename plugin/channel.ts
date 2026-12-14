@@ -39,10 +39,18 @@ type Hooks = {
   presence: (payload: any, device: string) => void;
   state: () => void;
   saveEpoch?: (config: Config) => void;
-  members?: (list: unknown[]) => void;
+  members?: (list: unknown[], request?: string) => void;
+};
+export type DeviceRequest = {
+  id: string;
+  label: string;
+  key: string;
+  until: number;
 };
 type Reply = {
-  count?: number;
+  signIn?: string[];
+  recovery?: string[];
+  request?: DeviceRequest;
   scan?: { device: string; key: string; mac: string };
   ok: boolean;
   error?: string;
@@ -70,6 +78,7 @@ export class Channel {
   private lastResponse = 0;
   private ref = 0;
   private replies = new Map<number, (r: Reply) => void>();
+  supportsKeyNames = false;
   rotating = false;
   online = false;
   paused = false;
@@ -154,7 +163,7 @@ export class Channel {
         resolve({ ok: false, error: "The server did not answer" });
       }, 10000);
       this.replies.set(ref, (r) => {
-        clearTimeout(timer);
+        window.clearTimeout(timer);
         resolve(r);
       });
       this.send({ ...message, ref });
@@ -218,7 +227,7 @@ export class Channel {
   }
   connect() {
     if (this.disposed || this.paused || this.error || this.socket) return;
-    clearTimeout(this.reconnect);
+    window.clearTimeout(this.reconnect);
     const ws = (this.socket = new WebSocket(
       this.c.relay ?? "ws://127.0.0.1:" + this.c.port + "/v1",
     ));
@@ -231,6 +240,7 @@ export class Channel {
         if (!challenged) {
           if (m.type !== "challenge" || !validId(m.nonce)) throw Error();
           challenged = true;
+          this.supportsKeyNames = m.keyNames === true;
           this.send({
             type: "login",
             space: this.c.space,
@@ -251,7 +261,7 @@ export class Channel {
             this.hooks.saveEpoch(next);
             Object.assign(this.c, next);
           }
-          this.hooks.members(m.members);
+          this.hooks.members(m.members, m.request);
           if (
             m.pending &&
             m.members.some(
@@ -282,6 +292,9 @@ export class Channel {
           done({
             ok: m.ok === true,
             scan: m.scan,
+            request: m.request,
+            signIn: m.signIn,
+            recovery: m.recovery,
             error: typeof m.error === "string" ? m.error : undefined,
             token: typeof m.token === "string" ? m.token : undefined,
           });
@@ -361,7 +374,7 @@ export class Channel {
     this.hooks.state();
   }
   private disconnect() {
-    clearTimeout(this.reconnect);
+    window.clearTimeout(this.reconnect);
     const ws = this.socket;
     this.socket = undefined;
     this.online = false;

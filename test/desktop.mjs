@@ -42,7 +42,8 @@ async function until(reason, fn, ms = 12000) {
 }
 const value = (p) =>
   p.evaluate(() => app.workspace.activeEditor.editor.getValue());
-const state = (p) => p.locator(".cobalt-sync-status").getAttribute("data-state");
+const state = (p) =>
+  p.locator(".cobalt-sync-status").getAttribute("data-state");
 const synced = (p) => state(p).then((s) => s === "Up to date");
 const both = async (a, b) => (await synced(a)) && (await synced(b));
 async function add(p, txt) {
@@ -130,7 +131,9 @@ try {
     "local encrypted outbox persisted",
     async () =>
       (await state(a)).includes("queued") &&
-      readdirSync(join(clients[0].home, "outbox")).length > 0,
+      readdirSync(
+        join(clients[0].root, ".obsidian/plugins/cobalt-sync/state/outbox"),
+      ).length > 0,
   );
   assert(!(await value(b)).includes("Pack a raincoat."));
   await a.evaluate(() => app.commands.executeCommandById("cobalt-sync:pause"));
@@ -199,9 +202,9 @@ try {
         (name) => app.plugins.plugins["cobalt-sync"].files.disk.has(name),
         queuedName,
       )) &&
-      readdirSync(join(clients[0].home, "outbox")).filter((name) =>
-        name.endsWith(".json"),
-      ).length >= 4,
+      readdirSync(
+        join(clients[0].root, ".obsidian/plugins/cobalt-sync/state/outbox"),
+      ).filter((name) => name.endsWith(".json")).length >= 4,
   );
   await until(
     "unsent edit saved before closing Obsidian",
@@ -246,7 +249,9 @@ try {
       (await state(b)).includes("Offline"),
   );
   await add(a, " Restore after outage.");
-  server = docker ? await docker.start() : await startSyncServer({ ...options, port });
+  server = docker
+    ? await docker.start()
+    : await startSyncServer({ ...options, port });
   await until(
     "durable server restart and automatic reconnect",
     async () =>
@@ -650,7 +655,7 @@ try {
 
   // Filesystem equality alone missed a burst that dropped desktop index
   // notifications. Verify the actual vault index on all three devices.
-  const expectedPaths = [...scan(clients[0].root), note].sort();
+  const expectedPaths = scan(clients[0].root).sort();
   for (const [i, page] of [a, b, third].entries()) {
     await until(
       "profile " + (i + 1) + " indexed every restored file",

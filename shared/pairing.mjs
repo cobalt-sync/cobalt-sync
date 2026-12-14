@@ -23,8 +23,15 @@ import { validId } from "./wire.mjs";
 //              that key. The server alone cannot create a new proof.
 
 const B = Buffer;
-const b64url = (buf) => B.from(buf).toString("base64url");
-const fromB64url = (s) => B.from(s, "base64url");
+// The browser buffer package only exposes standard base64.
+export const b64url = (buf) =>
+  B.from(buf)
+    .toString("base64")
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+export const fromB64url = (s) =>
+  B.from(s.replaceAll("-", "+").replaceAll("_", "/"), "base64");
 const json = (v) => B.from(JSON.stringify(v), "utf8");
 
 export const roles = ["owner", "member"];

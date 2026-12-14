@@ -34,7 +34,7 @@ export class Session {
     this.second = 0;
   }
   start() {
-    this.send({ type: "challenge", nonce: this.nonce });
+    this.send({ type: "challenge", nonce: this.nonce, keyNames: true });
   }
   send(message) {
     this.raw(JSON.stringify(message));
@@ -116,6 +116,8 @@ export class Session {
           return this.send({ type: "receipt", id: frame.id, seq: stored.seq });
         });
       }
+      case "requester":
+      case "keyNames":
       case "recoveryPasskey":
       case "pairing":
       case "invite":
@@ -136,7 +138,11 @@ export class Session {
     const by = this.device;
     try {
       let extra = {};
-      if (message.type === "recoveryPasskey")
+      if (message.type === "requester")
+        extra = await this.vault.requester(by, message.id);
+      else if (message.type === "keyNames")
+        extra = await this.vault.keyNames(by);
+      else if (message.type === "recoveryPasskey")
         extra = await this.vault.recoveryPasskey(
           by,
           message.epoch,
@@ -145,7 +151,7 @@ export class Session {
       else if (message.type === "pairing")
         extra = await this.vault.pairing(by, message.id, message.packet);
       else if (message.type === "invite")
-        await this.vault.invite(by, message.invite);
+        await this.vault.invite(by, message.invite, message.offer);
       else if (message.type === "revoke")
         await this.vault.revoke(by, message.id);
       else if (message.type === "rotate")

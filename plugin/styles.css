@@ -177,6 +177,24 @@
   font-size: var(--font-ui-small);
   color: var(--text-muted);
 }
+.is-mobile .cobalt-sync-settings .setting-item-control:has(.cobalt-sync-dashboard-link) {
+  flex-direction: column;
+  align-items: stretch;
+}
+.cobalt-sync-settings .cobalt-sync-dashboard-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-height: var(--input-height, 44px);
+  padding: 0 12px;
+  border-radius: var(--button-radius, 8px);
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-medium);
+  text-decoration: none;
+}
 .cobalt-sync-settings .cobalt-sync-security {
   margin: 18px 0 6px;
   padding-top: 18px;
@@ -408,16 +426,16 @@
   }
 }
 
-/* Mobile sync chip. Quiet when all is well: a faint icon. Words appear only
-   while something is happening, and "Synced" shows once after a burst. */
+/* Keep the header width steady while typing. Only problems need a label. */
 .view-actions .cobalt-sync-chip,
 .cobalt-sync-chip {
   --chip: var(--text-muted);
   display: inline-flex;
   align-items: center;
   gap: 0;
-  height: 28px;
-  padding: 0 7px;
+  height: max(32px, var(--icon-size, 20px));
+  flex-shrink: 0;
+  padding: 0 6px;
   margin-inline-end: 4px;
   border: 0;
   border-radius: 999px;
@@ -435,8 +453,8 @@
 .cobalt-sync-chip-icon,
 .cobalt-sync-chip-icon svg {
   display: block;
-  width: 15px;
-  height: 15px;
+  width: max(24px, var(--icon-size, 24px));
+  height: max(24px, var(--icon-size, 24px));
   color: inherit;
   stroke: currentColor;
 }
@@ -460,14 +478,7 @@
   opacity: 1;
 }
 .cobalt-sync-chip[data-kind="ok"] {
-  --chip: var(--text-faint);
-}
-.cobalt-sync-chip[data-kind="ok"].is-labelled {
-  --chip: var(--color-green);
-  --chip-bg: rgba(var(--color-green-rgb), 0.1);
-}
-.cobalt-sync-chip[data-kind="busy"] {
-  --chip: var(--text-muted);
+  --chip: var(--icon-color, var(--text-normal));
 }
 .cobalt-sync-chip[data-kind="busy"] .cobalt-sync-chip-icon {
   animation: cobalt-sync-turn 1.4s linear infinite;
@@ -704,3 +715,10 @@ body .cobalt-sync-start h2,
 .cobalt-sync-restore button.cs-unlock-next,.cobalt-sync-restore button.cs-unlock-alt {width:100%;min-height:38px;height:auto;white-space:normal;padding:9px 12px;}
 .cobalt-sync-restore button.cs-unlock-alt {background:transparent;box-shadow:none;color:var(--text-muted);margin-top:4px;}
 .cobalt-sync-restore button.cs-unlock-alt:hover {color:var(--text-normal);background:var(--background-modifier-hover);}
+
+.cobalt-sync-print {
+  position: fixed;
+  width: 0;
+  height: 0;
+  border: 0;
+}

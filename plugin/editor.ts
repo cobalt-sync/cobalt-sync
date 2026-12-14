@@ -390,7 +390,7 @@ export class Room {
     return Decoration.set(ranges, true);
   }
   close() {
-    clearTimeout(this.timer);
+    window.clearTimeout(this.timer);
     this.stopped = true;
     this.doc.destroy();
   }
