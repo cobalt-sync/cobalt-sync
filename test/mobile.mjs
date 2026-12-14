@@ -341,7 +341,7 @@ try {
     const file = app.vault.getFileByPath("Phone/Groceries.md");
     window.deletingNote = app.fileManager.promptForDeletion(file);
   });
-  await b.locator(".modal button.mod-warning").click();
+  await b.locator(".modal").getByRole("button", { name: "Delete", exact: true }).click();
   assert.equal(await b.evaluate(() => window.deletingNote), true);
   await until(
     "a single phone deletion syncs without another confirmation",
@@ -350,6 +350,20 @@ try {
       !existsSync(join(mobile.root, "Phone/Groceries.md")) &&
       (await current(a)) &&
       (await current(b)),
+  );
+
+  // Exercise the real plugin adapter above the old per-file ceiling.
+  const animation = "Media/Animation.gif";
+  const large = randomBytes(10 * 1024 * 1024 + 69);
+  writeFileSync(join(desk.root, animation), large);
+  await until(
+    "large attachment reaches the phone intact",
+    async () =>
+      existsSync(join(mobile.root, animation)) &&
+      (await current(a)) &&
+      (await current(b)) &&
+      readFileSync(join(mobile.root, animation)).equals(large),
+    60000,
   );
 
   // Cold restart of the phone. Mobile state must reload from the vault.
@@ -382,7 +396,8 @@ try {
         desktop: await value(a),
       }),
     );
-  });
+  }, 60000);
+  assert(readFileSync(join(mobile.root, animation)).equals(large));
   const count = await b.evaluate(
     () => app.plugins.plugins["cobalt-sync"].files.history.count,
   );

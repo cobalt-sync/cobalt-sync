@@ -396,7 +396,7 @@ try {
     const file = app.vault.getFileByPath(path);
     window.deletingGuide = app.fileManager.promptForDeletion(file);
   }, guide);
-  await a.locator(".modal button.mod-warning").click();
+  await a.locator(".modal").getByRole("button", { name: "Delete", exact: true }).click();
   assert.equal(await a.evaluate(() => window.deletingGuide), true);
   await until(
     "Obsidian deletion replicated without a second confirmation",

@@ -81,7 +81,9 @@ export class SyncDetails extends Modal {
         (used === undefined ? "" : fileSize(used) + " · ") +
           "Includes history and pending uploads.",
       );
-      reviewButton.hidden = !issues.size;
+      if (!issues.size) reviewButton.remove();
+      else if (!reviewButton.parentElement)
+        actions.controlEl.appendChild(reviewButton);
       problems.empty();
       if (issues.size)
         new Setting(problems).setName("Needs attention").setHeading();
