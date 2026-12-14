@@ -15,7 +15,7 @@ import {
   recoveryHash,
   roles,
 } from "../../shared/pairing.mjs";
-import { validWrap } from "../../shared/recovery.mjs";
+import { passkeyName, validWrap } from "../../shared/recovery.mjs";
 import { verifyRotation } from "../../shared/rotation.mjs";
 import { ownerChecks } from "./owner-check.mjs";
 import { factors as makeFactors } from "./factors.mjs";
@@ -400,6 +400,9 @@ export async function openVault({ records, roster, guided = false }) {
         fail(403, "Only an owner device can add a recovery passkey.");
       if (epoch !== chain.length || !validWrap(record))
         fail(400, "Check the current recovery kit and try again.");
+      const name = passkeyName(record.name);
+      if (record.name !== undefined && !name)
+        fail(400, "Use a name with 1 to 40 characters.");
       const hash =
         record.lookup === undefined ? undefined : lookupHash(record.lookup);
       const keys = await recoveryKeys();
@@ -419,6 +422,7 @@ export async function openVault({ records, roster, guided = false }) {
           {
             credential: record.credential,
             box: record.box,
+            ...(name ? { name } : {}),
             ...(hash ? { lookupHash: hash } : {}),
             created: Date.now(),
           },

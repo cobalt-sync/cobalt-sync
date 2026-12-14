@@ -55,6 +55,9 @@ try {
           "cobalt-" + vault.space + ".localhost",
         );
         assert.equal(new URL(page.url()).hash, "");
+        const field = page.getByLabel("Passkey name");
+        if (options.canName) await field.fill("  Clé bleue  ");
+        else assert.equal(await field.count(), 0);
         await page.getByRole("button", { name: "Continue" }).click();
         if (unsupported) {
           await page.getByText(/doesn’t support recovery/).waitFor();
@@ -71,7 +74,8 @@ try {
     }
 
     const first = await authenticator(true);
-    const enrolled = await run({});
+    const enrolled = await run({ canName: true });
+    assert.equal(enrolled.name, "Clé bleue");
     const record = protectRoot(vault, enrolled.credential, enrolled.secret);
     const lookup = passkeyLookup(vault, enrolled.credential, enrolled.secret);
     enrolled.secret.fill(0);
@@ -94,6 +98,7 @@ try {
     await cdp.send("WebAuthn.removeVirtualAuthenticator", first);
     const second = await authenticator(true);
     const replacement = await run({});
+    assert.equal(replacement.name, undefined);
     assert.notEqual(replacement.credential, record.credential);
     assert.throws(() => unlockRoot(vault, record, replacement.secret));
     replacement.secret.fill(0);

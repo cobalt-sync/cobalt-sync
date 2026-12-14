@@ -325,8 +325,14 @@ try {
   await web.waitForSelector(".stats");
   console.log("PASS passkey signs in to the dashboard");
 
-  async function verifyOwner(title) {
+  async function verifyOwner(title, keyName) {
     const dialog = await find(a, ".modal.cobalt-sync-verify-owner");
+    if (keyName) {
+      const prompt = dialog.locator(".cobalt-sync-verify-owner");
+      await prompt.getByText("Approve recovery passkey").waitFor();
+      assert((await prompt.innerText()).includes(keyName));
+      assert((await prompt.innerText()).includes("existing sign-in passkey"));
+    }
     const link = dialog.locator(".cobalt-sync-verify-owner a");
     const url = await link.getAttribute("href");
     assert(url.startsWith(base + "/verify#"));
@@ -1202,7 +1208,7 @@ try {
   await kit.getByRole("button", { name: "Download kit" }).click();
   const fileText = await a.evaluate(() => window.kitDownload);
   assert(fileText?.includes(updatedKey) && fileText.includes(base));
-  async function passkeyFromObsidian(page, button) {
+  async function passkeyFromObsidian(page, button, keyName) {
     await page.evaluate(() => {
       window.localRecoveryUrl = null;
       const old = window.open;
@@ -1221,6 +1227,9 @@ try {
     const cancel = page.getByRole("button", { name: "Cancel", exact: true });
     await cancel.waitFor();
     await web.goto(url);
+    const field = web.getByLabel("Passkey name");
+    if (keyName) await field.fill(keyName);
+    else assert.equal(await field.count(), 0);
     const proceed = web.getByRole("button", { name: "Continue" });
     const initial = await proceed.evaluate(
       (el) => getComputedStyle(el).backgroundColor,
@@ -1297,8 +1306,9 @@ try {
     console.log(
       "PASS recovery setup can be cancelled and retried with visible hover feedback",
     );
-    await passkeyFromObsidian(security, addKey);
-    await verifyOwner("Add a recovery passkey");
+    const keyName = "Blue YubiKey";
+    await passkeyFromObsidian(security, addKey, keyName);
+    await verifyOwner("Add a recovery passkey", keyName);
     await security
       .getByText(/Recovery passkey saved and verified/)
       .waitFor({ timeout: 10000 });
@@ -1306,7 +1316,7 @@ try {
       .locator(".setting-item")
       .filter({ hasText: "Recovery passkeys" })
       .locator(".cobalt-sync-key-names")
-      .filter({ hasText: /Recovery passkey .+/ })
+      .filter({ hasText: keyName })
       .waitFor({ timeout: 5000 });
     await plugin(a, (t) => t.app.setting.close());
     console.log(

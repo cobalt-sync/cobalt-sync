@@ -7,7 +7,10 @@ import type { Reply } from "./channel";
 // over its authenticated connection, even after mobile suspends the socket.
 export async function protectedRequest(
   host: CobaltSync,
-  message: Record<string, unknown> & { type: string },
+  message: Record<string, unknown> & {
+    type: string;
+    record?: { name?: string };
+  },
   target: string,
   signal: AbortSignal,
 ): Promise<Reply> {
@@ -47,7 +50,8 @@ export async function protectedRequest(
         token,
         signal,
         resolve,
-        message.type === "kit",
+        message.type,
+        message.record?.name,
       ).open();
     });
     if (problem || cancelled()) {
@@ -67,19 +71,27 @@ class VerifyOwner extends Modal {
     private token: string,
     private signal: AbortSignal,
     private finish: (problem: string) => void,
-    private foreground: boolean,
+    private action: string,
+    private keyName?: string,
   ) {
     super(host.app);
   }
 
   onOpen() {
     this.modalEl.addClass("cobalt-sync-ui", "cobalt-sync-verify-owner");
-    this.titleEl.setText("Confirm it’s you");
+    const enrolling = this.action === "recoveryPasskey";
+    this.titleEl.setText(
+      enrolling ? "Approve recovery passkey" : "Confirm it’s you",
+    );
     const url = new URL("/verify", this.host.c.server);
     url.hash = this.token;
     const el = this.contentEl;
     el.createEl("p", {
-      text: "Use your sign-in passkey or authenticator code, then return to Obsidian. This request expires in two minutes.",
+      text: enrolling
+        ? "Your new passkey works. Use your existing sign-in passkey or authenticator code to approve adding " +
+          (this.keyName ? "“" + this.keyName + "”" : "it") +
+          " to this vault within two minutes."
+        : "Use your sign-in passkey or authenticator code, then return to Obsidian. This request expires in two minutes.",
     });
     const link = el.createEl("a", {
       cls: "cobalt-sync-dashboard-link",
@@ -112,7 +124,7 @@ class VerifyOwner extends Modal {
         result.ok &&
         result.verified &&
         !el.ownerDocument.hidden &&
-        (!this.foreground || el.ownerDocument.hasFocus())
+        (this.action !== "kit" || el.ownerDocument.hasFocus())
       )
         return done("");
       if (!result.ok && !result.retryable)

@@ -98,6 +98,13 @@ export function credentialOK(id) {
     b64url(fromB64url(id)) === id
   );
 }
+export function passkeyName(value) {
+  if (typeof value !== "string") return;
+  const name = value.trim();
+  if (name && name.length <= 40 && !/[\p{Cc}\p{Bidi_Control}]/u.test(name))
+    return name;
+}
+
 export function validWrap(record) {
   return (
     credentialOK(record?.credential) &&

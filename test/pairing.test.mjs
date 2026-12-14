@@ -954,7 +954,15 @@ test("only enrolled recovery credentials unlock this vault on this server and ro
     assert.equal((await add({ ...record, lookup: invalid })).ok, false);
     assert.equal((await find(invalid)).status, 400);
   }
-  assert.equal((await add({ ...record, lookup })).directRecovery, true);
+  for (const name of ["", " ", null, {}, "a".repeat(41), "a\nb", "a\u202eb"])
+    assert.equal((await add({ ...record, lookup, name })).ok, false);
+  assert.equal(
+    (await add({ ...record, lookup, name: "  Blue YubiKey  " })).directRecovery,
+    true,
+  );
+  assert.deepEqual((await maya.request({ type: "keyNames" })).recovery, [
+    "Blue YubiKey",
+  ]);
   assert.equal(
     (
       await add({
@@ -1046,6 +1054,10 @@ test("an older recovery passkey still works through a ticket but cannot be disco
   const record = protectRoot(s.owner, credential, secret);
   const saved = await s.r.vault.recoveryPasskey(s.owner.device, 0, record);
   assert.equal(saved.directRecovery, false);
+  assert.match(
+    (await s.r.vault.keyNames(s.owner.device)).recovery[0],
+    /^Recovery passkey [a-f0-9]{6}$/,
+  );
   const lookup = passkeyLookup(s.owner, credential, secret);
   assert.equal((await s.http("/v1/vault", { lookup })).status, 404);
   const { ticket } = await dashboardCode(s);
@@ -1351,6 +1363,47 @@ test("owner lock: one authenticator proof authorizes exactly one kit reveal on t
       .status,
     403,
   );
+});
+
+test("owner verification binds the name to the recovery passkey", async (t) => {
+  const s = await setup(t);
+  const c = await connect(s.base, s.owner);
+  t.after(() => c.ws.close());
+  const secret = await withTotp(s);
+  const record = {
+    ...protectRoot(
+      s.owner,
+      Buffer.from(id()).toString("base64url"),
+      Buffer.alloc(32, 8),
+    ),
+    name: "Office key",
+  };
+  const { token } = await c.request({
+    type: "ownerCheck",
+    action: "recoveryPasskey",
+    epoch: 0,
+    target: sha256Hex(JSON.stringify(record)),
+  });
+  const verified = await s.http(
+    "/v1/owner/verify",
+    { token, code: totpCode(secret, now30()) },
+    ownerHeaders,
+  );
+  assert.equal(verified.status, 200);
+  const add = {
+    type: "recoveryPasskey",
+    epoch: 0,
+    verification: token,
+    record,
+  };
+  assert.equal(
+    (await c.request({ ...add, record: { ...record, name: "Spare" } })).ok,
+    false,
+  );
+  assert.equal((await c.request(add)).ok, true);
+  assert.deepEqual((await c.request({ type: "keyNames" })).recovery, [
+    "Office key",
+  ]);
 });
 
 test("owner lock: raw device commands cannot bypass a configured factor", async (t) => {

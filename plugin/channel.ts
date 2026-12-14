@@ -74,6 +74,7 @@ type Incoming =
       type: "challenge";
       nonce: string;
       keyNames?: boolean;
+      recoveryPasskeyNames?: boolean;
       ownerCheck?: boolean;
     }
   | {
@@ -160,6 +161,7 @@ export class Channel {
   private ref = 0;
   private replies = new Map<number, (r: Reply) => void>();
   supportsKeyNames = false;
+  supportsRecoveryPasskeyNames = false;
   supportsOwnerCheck = false;
   rotating = false;
   online = false;
@@ -332,6 +334,7 @@ export class Channel {
           if (m.type !== "challenge" || !validId(m.nonce)) throw Error();
           challenged = true;
           this.supportsKeyNames = m.keyNames === true;
+          this.supportsRecoveryPasskeyNames = m.recoveryPasskeyNames === true;
           this.supportsOwnerCheck = m.ownerCheck === true;
           this.send({
             type: "login",

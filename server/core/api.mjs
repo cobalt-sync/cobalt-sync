@@ -1,4 +1,4 @@
-import { recoveryLink } from "../../shared/recovery.mjs";
+import { passkeyName, recoveryLink } from "../../shared/recovery.mjs";
 import { validId } from "../../shared/wire.mjs";
 import { sha256Hex } from "../../shared/crypto.mjs";
 import { productName } from "../../shared/product.mjs";
@@ -395,8 +395,8 @@ export function api({
           "security:" +
           sha256Hex(cookieToken(request), JSON.stringify([path, id ?? null]));
         const keyName = () => {
-          const name = typeof data.name === "string" ? data.name.trim() : "";
-          if (!name || name.length > 40)
+          const name = passkeyName(data.name);
+          if (!name)
             throw new VaultError(400, "Use a name with 1 to 40 characters.");
           return name;
         };

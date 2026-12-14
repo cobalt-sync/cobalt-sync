@@ -216,7 +216,7 @@ function dashboardSetting(el: HTMLElement, host: CobaltSync) {
     (m) => m.device === host.c.device && m.role === "owner",
   );
   const description = owner
-    ? "Manage devices and passkeys."
+    ? "Manage devices and rename or remove passkeys."
     : "View connected devices.";
   const setting = new Setting(el).setName("Dashboard").setDesc(description);
   setting.descEl.setAttribute("aria-live", "polite");

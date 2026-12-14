@@ -302,7 +302,8 @@ async function enroll(
     )
       throw Error("Your vault changed. Open the latest recovery kit.");
   };
-  const { credential, secret } = await localPasskey({
+  const { credential, secret, name } = await localPasskey({
+    canName: host.channel.supportsRecoveryPasskeyNames,
     space,
     epoch,
     open,
@@ -313,7 +314,7 @@ async function enroll(
     const source = { space, server, epoch };
     const lookup = passkeyLookup(source, credential, secret);
     const record = protectRoot({ ...source, ownerRoot }, credential, secret);
-    const savedRecord = { ...record, lookup };
+    const savedRecord = { ...record, lookup, ...(name ? { name } : {}) };
     const result = await protectedRequest(
       host,
       { type: "recoveryPasskey", epoch, record: savedRecord },

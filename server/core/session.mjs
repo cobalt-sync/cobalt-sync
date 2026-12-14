@@ -38,6 +38,7 @@ export class Session {
       type: "challenge",
       nonce: this.nonce,
       keyNames: true,
+      recoveryPasskeyNames: true,
       ownerCheck: true,
     });
   }
