@@ -195,6 +195,7 @@ async function approveDevice(s, made, code) {
 test("invites: a new device joins with the same vault key and its own device key", async (t) => {
   const s = await setup(t);
   const maya = await connect(s.base, s.owner);
+  await withTotp(s);
   const made = invite(s.owner, { kind: "device" });
   assert.deepEqual(
     await maya.request({ type: "invite", invite: made.record }),
@@ -239,9 +240,8 @@ test("invites: a new device joins with the same vault key and its own device key
 
 test("invites: the link secret never reaches the server; wrong proofs learn nothing", async (t) => {
   const s = await setup(t);
-  const maya = await connect(s.base, s.owner);
   const made = invite(s.owner, { kind: "person", name: "Leo Park" });
-  await maya.request({ type: "invite", invite: made.record });
+  await s.r.vault.invite(s.owner.device, made.record);
   const secret = made.link.split("invite=")[1].split(".")[1];
   const stored =
     JSON.stringify(await s.r.vault.invites()) + JSON.stringify(made.record);
@@ -252,7 +252,6 @@ test("invites: the link secret never reaches the server; wrong proofs learn noth
   });
   assert.equal(r.status, 404);
   assert.equal(r.json.bundle, undefined);
-  maya.ws.close();
 });
 
 test("members: the server cannot add a device that other devices trust", async (t) => {
@@ -279,23 +278,36 @@ test("members: the server cannot add a device that other devices trust", async (
 test("removal: a removed device is disconnected and cannot sign in again", async (t) => {
   const s = await setup(t);
   const maya = await connect(s.base, s.owner);
+  const secret = await withTotp(s);
   const made = invite(s.owner, { kind: "device" });
-  await maya.request({ type: "invite", invite: made.record });
+  assert((await maya.request({ type: "invite", invite: made.record })).ok);
   const phone = await join(await approveDevice(s, made), {
     label: "iPhone",
     http: s.http,
   });
   const p = await connect(s.base, phone);
-  assert.equal(
-    (await maya.request({ type: "remove", device: phone.device })).ok,
-    true,
-  );
+  const remove = async (device, epoch) => {
+    const { token } = await maya.request({
+      type: "ownerCheck",
+      action: "remove",
+      target: device,
+      epoch,
+    });
+    const check = await s.http(
+      "/v1/owner/verify",
+      { token, code: totpCode(secret, now30() + epoch) },
+      ownerHeaders,
+    );
+    assert.equal(check.status, 200);
+    return maya.request({ type: "remove", device, verification: token });
+  };
+  assert((await remove(phone.device, 0)).ok);
   assert.equal(await p.closed, 4003);
   await assert.rejects(connect(s.base, phone), /Sign-in refused: 1008/);
   const rotation = createRotation(s.owner, s.r.vault.roster(), phone.device);
   assert((await maya.request({ type: "rotate", rotation })).ok);
   // The last owner cannot remove themselves by accident.
-  const last = await maya.request({ type: "remove", device: s.owner.device });
+  const last = await remove(s.owner.device, 1);
   assert.equal(last.ok, false);
   assert.match(last.error, /last owner/);
   maya.ws.close();
@@ -501,9 +513,8 @@ test("person invites still need the configured factor and cannot be presented as
 
 test("approval: five wrong codes end the invite", async (t) => {
   const s = await setup(t);
-  const maya = await connect(s.base, s.owner);
   const made = invite(s.owner, { kind: "person" });
-  await maya.request({ type: "invite", invite: made.record });
+  await s.r.vault.invite(s.owner.device, made.record);
   await withTotp(s);
   for (let i = 0; i < 4; i++)
     await assert.rejects(
@@ -518,7 +529,6 @@ test("approval: five wrong codes end the invite", async (t) => {
     join(made.link, { label: "x", http: s.http }),
     /used or expired/,
   );
-  maya.ws.close();
 });
 
 test("dashboard: with an authenticator on, a link from Obsidian also needs a code", async (t) => {
@@ -683,9 +693,9 @@ test("the dashboard cannot replace sign-in methods with a session cookie alone",
   assert.equal(
     (await post("totp/remove", { proof: { code: totpCode(key, now30()) } }))
       .status,
-    200,
+    409,
   );
-  assert.equal(await v.factors.enabled(), false);
+  assert.equal(await v.factors.enabled(), true);
 });
 
 test("dashboard removal requires fresh one-use proof and blocks the last owner", async (t) => {
@@ -818,6 +828,37 @@ test("PQ2 rejects classical keys, malformed ML-KEM keys and noncanonical signatu
   assert.notDeepEqual(pq.decapsulate(other.privateKey, cipherText), shared);
   cipherText[0] ^= 1;
   assert.notDeepEqual(pq.decapsulate(pair.privateKey, cipherText), shared);
+});
+
+test("a member cannot approve an extra device with its own credentials", async (t) => {
+  const s = await setup(t);
+  const member = await addDevice(s, "Member", "person");
+  await withTotp(s);
+  const c = await connect(s.base, member);
+  t.after(() => c.ws.close());
+  const made = invite(member, { kind: "device", role: "member" });
+  const reply = await c.request({ type: "invite", invite: made.record });
+  assert.equal(reply.ok, false);
+  assert.match(reply.error, /vault owner/);
+  assert.equal(
+    (
+      await c.request({
+        type: "ownerCheck",
+        action: "pairing",
+        target: made.record.id,
+        epoch: 0,
+      })
+    ).ok,
+    false,
+  );
+  const result = await c.request({
+    type: "pairing",
+    id: made.record.id,
+    packet: {},
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /owner device/);
+  assert.equal((await s.r.vault.invites()).length, 0);
 });
 
 test("members can read and rotate forward but never receive an owner recovery root", async (t) => {
@@ -964,9 +1005,8 @@ test("only enrolled recovery credentials unlock this vault on this server and ro
     credential = Buffer.from(id()).toString("base64url");
   const record = protectRoot(s.owner, credential, secret);
   assert(!JSON.stringify(record).includes(s.owner.ownerRoot));
-  const add = (record) =>
-    maya.request({ type: "recoveryPasskey", record, epoch: 0 });
-  assert.equal((await add({ ...record, box: "bad" })).ok, false);
+  const add = (record) => s.r.vault.recoveryPasskey(s.owner.device, 0, record);
+  await assert.rejects(add({ ...record, box: "bad" }), /current recovery kit/);
   const lookup = passkeyLookup(s.owner, credential, secret);
   const find = (lookup) => s.http("/v1/vault", { lookup });
   assert.equal(
@@ -974,11 +1014,11 @@ test("only enrolled recovery credentials unlock this vault on this server and ro
     true,
   );
   for (const invalid of ["", null, [], "A".repeat(64), "a".repeat(63)]) {
-    assert.equal((await add({ ...record, lookup: invalid })).ok, false);
+    await assert.rejects(add({ ...record, lookup: invalid }));
     assert.equal((await find(invalid)).status, 400);
   }
   for (const name of ["", " ", null, {}, "a".repeat(41), "a\nb", "a\u202eb"])
-    assert.equal((await add({ ...record, lookup, name })).ok, false);
+    await assert.rejects(add({ ...record, lookup, name }), /name/);
   assert.equal(
     (await add({ ...record, lookup, name: "  Blue YubiKey  " })).directRecovery,
     true,
@@ -986,15 +1026,13 @@ test("only enrolled recovery credentials unlock this vault on this server and ro
   assert.deepEqual((await maya.request({ type: "keyNames" })).recovery, [
     "Blue YubiKey",
   ]);
-  assert.equal(
-    (
-      await add({
-        ...record,
-        credential: Buffer.from(id()).toString("base64url"),
-        lookup,
-      })
-    ).ok,
-    false,
+  await assert.rejects(
+    add({
+      ...record,
+      credential: Buffer.from(id()).toString("base64url"),
+      lookup,
+    }),
+    /already enrolled/,
   );
   const found = await find(lookup);
   assert.equal(found.status, 200);
@@ -1017,7 +1055,7 @@ test("only enrolled recovery credentials unlock this vault on this server and ro
   );
   assert.equal((await s.http("/v1/recover", { auth: lookup })).status, 403);
   assert.equal(s.r.vault.roster().length, 1);
-  assert.equal((await add(record)).ok, false);
+  await assert.rejects(add(record));
   assert.equal((await s.http("/v1/vault", {})).json.wraps, undefined);
   const source = await dashboardCode(s);
   const info = (await s.http("/v1/vault", { ticket: source.ticket })).json;
@@ -1060,7 +1098,7 @@ test("only enrolled recovery credentials unlock this vault on this server and ro
     (await s.http("/v1/vault", { ticket: stale.ticket })).status,
     410,
   );
-  assert.equal((await add(record)).ok, false);
+  await assert.rejects(add(record), /current recovery kit/);
   assert.equal((await find(lookup)).status, 404);
   const next = await dashboardCode(s);
   assert.deepEqual(
@@ -1348,7 +1386,8 @@ test("owner lock: one authenticator proof authorizes exactly one kit reveal on t
   });
   const begin = { type: "ownerCheck", action: "kit", target: "", epoch: 0 };
   const kit = { type: "kit", epoch: 0 };
-  assert.equal((await client.request(begin)).unprotected, true);
+  assert.equal((await client.request(begin)).ok, false);
+  assert.equal((await client.request(kit)).ok, false);
   const secret = await withTotp(s);
   const { token } = await client.request(begin);
   assert(token);
@@ -1429,6 +1468,77 @@ test("owner verification binds the name to the recovery passkey", async (t) => {
   ]);
 });
 
+test("an unlocked owner cannot enroll a first sign-in method or approve a device without one", async (t) => {
+  const s = await setup(t);
+  const v = s.r.vault;
+  const c = await connect(s.base, s.owner);
+  t.after(() => c.ws.close());
+  const session = async (device) => {
+    const token = await v.loginLink(device);
+    const auth = await s.http("/v1/session", { token });
+    const cookie = auth.res.headers.get("set-cookie").split(";")[0];
+    return (path, body = {}) =>
+      s.http("/v1/admin/" + path, body, { cookie, ...ownerHeaders });
+  };
+  const dashboard = await session(s.owner.device);
+  for (const path of [
+    "passkey/options",
+    "passkey/add",
+    "totp/start",
+    "totp/confirm",
+  ])
+    assert.equal((await dashboard(path)).status, 403);
+
+  const made = invite(s.owner, { kind: "device" });
+  const inviteMessage = { type: "invite", invite: made.record };
+  assert.equal((await c.request(inviteMessage)).ok, false);
+  const begin = {
+    type: "ownerCheck",
+    action: "pairing",
+    target: made.record.id,
+    epoch: 0,
+  };
+  const blocked = await c.request(begin);
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /sign-in passkey/);
+  assert.equal(blocked.token, undefined);
+
+  const operator = await session("operator");
+  const { secret } = (await operator("totp/start")).json;
+  const confirm = { code: totpCode(secret, now30() - 1) };
+  assert.equal((await dashboard("totp/confirm", confirm)).status, 403);
+  assert.equal((await operator("totp/confirm", confirm)).status, 200);
+  assert((await c.request(inviteMessage)).ok);
+  const link = parseLink(made.link);
+  await preview(link, s.http);
+  const { scan } = await c.request({ type: "pairing", id: link.id });
+  const approve = {
+    type: "pairing",
+    id: link.id,
+    packet: approveScan(s.owner, made, scan),
+  };
+  assert.equal((await c.request(approve)).ok, false);
+  const { token } = await c.request(begin);
+  assert.equal(
+    (
+      await s.http(
+        "/v1/owner/verify",
+        { token, code: totpCode(secret, now30()) },
+        ownerHeaders,
+      )
+    ).status,
+    200,
+  );
+  await v.factors.reset();
+  assert.equal(
+    (await c.request({ ...approve, verification: token })).ok,
+    false,
+  );
+  assert.equal((await c.request(approve)).ok, false);
+  assert((await preview(link, s.http)).waiting);
+  assert.equal(v.roster().length, 1);
+});
+
 test("owner lock: raw device commands cannot bypass a configured factor", async (t) => {
   const s = await setup(t),
     v = s.r.vault;
@@ -1461,6 +1571,24 @@ test("owner lock: raw device commands cannot bypass a configured factor", async 
     const reply = await c.request(message);
     assert.equal(reply.ok, false);
     assert.match(reply.error, /Verification/);
+  }
+  await v.factors.reset();
+  for (const action of [
+    "kit",
+    "invite",
+    "remove",
+    "replaceKit",
+    "pairing",
+    "recoveryPasskey",
+  ]) {
+    const denied = await c.request({
+      type: "ownerCheck",
+      action,
+      target: "",
+      epoch: 0,
+    });
+    assert.equal(denied.ok, false);
+    assert.match(denied.error, /sign-in passkey/);
   }
   assert.equal(v.epoch, 0);
   assert(v.key(phone.device));

@@ -7,7 +7,7 @@
 //   the recovery key → a removed device stops.
 // Synthetic vaults only; no lab keys are used.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import {
@@ -302,7 +302,19 @@ try {
   assert(desktopLink.startsWith(base + "/dashboard#"));
   await plugin(a, (t) => t.app.setting.close());
   await web.goto(desktopLink);
-  await web.waitForSelector(".row .who");
+  await web.getByRole("heading", { name: "Set up sign-in" }).waitFor();
+  assert.equal(await web.getByText("Add sign-in passkey").count(), 0);
+  const operator = execFileSync(process.execPath, ["server/cli.mjs", "login"], {
+    env: {
+      ...process.env,
+      DATA_DIR: data,
+      PUBLIC_URL: base,
+      PORT: String(port),
+    },
+    encoding: "utf8",
+  });
+  await web.goto("about:blank");
+  await web.goto(operator.match(/http:\/\/localhost:\d+\/dashboard#\S+/)[0]);
   await web
     .getByRole("button", { name: "Add sign-in passkey", exact: true })
     .click();

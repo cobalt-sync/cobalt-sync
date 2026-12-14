@@ -140,6 +140,11 @@ export function api({
     return JSON.parse(text);
   }
 
+  async function authenticatorSetup(f, request) {
+    const { secret, uri } = await f.totpStart(new URL(base(request)).host);
+    return json(200, { secret, uri, qr: renderSVG(uri, { border: 1 }) });
+  }
+
   async function route(request, client, setupOwner) {
     const url = new URL(request.url);
     const { pathname } = url;
@@ -181,7 +186,8 @@ export function api({
       if (!vault.fixed && !vault.claimed) {
         if (!guided) return html(pages.setupForm());
         if (!setupOwner) return html(pages.setupRestricted(), 403);
-        return html(pages.setupWelcome(await vault.factors.enabled()));
+        const { passkeys, totp } = await vault.factors.summary();
+        return html(pages.setupWelcome(passkeys.length > 0, totp));
       }
       if (url.searchParams.has("connect"))
         return html(
@@ -193,7 +199,7 @@ export function api({
       method === "POST" &&
       (pathname === "/v1/setup/options" ||
         pathname === "/v1/setup/finish" ||
-        pathname === "/v1/setup/without-passkey")
+        pathname === "/v1/setup/totp/start")
     ) {
       limited();
       if (
@@ -206,23 +212,23 @@ export function api({
           403,
           "Open this server with the configured Tailscale account.",
         );
-      const { response, enroll } = await body(request);
+      const { response, enroll, code: otp } = await body(request);
       // Enrollment, QR renewal and a first-device claim must never race.
       return vault.serialize(async () => {
         const f = vault.factors;
-        const skip = pathname === "/v1/setup/without-passkey";
         const canEnroll = !(await f.enabled());
-        if (
-          vault.fixed ||
-          vault.claimed ||
-          (skip ? !canEnroll : enroll !== canEnroll)
-        )
+        if (vault.fixed || vault.claimed || enroll !== canEnroll)
           throw new VaultError(
             409,
             "Setup changed. Refresh this page to continue.",
           );
         const place = passkeyPlace(request);
         const purpose = "first-device";
+        if (pathname === "/v1/setup/totp/start") {
+          if (!canEnroll)
+            throw new VaultError(409, "You already have a sign-in method.");
+          return authenticatorSetup(f, request);
+        }
         if (pathname === "/v1/setup/options")
           return json(
             200,
@@ -234,19 +240,22 @@ export function api({
                 })
               : await f.signInOptions({ ...place, purpose }),
           );
-        if (!skip) {
-          if (enroll)
-            await f.register({
-              ...place,
-              response,
-              name: "Owner passkey",
-              first: true,
-            });
-          else await f.signIn({ ...place, response, purpose });
-        }
-        const { code, expires } = await vault.firstDeviceCode({
-          passkeyRequired: !skip,
-        });
+        if (otp !== undefined) {
+          if (enroll) await f.totpConfirm(otp);
+          else if (!(await f.totpUse(otp)))
+            throw new VaultError(
+              403,
+              "Enter a fresh code from your authenticator app.",
+            );
+        } else if (enroll) {
+          await f.register({
+            ...place,
+            response,
+            name: "Owner passkey",
+            first: true,
+          });
+        } else await f.signIn({ ...place, response, purpose });
+        const { code, expires } = await vault.firstDeviceCode();
         const link = setupLink(publicUrl, code);
         return json(200, { link, qr: renderSVG(link, { border: 1 }), expires });
       });
@@ -427,13 +436,25 @@ export function api({
             throw new VaultError(400, "Use a name with 1 to 40 characters.");
           return name;
         };
+        // An unlocked device can request a dashboard link. It must not be
+        // able to nominate its own first verification method.
+        const requireEnrollmentAccess = async () => {
+          owners();
+          const enabled = await f.enabled();
+          if (!enabled && me.device !== "operator")
+            throw new VaultError(
+              403,
+              "Use a one-time sign-in link from the server to set up your first sign-in method.",
+            );
+          return enabled;
+        };
         const changeSecurity = async (run) => {
           owners();
           limited();
           await vault.serialize(async () => {
             if (!(await session(request))?.owner)
               throw new VaultError(403, "Sign in again");
-            const enabled = await f.enabled();
+            const enabled = await requireEnrollmentAccess();
             if (!enabled && pathname.startsWith("/v1/admin/recovery-passkey/"))
               throw new VaultError(
                 403,
@@ -520,7 +541,7 @@ export function api({
             await vault.revoke(me.device, data.id);
             break;
           case "/v1/admin/passkey/options":
-            owners();
+            await requireEnrollmentAccess();
             return json(
               200,
               await f.registerOptions({
@@ -551,15 +572,9 @@ export function api({
           case "/v1/admin/passkey/remove":
             await changeSecurity(() => f.passkeyRemove(data.id));
             break;
-          case "/v1/admin/totp/start": {
-            owners();
-            const t = await f.totpStart(new URL(base(request)).host);
-            return json(200, {
-              secret: t.secret,
-              uri: t.uri,
-              qr: renderSVG(t.uri, { border: 1 }),
-            });
-          }
+          case "/v1/admin/totp/start":
+            await requireEnrollmentAccess();
+            return authenticatorSetup(f, request);
           case "/v1/admin/totp/confirm":
             await changeSecurity(() => f.totpConfirm(data.code));
             break;

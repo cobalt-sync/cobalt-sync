@@ -380,15 +380,12 @@ export class InviteModal extends Modal {
                     id: made.record.id,
                     packet,
                   };
-                  const approved =
-                    role === "owner"
-                      ? await protectedRequest(
-                          this.host,
-                          approval,
-                          made.record.id,
-                          this.verification.signal,
-                        )
-                      : await this.host.channel.request(approval);
+                  const approved = await protectedRequest(
+                    this.host,
+                    approval,
+                    made.record.id,
+                    this.verification.signal,
+                  );
                   if (!approved.ok)
                     throw Error(approved.error || "Create a new QR code.");
                   this.activeId = "";
@@ -513,6 +510,12 @@ export function deviceList(el: HTMLElement, host: CobaltSync) {
           .onClick(() => new RemoveDevice(host, m).open()),
       );
   }
+  if (!owner) {
+    new Setting(el).setDesc(
+      "To connect another device, ask the vault owner for a new invitation.",
+    );
+    return;
+  }
   const actions = new Setting(el);
   if (!host.request)
     actions.addButton((b) =>
@@ -521,10 +524,7 @@ export function deviceList(el: HTMLElement, host: CobaltSync) {
         .setButtonText("Add a device")
         .onClick(() => host.openInvite("device")),
     );
-  if (owner)
-    actions.addButton((b) =>
-      b
-        .setButtonText("Invite someone")
-        .onClick(() => host.openInvite("person")),
-    );
+  actions.addButton((b) =>
+    b.setButtonText("Invite someone").onClick(() => host.openInvite("person")),
+  );
 }

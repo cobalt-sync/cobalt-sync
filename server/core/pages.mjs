@@ -41,7 +41,8 @@ export function setupRestricted() {
   );
 }
 
-export function setupWelcome(resume) {
+export function setupWelcome(passkey, totp) {
+  const resume = passkey || totp;
   return layout(
     "Set up",
     `<section id="welcome" aria-live="polite">
@@ -53,12 +54,15 @@ export function setupWelcome(resume) {
   <div id="owner" ${resume ? "" : "hidden"}>
     <p class="fine" id="step">Step 1 of 2</p>
     <h1 tabindex="-1" id="owner-title">Secure your server</h1>
-    <p class="lede" id="hint">Open the dashboard and confirm sensitive actions. This won’t unlock your notes.</p>
+    <p class="lede" id="hint">Choose how you’ll verify it’s you when adding devices or managing recovery.</p>
     <button type="button" id="proceed" data-resume="${resume}">Create sign-in passkey</button>
-    <div id="alternative" ${resume ? "hidden" : ""}>
-      <button type="button" class="link" id="skip">Continue without a passkey</button>
-      <p class="fine">Until you add a sign-in method, anyone using an unlocked owner device can view your recovery kit and approve devices.</p>
-    </div>
+    <button type="button" class="link" id="use-app" ${resume ? "hidden" : ""}>Use an authenticator app</button>
+    <form id="setup-app" ${totp ? "" : "hidden"}>
+      <div id="setup-secret"></div>
+      <label for="setup-otp">Authenticator code</label>
+      <input id="setup-otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required>
+      <button type="submit">Continue</button>
+    </form>
     <p role="alert" id="problem" class="error"></p>
   </div>
   <div id="connect" hidden>
@@ -200,9 +204,10 @@ button:disabled{opacity:.58;cursor:wait}
 .key-actions{display:flex;gap:10px;align-items:center}.row .key-actions button{margin:0;padding:8px 12px;font-size:14px}.key-actions .quiet{background:var(--card)}
 button.link{background:none;color:var(--accent);padding:0;margin:0;font-weight:600}
 button.secondary{background:var(--card);color:var(--fg);border:1px solid var(--line)}
-#alternative{border-top:1px solid var(--line);margin-top:24px;padding-top:20px}
-#alternative .fine{margin-top:6px}
-#alternative .link{min-height:36px;text-align:left}
+#welcome #use-app{display:block;margin-top:12px;min-height:40px}
+#setup-app label{display:block;margin-top:16px}
+#setup-otp{width:100%;letter-spacing:.14em}
+#setup-app button{width:100%;margin-top:12px}
 #welcome{max-width:490px}#welcome h1:focus{outline:none}#welcome .lede{margin-bottom:12px}
 #welcome details{margin:16px 0;overflow-wrap:anywhere}#welcome summary{cursor:pointer;color:var(--accent);font-weight:600}
 #welcome .qr{margin:22px 0 0}#welcome .actions{margin:0}#welcome .actions>*{text-align:center}
@@ -248,15 +253,22 @@ async function usePasskey(path="/v1/auth/passkey/options",body={}) {
 }
 function setupPage() {
   const button = $("#proceed");
-  const skip = $("#skip");
+  const app = $("#setup-app");
+  const useApp = $("#use-app");
+  const otp = $("#setup-otp");
+  const secret = $("#setup-secret");
+  const problem = $("#problem");
   let enroll = button.dataset.resume !== "true";
   function resume() {
     enroll = false;
-    $("#alternative").hidden = true;
+    useApp.hidden = true;
+    button.hidden = !app.hidden;
+    secret.replaceChildren();
+    otp.value = "";
     $("#step").textContent = "Step 2 of 2";
     $("#owner-title").textContent = "Finish connecting your first device";
     $("#hint").textContent =
-      "Use your sign-in passkey to get a new code. This replaces the previous code.";
+      app.hidden ? "Use your sign-in passkey to get a new code." : "Enter a fresh code from your authenticator app.";
     button.textContent = "Get a new code";
   }
   if (!enroll) resume();
@@ -265,42 +277,66 @@ function setupPage() {
     $("#owner").hidden = false;
     $("#owner-title").focus();
   };
-  if (!passkeys()) {
+  if (!passkeys() && app.hidden) {
     button.disabled = true;
-    $("#problem").textContent = enroll
-      ? "This browser can’t create passkeys. You can add one later."
+    problem.textContent = enroll
+      ? "This browser can’t create passkeys. Use an authenticator app instead."
       : "Open this page in a browser that supports passkeys.";
   }
   button.onclick = () => proceed(false);
-  skip.onclick = () => proceed(true);
-  async function proceed(withoutPasskey) {
-    button.disabled = skip.disabled = true;
-    $("#problem").textContent = "";
+  useApp.onclick = async () => {
+    if (!app.hidden) {
+      app.hidden = true;
+      button.hidden = false;
+      useApp.textContent = "Use an authenticator app";
+      secret.replaceChildren();
+      otp.value = problem.textContent = "";
+      return;
+    }
+    button.disabled = useApp.disabled = true;
+    problem.textContent = "";
     try {
-      if (withoutPasskey) {
-        const code = await api("/v1/setup/without-passkey", {});
-        showFirstDevice(code, true);
-        return;
-      }
+      const t = await api("/v1/setup/totp/start", { enroll });
+      secret.replaceChildren(
+        el("p", { class:"fine" }, "Scan with your authenticator app, then enter the six digits it shows."),
+        el("div", { class:"card qr" }, svg(t.qr)),
+        el("details", {}, el("summary", {}, "Can’t scan?"), el("code", {}, t.secret))
+      );
+      app.hidden = false;
+      button.hidden = true;
+      useApp.hidden = !passkeys();
+      useApp.textContent = "Use a passkey instead";
+      otp.focus();
+    } catch(e) { problem.textContent = e.message; }
+    finally {
+      useApp.disabled = false;
+      button.disabled = !passkeys();
+    }
+  };
+  app.onsubmit = e => { e.preventDefault(); proceed(true); };
+  async function proceed(withApp) {
+    const submit = app.querySelector("button");
+    button.disabled = useApp.disabled = submit.disabled = true;
+    problem.textContent = "";
+    try {
       const path = "/v1/setup/options";
-      const response = enroll
+      const proof = withApp ? { code: otp.value } : { response: enroll
         ? await createPasskey(await api(path, { enroll }))
-        : await usePasskey(path, { enroll });
-      const code = await api("/v1/setup/finish", { response, enroll });
+        : await usePasskey(path, { enroll }) };
+      const code = await api("/v1/setup/finish", { ...proof, enroll });
       resume();
-      showFirstDevice(code);
+      showFirstDevice(code, withApp);
     } catch (e) {
-      $("#problem").textContent =
-        e.name === "NotAllowedError"
-          ? "Passkey request canceled. Try again when you’re ready."
-          : e.message;
+      problem.textContent = e.name === "NotAllowedError"
+        ? "Passkey request canceled. Try again when you’re ready." : e.message;
+      if (withApp) otp.select();
     } finally {
       button.disabled = !passkeys();
-      skip.disabled = false;
+      useApp.disabled = submit.disabled = false;
     }
   }
 }
-function showFirstDevice({ link, qr, expires }, withoutPasskey = false) {
+function showFirstDevice({ link, qr, expires }, withApp) {
   $("#owner").hidden = true;
   $("#connect").hidden = false;
   $("#connect h1").focus();
@@ -337,8 +373,8 @@ function showFirstDevice({ link, qr, expires }, withoutPasskey = false) {
       box.replaceChildren();
       $("#connect").hidden = true;
       $("#owner").hidden = false;
-      $("#hint").textContent = withoutPasskey
-        ? "The code expired. Choose an option below to get a new one."
+      $("#hint").textContent = withApp
+        ? "The code expired. Enter a fresh code from your authenticator app."
         : "The code expired. Use your passkey to get a new one.";
       return;
     }
@@ -362,7 +398,7 @@ function showFirstDevice({ link, qr, expires }, withoutPasskey = false) {
           { class: "lede" },
           "Save your recovery kit in Obsidian. You’ll need it if you lose access to your devices.",
         ),
-        withoutPasskey
+        withApp
           ? el(
               "p",
               {},
@@ -513,6 +549,7 @@ async function addDevice(app,button) {
 function render(app, d) {
   const active = d.members.filter((m) => !m.removed && m.device!==d.pending);
   const owners=active.filter(m=>m.role==="owner");
+  const needsSetup = d.owner && !d.security.totp && !d.security.passkeys.length;
   const rows = active.map((m) => el("div", { class: "row" },
     el("span", { class: "dot " + m.tone }, m.name.slice(0, 1).toUpperCase()),
     el("div", { class: "who" }, el("div", {}, m.label || "Device", m.role === "owner" ? el("span", { class: "tag" }, "Owner") : "", m.device === d.me ? el("span", { class: "tag" }, "You") : ""),
@@ -529,10 +566,14 @@ function render(app, d) {
     d.pending ? el("p",{class:"card",role:"status"},"Device disconnected. Sync will resume when an owner opens Obsidian to update the vault key.") :
     d.epoch ? el("p",{class:"fine"},"After removing a device, save the latest recovery kit in Obsidian.") : "",
     el("h2", {class:"stats"}, "Devices ("+active.length+")"), el("div", { class: "list" }, ...rows),
-    d.owner && !d.pending ? el("button",{onclick:e=>addDevice(app,e.currentTarget)},"Add a device"):"",
+    d.owner && !d.pending && !needsSetup ? el("button",{onclick:e=>addDevice(app,e.currentTarget)},"Add a device"):"",
     owners.length===1 && d.owner ? el("p",{class:"fine"},"Add another owner device before removing the last one.") : "",
     ...(invites.length ? [el("h2", {}, "Pending invites"), el("div", { class: "list" }, ...invites)] : []),
-    d.owner ? security(d.security) : "",
+    needsSetup && d.me !== "operator" ? el("section",{class:"card"},
+      el("h2", {}, "Set up sign-in"),
+      el("p", {}, "Use a one-time dashboard link from the server to add a passkey or authenticator app. You’ll need it to approve devices and manage recovery."),
+      el("details", {}, el("summary", {}, "How to get the link"), el("p", {}, "In the server terminal, run "), el("code", {}, "docker exec cobalt-sync cobalt-sync login")))
+    : d.owner ? security(d.security) : "",
     el("h2", {}, "Server"),
     el("p", { class: "fine" }, d.storage.events.toLocaleString()+(d.storage.events===1?" change":" changes")+" stored · " + (d.storage.log==="postgres"?"PostgreSQL":"SQLite") + " · " + (d.storage.blobs==="s3"?"S3 storage":"Local files")),
     el("button", { class: "secondary", onclick: async () => { await api("/v1/logout", {}); load(); } }, "Sign out"));
@@ -557,6 +598,7 @@ async function changeSecurity(s,path,data={}) {
   await load();
 }
 function security(s) {
+  const onlyMethod = s.passkeys.length + Number(s.totp) === 1;
   function keyRow(k, recovery) {
     const path = recovery ? "/v1/admin/recovery-passkey/" : "/v1/admin/passkey/";
     const current = !recovery && k.id === s.current;
@@ -568,7 +610,7 @@ function security(s) {
     }
     async function remove() {
       const effect = recovery ? "This stops future downloads for this recovery passkey. It won’t erase copies already saved."
-        : (s.passkeys.length === 1 && !s.totp ? "This is your last sign-in method. Anyone using an unlocked owner device will be able to view the recovery kit and approve devices." : "You won’t be able to sign in with this passkey.");
+        : "You won’t be able to sign in with this passkey.";
       if (!confirm("Remove “"+k.name+"”? "+effect+(current?" This will sign you out.":""))) return;
       try { await changeSecurity(s,path+"remove",{id:k.id}); }
       catch(e) { alert(e.message); }
@@ -576,7 +618,7 @@ function security(s) {
     const info = [k.created ? "Added "+when(k.created) : "", recovery ? "" : k.used ? "Last used "+ago(k.used) : "Not used yet"].filter(Boolean).join(" · ");
     return el("div",{class:"row key"},
       el("div",{class:"who"},el("div",{},el("span",{},k.name),current ? el("span",{class:"tag"},"Used to sign in") : ""),el("div",{class:"sub"},info)),
-      el("div",{class:"key-actions"},el("button",{class:"secondary",onclick:rename},"Rename"),el("button",{class:"quiet",onclick:remove},"Remove")));
+      el("div",{class:"key-actions"},el("button",{class:"secondary",onclick:rename},"Rename"),!recovery && onlyMethod ? "" : el("button",{class:"quiet",onclick:remove},"Remove")));
   }
   const addKey = el("div", { class: "row" },
     el("div", { class: "who" }, el("div", {}, "Phone, computer or security key"),
@@ -588,11 +630,12 @@ function security(s) {
     } }, "Add sign-in passkey"));
   const totpRow = s.totp
     ? el("div", { class: "row" }, el("div", { class: "who" }, el("div", {}, "Authenticator app ", el("span", { class: "ok" }, "On")), el("div", { class: "sub" }, "6-digit codes from Google Authenticator, 1Password, Authy and others.")),
-        el("button", { class: "quiet", onclick: async () => { if (!confirm("Turn off authenticator codes?")) return; try { await changeSecurity(s,"/v1/admin/totp/remove"); } catch(e) { alert(e.message); } } }, "Turn off"))
+        onlyMethod ? "" : el("button", { class: "quiet", onclick: async () => { if (!confirm("Turn off authenticator codes?")) return; try { await changeSecurity(s,"/v1/admin/totp/remove"); } catch(e) { alert(e.message); } } }, "Turn off"))
     : el("div", { class: "row" }, el("div", { class: "who" }, el("div", {}, "Authenticator app"), el("div", { class: "sub" }, "6-digit codes from Google Authenticator, 1Password, Authy and others."), el("div", { class: "setup", id: "totp-setup" })),
         el("button", { class: "secondary", onclick: () => startTotp(s) }, "Set up"));
   return el("div", {},
     el("h2", {}, "Sign-in passkeys ("+s.passkeys.length+")"),
+    onlyMethod ? el("p", {class:"fine"}, "Add a second sign-in method before removing your only one.") : "",
     el("p",{class:"fine"},"Open the dashboard and confirm sensitive actions. This won’t unlock your notes."),
     el("div", { class: "list" }, ...s.passkeys.map(k=>keyRow(k,false)), addKey),
     el("h2", {}, "Verification codes"),

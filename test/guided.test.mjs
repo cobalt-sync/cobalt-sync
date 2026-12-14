@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { totpCode } from "../server/core/factors.mjs";
 import { config } from "../server/config.mjs";
 import { fixture, env } from "./setup-proxy.mjs";
 import { join, recover } from "../shared/join.mjs";
@@ -72,7 +73,7 @@ test("owner setup rejects untrusted requests and pre-upgrade codes", async (t) =
   assert.equal((await send("/v1/admin")).status, 403);
 });
 
-test("skipping a passkey still requires the pinned owner and same-origin approval", async (t) => {
+test("authenticator enrollment requires the pinned owner and same-origin approval", async (t) => {
   const { send } = await fixture(t);
   for (const headers of [
     { "tailscale-user-login": "other@example.test" },
@@ -80,17 +81,32 @@ test("skipping a passkey still requires the pinned owner and same-origin approva
     { "x-cobalt-sync": "" },
   ]) {
     assert.equal(
-      (await send("/v1/setup/without-passkey", {}, headers)).status,
+      (await send("/v1/setup/totp/start", { enroll: true }, headers)).status,
       403,
     );
   }
 });
 
+async function setupAuthenticator(send) {
+  const {
+    json: { secret },
+  } = await send("/v1/setup/totp/start", { enroll: true });
+  const step = Math.floor(Date.now() / 30000);
+  const code = (offset) => totpCode(secret, step + offset);
+  const finish = (enroll, code) => send("/v1/setup/finish", { enroll, code });
+  const prior = await finish(true, code(-1));
+  assert.equal(prior.status, 200);
+  return { code, finish, prior };
+}
+
 test("a trusted device opens the dashboard and the recovery key restores without a passkey", async (t) => {
   const { send, loginLink, restart } = await fixture(t);
-  const skip = () => send("/v1/setup/without-passkey", {});
-  const prior = await skip();
-  const fresh = await skip();
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  assert.equal((await send("/v1/setup/without-passkey", {})).status, 403);
+  const { code, finish, prior } = await setupAuthenticator(send);
+  assert.equal((await finish(false, code(-1))).status, 403);
+  const fresh = await finish(false, code(0));
   assert.equal(fresh.status, 200);
   assert.equal(fresh.headers["set-cookie"], undefined);
   assert.equal((await send("/v1/admin")).status, 403);
@@ -105,12 +121,12 @@ test("a trusted device opens the dashboard and the recovery key restores without
   );
   const owner = await claim(fresh.json.link);
   await restart();
-  assert.equal((await skip()).status, 409);
+  assert.equal((await finish(false, code(1))).status, 409);
   assert.equal((await send("/v1/admin")).status, 401);
   assert.deepEqual((await send("/v1/auth")).json, {
     claimed: true,
     passkeys: false,
-    totp: false,
+    totp: true,
   });
   const restored = await recover({
     server: env.PUBLIC_URL,
@@ -124,7 +140,12 @@ test("a trusted device opens the dashboard and the recovery key restores without
   );
   for (const device of [owner.device, restored.device]) {
     const token = await loginLink(device);
-    const session = await send("/v1/session", { token });
+    assert.equal((await send("/v1/session", { token })).status, 401);
+    if (device === restored.device) now += 30_000;
+    const session = await send("/v1/session", {
+      token,
+      code: code(device === restored.device ? 2 : 1),
+    });
     assert.equal(session.status, 200);
     const cookie = session.headers["set-cookie"][0].split(";")[0];
     assert.equal(
@@ -165,7 +186,7 @@ test("manual server entry accepts a hostname or dashboard, never a secret, inval
 
 test("requesting an introduction is scoped to this origin and a fresh passkey proof", async (t) => {
   const { send } = await fixture(t);
-  const setup = await send("/v1/setup/without-passkey", {});
+  const { prior: setup } = await setupAuthenticator(send);
   await join(setup.json.link, { name: "Alex", label: "Mac", http: send });
   const verify = (headers, extra = {}) =>
     send("/v1/auth/passkey/verify", { purpose: "connect", ...extra }, headers);

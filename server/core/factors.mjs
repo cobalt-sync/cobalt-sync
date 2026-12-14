@@ -133,6 +133,11 @@ export function factors({ records, rpName = productName }) {
       await records.remove("meta", "totp-pending");
     },
     async totpRemove() {
+      if (!(await credentials()).length)
+        fail(
+          409,
+          "Add a sign-in passkey before turning off your authenticator app.",
+        );
       await records.remove("meta", "totp");
     },
     /** Verify and use up a code. */
@@ -201,6 +206,11 @@ export function factors({ records, rpName = productName }) {
       await records.put("passkey", stored.id, { ...stored, name });
     },
     async passkeyRemove(id) {
+      if (!(await totp())?.confirmed && (await credentials()).length === 1)
+        fail(
+          409,
+          "Add another sign-in method before removing your last passkey.",
+        );
       if (!(await records.take("passkey", String(id))))
         fail(404, "This passkey is no longer registered.");
     },
@@ -247,6 +257,7 @@ export function factors({ records, rpName = productName }) {
       return true;
     },
     reset: async () => {
+      await records.remove("meta", "totp-pending");
       await records.remove("setup", "first-device");
       await records.remove("meta", "totp");
       for (const c of await credentials())

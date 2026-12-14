@@ -51,7 +51,9 @@ try {
   } else if (command === "reset-security") {
     await vault.factors.reset();
     console.log(
-      "Removed all passkeys and authenticator codes. Add new ones from the dashboard.",
+      "Sign-in methods reset. Run " +
+        commandName +
+        " login to set up a new method before approving devices.",
     );
   } else {
     const devices = (vault.roster() ?? []).filter((m) => !m.removed);

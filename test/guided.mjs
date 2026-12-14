@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { totpCode } from "../server/core/factors.mjs";
 import { chromium } from "playwright";
 import { fixture, env } from "./setup-proxy.mjs";
 import { join } from "../shared/join.mjs";
@@ -61,16 +62,31 @@ async function setupBrowser(t, usePasskey) {
   return { send, restart, click, link, page, registration: () => registration };
 }
 
-test("owner can skip the passkey in a browser without WebAuthn, renew and claim", async (t) => {
+async function enrollApp(page, click) {
+  await click("Use an authenticator app");
+  const secret = await page.locator("#setup-secret code").textContent();
+  const step = Math.floor(Date.now() / 30000);
+  const confirm = async (offset) => {
+    await page
+      .getByLabel("Authenticator code")
+      .fill(totpCode(secret, step + offset));
+    await click("Continue");
+  };
+  await confirm(0);
+  return confirm;
+}
+
+test("owner can use an authenticator app in a browser without WebAuthn, renew and claim", async (t) => {
   const { send, page, click, link } = await setupBrowser(t, false);
   await click("Set up Cobalt Sync");
   assert.ok(await page.locator("#proceed").isDisabled());
-  await click("Continue without a passkey");
+  const confirm = await enrollApp(page, click);
   await link();
   await page.clock.setFixedTime(new Date(Date.now() + 310000));
   await page.getByText("The code expired.", { exact: false }).waitFor();
   await page.clock.setFixedTime(new Date());
-  await click("Continue without a passkey");
+  await page.reload();
+  await confirm(1);
   await join(await link(), { name: "Alex", label: "Laptop", http: send });
   await page.getByText("Your first device is connected").waitFor();
   await page.getByText("To open the dashboard", { exact: false }).waitFor();
@@ -85,14 +101,13 @@ test("Tailscale first run, passkey renewal after restart and one-time Obsidian c
   await page.screenshot({ path: ".lab/guided-welcome.png" });
   await click("Set up Cobalt Sync");
   await page.screenshot({ path: ".lab/guided-choice.png" });
-  const skipped = await send("/v1/setup/without-passkey", {});
+  assert.equal((await send("/v1/setup/without-passkey", {})).status, 403);
   await click("Create sign-in passkey");
   const old = await link();
-  await assert.rejects(
-    join(skipped.json.link, { name: "Test", label: "Old", http: send }),
-    /new link/,
+  assert.equal(
+    (await send("/v1/setup/totp/start", { enroll: true })).status,
+    409,
   );
-  assert.equal((await send("/v1/setup/without-passkey", {})).status, 409);
   await page.screenshot({
     path: ".lab/guided-connect.png",
     mask: [page.locator(".qr")],
@@ -104,8 +119,8 @@ test("Tailscale first run, passkey renewal after restart and one-time Obsidian c
   assert.equal((await send("/v1/setup/finish", registration())).status, 409);
   await restart();
   await page.reload();
-  assert.ok(await page.locator("#skip").isHidden());
-  assert.equal((await send("/v1/setup/without-passkey", {})).status, 409);
+  assert.ok(await page.locator("#use-app").isHidden());
+  assert.equal((await send("/v1/setup/without-passkey", {})).status, 403);
   await click("Get a new code");
   const fresh = await link();
   assert.ok(fresh !== old);
@@ -138,6 +153,34 @@ test("Tailscale first run, passkey renewal after restart and one-time Obsidian c
   await click("Rename");
   await page.getByText("Blue YubiKey").waitFor();
   await page.screenshot({ path: ".lab/keys-phone.png", fullPage: true });
+  assert.equal(
+    await page.getByRole("button", { name: "Remove", exact: true }).count(),
+    0,
+  );
+  await page
+    .getByText("Add a second sign-in method before removing your only one.")
+    .waitFor();
+  const removal = await page.evaluate(async () => {
+    const path = "/v1/admin/passkey/remove";
+    const { security } = await api("/v1/admin");
+    const id = security.passkeys[0].id;
+    const response = await usePasskey("/v1/admin/security/options", {
+      path,
+      id,
+    });
+    return api(path, { id, proof: { response } }).then(
+      () => 200,
+      (e) => e.status,
+    );
+  });
+  assert.equal(removal, 409);
+  await click("Set up");
+  const secret = await page.locator("#totp-setup code").textContent();
+  await page
+    .locator("#totp-setup input")
+    .fill(totpCode(secret, Math.floor(Date.now() / 30000)));
+  await click("Turn on");
+  await page.getByText("On", { exact: true }).waitFor();
   page.once("dialog", (d) => d.accept());
   await click("Remove");
   await page.waitForSelector("#app .row", { state: "detached" });
@@ -191,7 +234,7 @@ test("connect by address with a sign-in key gives only a short-lived request", a
 test("server address gives a usable fallback without a sign-in passkey", async (t) => {
   const { click, link, page, send } = await setupBrowser(t, false);
   await click("Set up Cobalt Sync");
-  await click("Continue without a passkey");
+  await enrollApp(page, click);
   await join(await link(), { name: "Alex", label: "Tablet", http: send });
   await page.goto(env.PUBLIC_URL + "/dashboard?connect");
   await page.getByText(/On a connected device/).waitFor();

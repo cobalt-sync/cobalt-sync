@@ -84,6 +84,8 @@ export async function openVault({ records, roster, guided = false }) {
       (invite.expires === undefined || invite.expires > Date.now())
     );
   }
+  // Older invitations could be issued or approved without verification.
+  const currentInvite = (record) => record?.policy === 2 && current(record);
   function unlocked() {
     if (pending)
       fail(
@@ -212,16 +214,16 @@ export async function openVault({ records, roster, guided = false }) {
     },
     // Called under serialize after the pinned owner chooses a setup method.
     // Replace any previous QR. Legacy log codes live in a separate namespace.
-    async firstDeviceCode({ passkeyRequired = true } = {}) {
+    async firstDeviceCode() {
       dynamic();
-      if (!guided || space || passkeyRequired !== (await factors.enabled()))
+      if (!guided || space || !(await factors.enabled()))
         fail(409, "Setup unavailable");
       const code = newSetupCode();
       const expires = Date.now() + setupMinutes * minute;
       await records.put(
         "setup",
         "first-device",
-        { hash: codeHash(code), expires, passkeyRequired },
+        { hash: codeHash(code), expires },
         expires,
       );
       return { code, expires };
@@ -248,8 +250,8 @@ export async function openVault({ records, roster, guided = false }) {
           !current ||
           current.expires <= Date.now() ||
           current.hash !== codeHash(code) ||
-          // A QR created before passkey enrollment cannot bypass it.
-          (current.passkeyRequired ?? true) !== (await factors.enabled())
+          current.passkeyRequired === false ||
+          !(await factors.enabled())
         )
           fail(403, "Open the server in your browser for a new link");
         await records.remove("setup", "first-device");
@@ -482,8 +484,7 @@ export async function openVault({ records, roster, guided = false }) {
         record.expires > Date.now() &&
         record.expires <= Date.now() + 7 * 24 * 60 * minute;
       if (!ok) fail(400, "Invalid invite");
-      if (record.role === "owner" && !owner(by))
-        fail(403, "Only owners can invite owners");
+      if (!owner(by)) fail(403, "Ask a vault owner for a new invitation.");
       const label =
         typeof record.label === "string" ? record.label.slice(0, 60) : "";
       const {
@@ -518,6 +519,7 @@ export async function openVault({ records, roster, guided = false }) {
           fail(409, "This device request has ended.");
       }
       const stored = {
+        policy: 2,
         requestId: offer?.id,
         ticketKey: offer && pairingRequest.source,
         id,
@@ -548,7 +550,7 @@ export async function openVault({ records, roster, guided = false }) {
       dynamic();
       let invite = validId(id) && (await records.get("invite", id));
       if (
-        !current(invite) ||
+        !currentInvite(invite) ||
         typeof auth !== "string" ||
         authHash(auth) !== invite.authHash
       )
@@ -610,7 +612,12 @@ export async function openVault({ records, roster, guided = false }) {
     },
     async pairing(by, id, packet) {
       const invite = validId(id) && (await records.get("invite", id));
-      if (!current(invite) || !invite.pair || !active(by) || invite.by !== by)
+      if (
+        !currentInvite(invite) ||
+        !invite.pair ||
+        !active(by) ||
+        invite.by !== by
+      )
         fail(404, "This pairing request expired. Create a new code.");
       if (packet !== undefined) {
         if (
@@ -632,7 +639,7 @@ export async function openVault({ records, roster, guided = false }) {
     /** A passkey can release a person invitation, never a device grant. */
     async approveInvite(id) {
       const invite = validId(id) && (await records.get("invite", id));
-      if (!current(invite)) fail(404, "This invite is used or expired");
+      if (!currentInvite(invite)) fail(404, "This invite is used or expired");
       if (invite.pair)
         fail(400, "Enter the code in Obsidian on the connected device.");
       await records.put(
@@ -650,7 +657,7 @@ export async function openVault({ records, roster, guided = false }) {
       unlocked();
       const peek = validId(id) && (await records.get("invite", id));
       if (
-        !current(peek) ||
+        !currentInvite(peek) ||
         typeof auth !== "string" ||
         authHash(auth) !== peek.authHash
       )
@@ -668,7 +675,7 @@ export async function openVault({ records, roster, guided = false }) {
       if (!validSignature(member.key, enrollment(id, member), sig))
         fail(403, "Invalid device signature");
       const invite = await records.take("invite", id);
-      if (!current(invite) || authHash(auth) !== invite.authHash)
+      if (!currentInvite(invite) || authHash(auth) !== invite.authHash)
         fail(404, "This invite link is wrong, used or expired");
       if (member.role !== invite.role)
         fail(400, "Role does not match the invite");
@@ -688,7 +695,7 @@ export async function openVault({ records, roster, guided = false }) {
       fixed
         ? []
         : (await records.list("invite"))
-            .filter(current)
+            .filter(currentInvite)
             .map(({ id, role, label, by, created, expires }) => ({
               id,
               role,
@@ -857,9 +864,10 @@ export async function openVault({ records, roster, guided = false }) {
           return remove(by, m.device);
         case "invite":
           if (!m.invite?.pair) await requireOwner(m.invite?.id);
+          else await checks.requireMethod();
           return invite(by, m.invite, m.offer);
         case "pairing":
-          if (m.packet !== undefined && ownerDevice) await requireOwner(m.id);
+          if (m.packet !== undefined) await requireOwner(m.id);
           return pairing(by, m.id, m.packet);
         default:
           fail(400, "Unknown device action.");

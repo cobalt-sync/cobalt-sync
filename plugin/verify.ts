@@ -1,4 +1,4 @@
-import { Modal, Notice } from "obsidian";
+import { Modal } from "obsidian";
 import { validId } from "../shared/wire.mjs";
 import type CobaltSync from "./main";
 import type { Reply } from "./channel";
@@ -36,30 +36,29 @@ export async function protectedRequest(
   });
   if (!check.ok) return check;
   if (cancelled()) return stopped;
-  if (check.unprotected) {
-    new Notice(
-      "Anyone using this device can do this. Add a passkey or authenticator in the dashboard to require verification.",
-      8000,
-    );
-  } else {
-    const token = check.token;
-    if (!token || !validId(token)) return stopped;
-    const problem = await new Promise<string>((resolve) => {
-      new VerifyOwner(
-        host,
-        token,
-        signal,
-        resolve,
-        message.type,
-        message.record?.name,
-      ).open();
-    });
-    if (problem || cancelled()) {
-      void channel.request({ type: "ownerCheck", token, cancel: true });
-      return { ...stopped, error: problem || stopped.error };
-    }
+  // Older servers may explicitly offer an unverified fallback.
+  if (check.unprotected)
+    return {
+      ok: false,
+      error: "Set up a sign-in passkey or authenticator app before continuing.",
+    };
+  const token = check.token;
+  if (!token || !validId(token)) return stopped;
+  const problem = await new Promise<string>((resolve) => {
+    new VerifyOwner(
+      host,
+      token,
+      signal,
+      resolve,
+      message.type,
+      message.record?.name,
+    ).open();
+  });
+  if (problem || cancelled()) {
+    void channel.request({ type: "ownerCheck", token, cancel: true });
+    return { ...stopped, error: problem || stopped.error };
   }
-  return channel.request({ ...message, verification: check.token });
+  return channel.request({ ...message, verification: token });
 }
 
 class VerifyOwner extends Modal {

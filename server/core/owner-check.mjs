@@ -27,7 +27,15 @@ export function ownerChecks(vault, fail) {
     return c;
   }
 
+  async function requireMethod() {
+    if (!(await vault.factors.enabled()))
+      fail(
+        403,
+        "Set up a sign-in passkey or authenticator app first. Open the dashboard for instructions.",
+      );
+  }
   return {
+    requireMethod,
     async begin(by, { action, target, epoch }) {
       const member = vault.member(by);
       if (
@@ -40,7 +48,7 @@ export function ownerChecks(vault, fail) {
       )
         fail(403, "Reconnect an owner device and try again.");
       pending.delete(by);
-      if (!(await vault.factors.enabled())) return { unprotected: true };
+      await requireMethod();
       const token = id();
       pending.set(by, {
         token,
@@ -85,7 +93,7 @@ export function ownerChecks(vault, fail) {
       return { ok: true };
     },
     async consume(by, token, action, target) {
-      if (!token && !(await vault.factors.enabled())) return;
+      await requireMethod();
       const c = current(token, by);
       if (!c.verified || c.action !== action || c.target !== target)
         fail(403, "Verify this action in Obsidian first.");

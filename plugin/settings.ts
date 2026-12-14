@@ -199,7 +199,7 @@ function passkeySettings(el: HTMLElement, host: CobaltSync) {
         return;
       if (reply.protected === false)
         signIn.setDesc(
-          "Anyone using this device can view the recovery kit and approve devices. Add a sign-in passkey or authenticator in the dashboard.",
+          "Set up a sign-in passkey or authenticator app to approve devices and manage recovery. Open the dashboard for instructions.",
         );
       signInNames.setText(reply.signIn.join(" · "));
       recoveryNames.setText(reply.recovery.join(" · "));
