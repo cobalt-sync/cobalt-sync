@@ -83,7 +83,14 @@ export function limiter(perMinute = 30) {
  * @param {string} [o.publicUrl] how devices reach this server
  * @param {() => boolean} o.healthy
  */
-export function api({ vault, storage, publicUrl, healthy, log = console }) {
+export function api({
+  vault,
+  storage,
+  publicUrl,
+  guided = false,
+  healthy,
+  log = console,
+}) {
   const allow = limiter();
   // A busy round of device pairing polls must not lock an owner out of
   // recovery. Keep the read-only ticket checks and actual proofs separate.
@@ -125,7 +132,7 @@ export function api({ vault, storage, publicUrl, healthy, log = console }) {
     return JSON.parse(text);
   }
 
-  async function route(request, client) {
+  async function route(request, client, setupOwner) {
     const url = new URL(request.url);
     const { pathname } = url;
     const method = request.method;
@@ -143,10 +150,66 @@ export function api({ vault, storage, publicUrl, healthy, log = console }) {
     if (method === "GET" && pathname === "/approve")
       return html(pages.approve());
     if (method === "GET" && (pathname === "/" || pathname === "/dashboard")) {
-      if (!vault.fixed && !vault.claimed) return html(pages.setupForm());
+      if (!vault.fixed && !vault.claimed) {
+        if (!guided) return html(pages.setupForm());
+        if (!setupOwner) return html(pages.setupRestricted(), 403);
+        return html(pages.setupWelcome(await vault.factors.enabled()));
+      }
       return html(pages.dashboard());
     }
+    if (
+      method === "POST" &&
+      (pathname === "/v1/setup/options" || pathname === "/v1/setup/finish")
+    ) {
+      limited();
+      if (
+        !guided ||
+        !setupOwner ||
+        request.headers.get("origin") !== publicUrl ||
+        request.headers.get("x-cobalt-sync") !== "1"
+      )
+        throw new VaultError(
+          403,
+          "Open this server with the configured Tailscale account.",
+        );
+      const { response, enroll } = await body(request);
+      // Enrollment, QR renewal and a first-device claim must never race.
+      return vault.serialize(async () => {
+        const f = vault.factors;
+        const needsPasskey = !(await f.enabled());
+        if (vault.fixed || vault.claimed || enroll !== needsPasskey)
+          throw new VaultError(
+            409,
+            "Setup changed. Refresh this page to continue.",
+          );
+        const place = passkeyPlace(request);
+        const purpose = "first-device";
+        if (pathname === "/v1/setup/options")
+          return json(
+            200,
+            enroll
+              ? await f.registerOptions({
+                  ...place,
+                  userName: productName + " owner",
+                  first: true,
+                })
+              : await f.signInOptions({ ...place, purpose }),
+          );
+        if (enroll)
+          await f.register({
+            ...place,
+            response,
+            name: "Owner passkey",
+            first: true,
+          });
+        else await f.signIn({ ...place, response, purpose });
+        const { code, expires } = await vault.firstDeviceCode();
+        const link = setupLink(publicUrl, code);
+        return json(200, { link, qr: renderSVG(link, { border: 1 }), expires });
+      });
+    }
     if (method === "POST" && pathname === "/setup") {
+      if (guided) return html(pages.setupRestricted(), 403);
       limited();
       if (vault.fixed || vault.claimed)
         return Response.redirect(new URL("/", url), 303);
@@ -176,6 +239,11 @@ export function api({ vault, storage, publicUrl, healthy, log = console }) {
 
     if (method === "POST" && pathname === "/v1/claim") {
       limited();
+      if (guided && !setupOwner)
+        throw new VaultError(
+          403,
+          "Connect this device with the configured Tailscale account.",
+        );
       const { code, space, member, recovery } = await body(request);
       await vault.claim({ code, space, member, recovery });
       log.info?.("Set up by", member.label || "a device");
@@ -213,6 +281,8 @@ export function api({ vault, storage, publicUrl, healthy, log = console }) {
         totp: f.totp,
       });
     }
+    if (guided && !vault.claimed && !vault.fixed)
+      return json(403, { error: "Finish setup in your browser first." });
     if (method === "POST" && pathname === "/v1/auth/passkey/options") {
       limited();
       return json(
@@ -422,9 +492,9 @@ export function api({ vault, storage, publicUrl, healthy, log = console }) {
     return json(404, { error: "Not found" });
   }
 
-  return async (request, client = "") => {
+  return async (request, client = "", setupOwner = false) => {
     try {
-      return await route(request, client);
+      return await route(request, client, setupOwner);
     } catch (error) {
       if (error instanceof VaultError)
         return json(error.status, { error: error.message });

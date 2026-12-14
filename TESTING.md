@@ -14,6 +14,7 @@ Three devices agreeing on corrupt text is a failure. Each fixture supplies an in
 | `npm test` | All of the above, the earlier sync and wire tests, 180 editor transactions and the 2,048-note vault. |
 | `npm run build` | Type checking and the actual desktop bundle. |
 | `npm run e2e` | Real isolated Obsidian processes and a loopback server. Includes a returning client encountering a replacement server. |
+| `node --test test/guided.mjs` | Chromium with a virtual passkey and simulated Serve headers. Covers guided enrollment, restart, QR replacement, first-device claim and dashboard sign-in. |
 | `npm run e2e:setup` | First device, QR scanning with a simulated camera, photo fallback, invites, passkeys, authenticator codes, removal from both interfaces, offline edits, recovery and a cold restart. |
 | `npm run e2e:phone` | Two emulated mobile editors with duplicate delivery. |
 | `npm run e2e:mobile` | Full plugin in mobile emulation with a desktop peer and a real server. |

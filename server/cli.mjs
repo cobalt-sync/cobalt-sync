@@ -25,9 +25,13 @@ const log = await openLog({
 });
 try {
   const vault = await openVault({ records: log.records });
+  const setup = settings.tailscaleSetup
+    ? "open " + settings.publicUrl + " with the configured Tailscale account"
+    : "run: " + commandName + " setup";
   if (command === "setup") {
     if (vault.claimed)
       throw Error("This server is already set up. Add devices from Obsidian.");
+    if (settings.tailscaleSetup) throw Error("To set up this server, " + setup);
     const { code, expires } = await vault.newSetupCode();
     console.log(
       setupMessage({
@@ -38,8 +42,7 @@ try {
       }),
     );
   } else if (command === "login") {
-    if (!vault.claimed)
-      throw Error(`Set up the server first: ${commandName} setup`);
+    if (!vault.claimed) throw Error(`Set up the server first: ${setup}`);
     const token = await vault.loginLink("operator");
     const base = settings.publicUrl ?? "http://<this server>:" + settings.port;
     console.log(
@@ -55,7 +58,7 @@ try {
     console.log(
       vault.claimed
         ? `Set up · ${devices.length} device${devices.length === 1 ? "" : "s"} · ${await log.head()} changes stored`
-        : `Not set up yet · run: ${commandName} setup`,
+        : `Not set up yet · ${setup}`,
     );
   }
 } catch (error) {

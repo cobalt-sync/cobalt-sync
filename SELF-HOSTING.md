@@ -10,6 +10,8 @@ From this checkout, run `npm ci` and `npm run build`. Copy `main.js`, `manifest.
 
 ## 2. Start the server
 
+Using Tailscale Serve? [Set up in the browser](#guided-setup-with-tailscale-serve) to skip the log. Otherwise follow the steps below.
+
 Compose builds the local image `cobalt-sync:local` from this checkout.
 
 ```sh
@@ -25,9 +27,18 @@ Choose **Download kit** to save a plain text file, or print the key. Keep it out
 
 On a new device choose **Settings → Cobalt Sync → Use recovery kit**. Choose the latest text file, or enter your server address and key. Check the address and choose an empty vault if you do not want to share existing files.
 
+### Guided setup with Tailscale Serve
+
+Use a private [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) HTTPS proxy on the same host. Publish the container port only on loopback (`127.0.0.1:8787:8787`). Only use this mode when you trust local processes and can keep other clients from reaching the backend as the proxy. Do not use Funnel or an additional proxy.
+
+1. Choose the owner’s Tailscale login before starting the server. Compute its SHA-256 digest with `printf %s 'owner@example.com' | sha256sum`, substituting the exact login in lowercase without spaces or a newline. Set `TAILSCALE_SETUP_OWNER_SHA256` to the 64 hex characters.
+2. Set `TRUST_PROXY=1` and `PUBLIC_URL` to the exact HTTPS origin, including any nonstandard port. Set `TAILSCALE_SETUP_PROXY_IP` to the address the server sees as the proxy. This defaults to `127.0.0.1`. With Docker bridge networking, verify the host gateway using `docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' cobalt-sync`.
+3. Open the WebUI from a device signed in to that account. Select **Set up Cobalt Sync** and create a passkey. Enable the plugin, then choose **Open in Obsidian** or scan the QR code on a phone using the same Tailscale account. Save the recovery kit in Obsidian.
+4. If you leave before connecting a device, reopen the WebUI and use your passkey to get a new code. Only the newest code works, once, for five minutes. Setup codes from logs and the CLI are disabled in this mode.
+
 ## 3. Protect sign-in
 
-Open **Settings → Cobalt Sync → Open dashboard → Sign-in security**. Add a passkey, an authenticator app or both. Passkeys need HTTPS or localhost. After setup, new devices need approval even with a valid invite. Opening the dashboard from Obsidian also requires verification.
+If you created a passkey during setup, sign-in is already protected. To add another method, open **Settings → Cobalt Sync → Open dashboard → Sign-in security**. Add a passkey, an authenticator app or both. Passkeys need HTTPS or localhost. After setup, new devices need approval even with a valid invite. Opening the dashboard from Obsidian also requires verification.
 
 ## 4. Add a device or invite someone
 

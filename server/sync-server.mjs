@@ -1,3 +1,4 @@
+import { sha256Hex } from "../shared/crypto.mjs";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { openStorage } from "./storage/index.mjs";
@@ -17,6 +18,7 @@ export async function startSyncServer({
   host = "127.0.0.1",
   publicUrl,
   trustProxy = false,
+  tailscaleSetup,
   log = console,
 }) {
   if (
@@ -24,9 +26,15 @@ export async function startSyncServer({
     (!validId(roster.space) || !Object.keys(roster.keys).every(validId))
   )
     throw Error("Invalid roster");
+  if (tailscaleSetup && (!trustProxy || !publicUrl?.startsWith("https://")))
+    throw Error("Tailscale setup needs an HTTPS proxy");
   const owned = !storage;
   storage ??= await openStorage({ dir });
-  const vault = await openVault({ records: storage.records, roster });
+  const vault = await openVault({
+    records: storage.records,
+    roster,
+    guided: !!tailscaleSetup,
+  });
   let damaged = storage.health.missing > 0;
   const sessions = new Set();
   const hub = {
@@ -49,6 +57,7 @@ export async function startSyncServer({
     vault,
     storage,
     publicUrl,
+    guided: !!tailscaleSetup,
     healthy: () => !damaged,
     log,
   });
@@ -83,9 +92,23 @@ export async function startSyncServer({
           .split(",")
           .pop()
           .trim();
+      // Serve replaces identity headers. Only trust the configured transport
+      // peer, never an address supplied in X-Forwarded-For.
+      const peer = req.socket.remoteAddress?.replace(/^::ffff:/, "");
+      const login = req.headers["tailscale-user-login"]?.trim().toLowerCase();
+      const setupOwner = Boolean(
+        tailscaleSetup &&
+        peer === tailscaleSetup.proxyIP &&
+        req.headers.host === new URL(publicUrl).host &&
+        req.headers["x-forwarded-proto"] === "https" &&
+        login &&
+        !login.includes(",") &&
+        sha256Hex(login) === tailscaleSetup.ownerHash,
+      );
       const response = await handle(
         request,
         forwarded || req.socket.remoteAddress || "",
+        setupOwner,
       );
       const headers = {};
       response.headers.forEach((v, k) => (headers[k] = v));

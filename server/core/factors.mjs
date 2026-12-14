@@ -150,7 +150,7 @@ export function factors({ records, rpName = productName }) {
     },
 
     // Passkeys and security keys ---------------------------------------------
-    async registerOptions({ rpID, userName }) {
+    async registerOptions({ rpID, userName, first = false }) {
       const existing = await credentials();
       const options = await generateRegistrationOptions({
         rpName,
@@ -166,20 +166,23 @@ export function factors({ records, rpName = productName }) {
         })),
         authenticatorSelection: {
           residentKey: "preferred",
-          userVerification: "preferred",
+          userVerification: first ? "required" : "preferred",
         },
       });
-      await challenge("register", options.challenge);
+      await challenge(first ? "first-owner" : "register", options.challenge);
       return options;
     },
-    async register({ response, origin, rpID, name }) {
-      const expectedChallenge = await takeChallenge("register", response);
+    async register({ response, origin, rpID, name, first = false }) {
+      const expectedChallenge = await takeChallenge(
+        first ? "first-owner" : "register",
+        response,
+      );
       const result = await verifyRegistrationResponse({
         response,
         expectedChallenge,
         expectedOrigin: origin,
         expectedRPID: rpID,
-        requireUserVerification: false,
+        requireUserVerification: first,
       }).catch(() => fail(400, "That passkey could not be verified"));
       if (!result.verified) fail(400, "That passkey could not be verified");
       const c = result.registrationInfo.credential;
@@ -238,6 +241,7 @@ export function factors({ records, rpName = productName }) {
       return true;
     },
     reset: async () => {
+      await records.remove("setup", "first-device");
       await records.remove("meta", "totp");
       for (const c of await credentials())
         await records.remove("passkey", c.id);

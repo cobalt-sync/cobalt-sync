@@ -56,6 +56,7 @@ const server = await startSyncServer({
   host: settings.host,
   publicUrl: settings.publicUrl,
   trustProxy: settings.trustProxy,
+  tailscaleSetup: settings.tailscaleSetup,
 });
 console.log(`${productName} server listening on port`, server.port);
 
@@ -63,6 +64,15 @@ console.log(`${productName} server listening on port`, server.port);
 async function announce() {
   const vault = server.vault;
   if (vault.fixed || vault.claimed) return clearInterval(renew);
+  if (settings.tailscaleSetup) {
+    clearInterval(renew);
+    console.log(
+      "Open",
+      settings.publicUrl,
+      "with the configured Tailscale account to finish setup.",
+    );
+    return;
+  }
   if (!settings.setupLog) {
     console.log(
       `Not set up yet. Run: docker exec ${commandName} ${commandName} setup`,

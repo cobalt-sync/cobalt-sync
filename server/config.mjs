@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { serverAllowed } from "../shared/pairing.mjs";
@@ -29,6 +30,24 @@ export function config(env = process.env) {
     throw Error(
       "PUBLIC_URL must be https://host (plain http only for a home network or Tailscale address)",
     );
+  const ownerHash = secret("TAILSCALE_SETUP_OWNER_SHA256");
+  const proxyIP = env.TAILSCALE_SETUP_PROXY_IP || "127.0.0.1";
+  if (
+    "TAILSCALE_SETUP_PROXY_IP" in env ||
+    "TAILSCALE_SETUP_OWNER_SHA256_FILE" in env ||
+    "TAILSCALE_SETUP_OWNER_SHA256" in env
+  ) {
+    if (
+      !/^[a-f0-9]{64}$/.test(ownerHash) ||
+      !isIP(proxyIP) ||
+      env.TRUST_PROXY !== "1" ||
+      !publicUrl?.startsWith("https://") ||
+      new URL(publicUrl).origin !== publicUrl
+    )
+      throw Error(
+        "Tailscale setup requires a SHA-256 owner pin, a valid proxy IP, TRUST_PROXY=1 and an HTTPS PUBLIC_URL",
+      );
+  }
   const databaseUrl = secret("DATABASE_URL");
   if (databaseUrl && !/^postgres(ql)?:\/\//.test(databaseUrl))
     throw Error("DATABASE_URL must start with postgres://");
@@ -56,7 +75,8 @@ export function config(env = process.env) {
     roster: env.ROSTER || undefined,
     publicUrl,
     // Print the one-time setup link in the log while the server is empty.
-    setupLog: env.SETUP_LOG !== "0",
+    tailscaleSetup: ownerHash ? { ownerHash, proxyIP } : undefined,
+    setupLog: !ownerHash && env.SETUP_LOG !== "0",
     // Behind NGINX, Caddy or Traefik: take the client address from
     // X-Forwarded-For so rate limits apply per visitor, not to the proxy.
     trustProxy: env.TRUST_PROXY === "1",

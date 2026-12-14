@@ -25,12 +25,51 @@ function layout(title, body) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${esc(title)} · ${productName}</title>
-<link rel="stylesheet" href="/app.css">
-<script src="/app.js" defer></script>
+<link rel="stylesheet" href="/app.css?v=2">
+<script src="/app.js?v=2" defer></script>
 </head><body><main>
 <header><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none"><path fill="#2047D7" d="M10 55.3333V29C10 -5 70 -5 70 29V32.6667L47 48V28A7 7 0 0 0 33 28V40Z"/><path fill="#4084FF" d="M10 63.7463 40 43.7463 40 61.0796 70 41.0796 70 47C70 63 57 76 40 76 25 76 16 72 10 63.7463Z"/></svg>${productName}</header>
 ${body}
 </main></body></html>`;
+}
+
+export function setupRestricted() {
+  return layout(
+    "Private setup",
+    `<h1>Only the server owner can set this up</h1>
+<p class="lede">Connect to Tailscale with the account chosen during installation, then reopen this page.</p>`,
+  );
+}
+
+export function setupWelcome(resume) {
+  return layout(
+    "Set up",
+    `<section id="welcome" aria-live="polite">
+  <div id="intro" ${resume ? "hidden" : ""}>
+    <h1>Welcome to ${productName}</h1>
+    <p class="lede">Create a passkey to manage this server, then connect your first Obsidian vault.</p>
+    <button type="button" id="begin">Set up ${productName}</button>
+  </div>
+  <div id="owner" ${resume ? "" : "hidden"}>
+    <p class="fine" id="step">Step 1 of 2</p>
+    <h1 tabindex="-1" id="owner-title">Create your passkey</h1>
+    <p class="lede" id="hint">Use your fingerprint, face, screen lock or security key to sign in to this server.</p>
+    <button type="button" id="proceed" data-resume="${resume}">Create passkey</button>
+    <p role="alert" id="problem" class="error"></p>
+  </div>
+  <div id="connect" hidden>
+    <p class="fine">Step 2 of 2</p>
+    <h1 tabindex="-1">Connect your first device</h1>
+    <p class="lede">Enable ${productName} in your Obsidian vault. Open the link on this device or scan the code with your phone.</p>
+    <details><summary>Need to install the plugin?</summary>
+      <p>Extract the ${productName} ZIP into your test vault’s <code>.obsidian/plugins/</code> folder. Restart Obsidian and turn on ${productName} in Settings → Community plugins.</p>
+    </details>
+    <div id="pair"></div>
+    <p class="fine">Keep this code private. Use the same Tailscale account on your first device.</p>
+  </div>
+  <noscript>Turn on JavaScript to set up this server.</noscript>
+</section>`,
+  );
 }
 
 export function setupForm(error = "") {
@@ -133,6 +172,10 @@ button:disabled{opacity:.58;cursor:wait}
 .empty{padding:14px 16px;color:var(--muted)}
 button.link{background:none;color:var(--accent);padding:0;margin:0;font-weight:600}
 button.secondary{background:var(--card);color:var(--fg);border:1px solid var(--line)}
+#welcome{max-width:490px}#welcome h1:focus{outline:none}#welcome .lede{margin-bottom:12px}
+#welcome details{margin:16px 0;overflow-wrap:anywhere}#welcome summary{cursor:pointer;color:var(--accent);font-weight:600}
+#welcome .qr{margin:22px 0 0}#welcome .actions{margin:0}#welcome .actions>*{text-align:center}
+#welcome .fine{margin:12px 0}#welcome .error:empty{display:none}
 .setup{margin-top:12px}.setup .qr{margin:12px 0}
 .ok{color:#2b8a3e;font-weight:600}
 [hidden]{display:none!important}
@@ -172,6 +215,117 @@ async function usePasskey(path="/v1/auth/passkey/options",body={}) {
   return { id: c.id, rawId: enc(c.rawId), type: c.type, clientExtensionResults: {}, authenticatorAttachment: c.authenticatorAttachment,
     response: { clientDataJSON: enc(c.response.clientDataJSON), authenticatorData: enc(c.response.authenticatorData), signature: enc(c.response.signature), userHandle: c.response.userHandle ? enc(c.response.userHandle) : undefined } };
 }
+function setupPage() {
+  const button = $("#proceed");
+  let enroll = button.dataset.resume !== "true";
+  function resume() {
+    enroll = false;
+    $("#step").textContent = "Step 2 of 2";
+    $("#owner-title").textContent = "Finish connecting your first device";
+    $("#hint").textContent =
+      "Use your passkey to get a new code. This replaces the previous code.";
+    button.textContent = "Get a new code";
+  }
+  if (!enroll) resume();
+  $("#begin").onclick = () => {
+    $("#intro").hidden = true;
+    $("#owner").hidden = false;
+    $("#owner-title").focus();
+  };
+  if (!passkeys()) {
+    button.disabled = true;
+    $("#problem").textContent =
+      "Open this page in a browser that supports passkeys.";
+  }
+  button.onclick = async () => {
+    button.disabled = true;
+    $("#problem").textContent = "";
+    try {
+      const path = "/v1/setup/options";
+      const response = enroll
+        ? await createPasskey(await api(path, { enroll }))
+        : await usePasskey(path, { enroll });
+      const code = await api("/v1/setup/finish", { response, enroll });
+      resume();
+      showFirstDevice(code);
+    } catch (e) {
+      $("#problem").textContent =
+        e.name === "NotAllowedError"
+          ? "Passkey request canceled. Try again when you’re ready."
+          : e.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+function showFirstDevice({ link, qr, expires }) {
+  $("#owner").hidden = true;
+  $("#connect").hidden = false;
+  $("#connect h1").focus();
+  const copy = el(
+    "button",
+    {
+      onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(link);
+          copy.textContent = "Copied";
+        } catch {
+          copy.textContent = "Copy unavailable. Scan instead.";
+        }
+      },
+    },
+    "Copy link",
+  );
+  const clock = el("p", { class: "fine" });
+  const box = $("#pair");
+  box.replaceChildren(
+    el("div", { class: "card qr" }, svg(qr)),
+    el(
+      "div",
+      { class: "actions" },
+      el("a", { class: "button", href: link }, "Open in Obsidian"),
+      copy,
+    ),
+    clock,
+  );
+  function tick() {
+    if (!clock.isConnected) return;
+    const seconds = Math.ceil((expires - Date.now()) / 1000);
+    if (seconds <= 0) {
+      box.replaceChildren();
+      $("#connect").hidden = true;
+      $("#owner").hidden = false;
+      $("#hint").textContent =
+        "The code expired. Use your passkey to get a new one.";
+      return;
+    }
+    clock.textContent =
+      "Use once · Expires in " +
+      Math.floor(seconds / 60) +
+      ":" +
+      String(seconds % 60).padStart(2, "0");
+    setTimeout(tick, 500);
+  }
+  tick();
+  async function check() {
+    if (!clock.isConnected) return;
+    const state = await api("/v1/auth").catch(() => null);
+    if (!clock.isConnected) return;
+    if (state?.claimed) {
+      $("#welcome").replaceChildren(
+        el("h1", {}, "Your first device is connected"),
+        el(
+          "p",
+          { class: "lede" },
+          "Save your recovery kit in Obsidian. You’ll need it if you lose access to your devices.",
+        ),
+        el("a", { class: "button", href: "/dashboard" }, "Open dashboard"),
+      );
+    } else setTimeout(check, 2500);
+  }
+  check();
+}
+if ($("#welcome")) setupPage();
 async function passkeySignIn(where) {
   try { await api("/v1/auth/passkey/verify", { response: await usePasskey(), purpose: "signin" }); load(); }
   catch (e) { const err = where.querySelector("[data-error]"); if (err) err.textContent = e.message; else alert(e.message); }

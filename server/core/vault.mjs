@@ -45,7 +45,7 @@ export const setupMinutes = 5;
  * @param {object} o.records storage.records
  * @param {{space:string, keys:Record<string,string>}} [o.roster] fixed lab roster
  */
-export async function openVault({ records, roster }) {
+export async function openVault({ records, roster, guided = false }) {
   const fixed = Boolean(roster);
   const factors = makeFactors({ records });
   let space = roster?.space ?? (await records.get("meta", "space"))?.space;
@@ -181,9 +181,26 @@ export async function openVault({ records, roster }) {
     async newSetupCode(minutes = setupMinutes) {
       dynamic();
       if (space) fail(409, "This server is already set up");
+      if (guided) fail(403, "Finish setup in your browser");
       const code = newSetupCode();
       const expires = Date.now() + Math.min(minutes, setupMinutes) * minute;
       await records.put("setup", codeHash(code), { expires }, expires);
+      return { code, expires };
+    },
+    // Called under serialize after enrollment or a fresh passkey assertion.
+    // Replace any previous QR. Legacy log codes live in a separate namespace.
+    async firstDeviceCode() {
+      dynamic();
+      if (!guided || space || !(await factors.enabled()))
+        fail(409, "Setup unavailable");
+      const code = newSetupCode();
+      const expires = Date.now() + setupMinutes * minute;
+      await records.put(
+        "setup",
+        "first-device",
+        { hash: codeHash(code), expires },
+        expires,
+      );
       return { code, expires };
     },
     async setupExpiry(code) {
@@ -202,7 +219,16 @@ export async function openVault({ records, roster }) {
         fail(400, "Invalid setup request");
       if (member.role !== "owner") fail(400, "The first device is the owner");
       if (space) fail(409, "This server is already set up");
-      if (!(await records.take("setup", codeHash(code))))
+      if (guided) {
+        const current = await records.get("setup", "first-device");
+        if (
+          !current ||
+          current.expires <= Date.now() ||
+          current.hash !== codeHash(code)
+        )
+          fail(403, "Open the server in your browser for a new link");
+        await records.remove("setup", "first-device");
+      } else if (!(await records.take("setup", codeHash(code))))
         fail(403, "This setup code is wrong or has expired");
       // Two valid codes at once: only the first claim wins.
       if (
