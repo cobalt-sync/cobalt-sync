@@ -225,50 +225,62 @@ function printKit(key: string, server: string) {
 // Enrollment belongs to the vault. Neither the dashboard nor the sync server
 // runs the browser code that gets the passkey secret.
 export function recoveryPasskeySetting(
-  el: HTMLElement,
+  setting: Setting,
   host: CobaltSync,
-  refresh?: () => void,
+  refresh: () => void,
 ) {
   if (!localPasskey || !Platform.isDesktopApp || !host.c.ownerRoot) return;
-  const setting = new Setting(el).setName("Recovery passkey");
   const hint =
-    "Unlock this vault on another computer with a passkey or security key. Keep your text kit too.";
+    "Restore this vault on another computer without a paired device. Keep your recovery kit too.";
   setting.setDesc(hint);
+  setting.descEl.setAttribute("aria-live", "polite");
   let pending: AbortController | undefined;
-  setting.addButton((b) =>
-    b.setButtonText("Add recovery passkey").onClick(async () => {
-      if (pending) {
-        pending.abort();
-        pending = undefined;
-        setting.setDesc(hint);
-        b.setButtonText("Add recovery passkey");
-        return;
-      }
-      const request = (pending = new AbortController());
-      b.setButtonText("Cancel");
-      setting.setDesc("Continue in your browser on this computer.");
+  setting.addButton((b) => {
+    const reset = () => {
+      pending = undefined;
+      b.setButtonText("Add recovery passkey");
+    };
+    async function start(request: AbortController) {
       try {
         const direct = await enroll(host, request.signal, (url) =>
-          el.win.open(url),
+          setting.settingEl.win.open(url),
         );
-        if (!request.signal.aborted) {
-          refresh?.();
-          setting.setDesc(
-            direct
-              ? "Recovery passkey saved and verified. Choose Use recovery passkey on another computer."
-              : "Recovery passkey saved. On another computer, open Add a device in your dashboard.",
-          );
-        }
+        if (request.signal.aborted) return;
+        refresh();
+        setting.setDesc(
+          direct
+            ? "Recovery passkey saved and verified. Keep your recovery kit too."
+            : "Recovery passkey saved. On another computer, open Add a device in your dashboard.",
+        );
       } catch (e) {
         if (!request.signal.aborted) setting.setDesc((e as Error).message);
       } finally {
-        if (pending === request) {
-          pending = undefined;
-          b.setButtonText("Add recovery passkey");
-        }
+        if (pending === request) reset();
       }
-    }),
-  );
+    }
+    reset();
+    // Keep Cancel interactive. Obsidian shows a spinner on async button handlers.
+    b.onClick(() => {
+      if (pending) {
+        pending.abort();
+        reset();
+        setting.setDesc(hint);
+        return;
+      }
+      if (!host.channel.supportsOwnerCheck) {
+        setting.setDesc(
+          host.channel.online
+            ? "Update the Cobalt Sync server before adding a recovery passkey."
+            : "Reconnect to the server before adding a recovery passkey.",
+        );
+        return;
+      }
+      pending = new AbortController();
+      b.setButtonText("Cancel");
+      setting.setDesc("Continue in your browser on this computer.");
+      void start(pending);
+    });
+  });
   return () => pending?.abort();
 }
 

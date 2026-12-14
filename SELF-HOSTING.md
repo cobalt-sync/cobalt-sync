@@ -35,7 +35,7 @@ Use a private [Tailscale Serve](https://tailscale.com/docs/features/tailscale-se
 
 1. Choose the owner’s Tailscale login before starting the server. Compute its SHA-256 digest with `printf %s 'owner@example.com' | sha256sum`, substituting the exact login in lowercase without spaces or a newline. Set `TAILSCALE_SETUP_OWNER_SHA256` to the 64 hex characters.
 2. Set `TRUST_PROXY=1` and `PUBLIC_URL` to the exact HTTPS origin, including any nonstandard port. Set `TAILSCALE_SETUP_PROXY_IP` to the address the server sees as the proxy. This defaults to `127.0.0.1`. With Docker bridge networking, verify the host gateway using `docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' cobalt-sync`.
-3. Open the WebUI from a device signed in to that account. Select **Set up Cobalt Sync**, then **Create passkey** (recommended) or **Continue without a passkey**. Enable the plugin, then choose **Open in Obsidian** or scan the QR code on a phone using the same Tailscale account. Save the recovery kit in Obsidian.
+3. Open the WebUI from a device signed in to that account. Select **Set up Cobalt Sync**, then **Create sign-in passkey** (recommended) or **Continue without a passkey**. Enable the plugin, then choose **Open in Obsidian** or scan the QR code on a phone using the same Tailscale account. Save the recovery kit in Obsidian.
 4. If you leave before connecting a device, reopen the WebUI. If you created a passkey, use it to get a new code. Otherwise you can choose either option again. Only the newest code works, once, for five minutes. Setup codes from logs and the CLI are disabled in this mode.
 
 ## 3. Protect sign-in
@@ -44,7 +44,7 @@ On a connected device, choose **Settings → Cobalt Sync → Open dashboard**. O
 
 Save the recovery kit somewhere safe. You can restore a new device with that kit alone. Never enter your recovery key on the dashboard.
 
-You can add a passkey, an authenticator app or both under **Sign-in security**. Passkeys need HTTPS or localhost. Once you enable a sign-in method, opening the dashboard from Obsidian and accepting an invitation to join someone else’s vault require additional verification. Removing a device from the dashboard always requires a passkey or authenticator code.
+You can add a passkey, an authenticator app or both in the dashboard. Passkeys need HTTPS or localhost. Once you enable a sign-in method, opening the dashboard from Obsidian and accepting an invitation to join someone else’s vault require additional verification. Removing a device from the dashboard always requires a passkey or authenticator code.
 
 **Protect recovery and device approvals.** Set up a passkey or authenticator on the dashboard. Cobalt will then ask you to verify on the owner device each time you view or replace the kit, enroll a recovery passkey, approve a device, invite someone or remove a device. Choose **Verify in browser** and return to Obsidian when verified. No dashboard session is required. With no sign-in method, anyone using an unlocked owner device can do these things.
 
@@ -62,7 +62,7 @@ Cobalt shows the kit once during first setup. It closes after 30 seconds or when
 2. Enter the eight digits shown on the new device and choose **Approve device**. Never use a code someone sends you. Verify on the connected device if prompted.
 3. If you have no connected owner device, choose **Use recovery instead** and open your latest kit or enter the key in Obsidian.
 
-**Dashboard passkeys** verify sign-in and sensitive actions. They cannot decrypt notes. Under **Sign-in security**, you can rename or remove a key. The badge identifies the key used for the current session. Removing a key does not disconnect a paired device.
+**Sign-in passkeys** open the dashboard and confirm sensitive actions. They cannot decrypt notes. Under **Sign-in passkeys**, you can rename or remove a key. The badge identifies the key used for the current session. Removing a key does not disconnect a paired device.
 **Recovery passkeys are experimental and desktop only.** You need the separate desktop build, a compatible browser and a passkey provider or security key that supports WebAuthn PRF. Keep the text kit as a backup.
 
 - **Set up once per vault.** On a connected owner computer, open **Settings → Cobalt Sync → Add recovery passkey**. Follow the prompts to enroll the recovery passkey and verify the change with your existing sign-in method if prompted. Wait for Obsidian to confirm that the passkey was saved and verified.

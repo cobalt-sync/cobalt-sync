@@ -34,7 +34,7 @@ Your devices encrypt notes and attachments before upload. The server sees device
 
 **Accounts and network access.** Self-hosting requires a compatible server. You don’t need a Cobalt account or a paid plan. The plugin connects to the server you choose for pairing, sign-in, recovery and sync. Use HTTPS for remote access. The plugin sends no analytics.
 
-**Camera and files.** QR scans run on your device. You can paste a link instead. The plugin can read a QR image or recovery file you select outside the vault. You choose where to save your recovery kit. Dashboard passkeys verify your identity. They cannot decrypt notes.
+**Camera and files.** QR scans run on your device. You can paste a link instead. The plugin can read a QR image or recovery file you select outside the vault. You choose where to save your recovery kit. Sign-in passkeys open the dashboard and confirm sensitive actions. They can’t decrypt notes. A separate [recovery passkey](SELF-HOSTING.md#3-protect-sign-in) can restore your vault in the experimental desktop build.
 
 [Development guide](DEVELOPMENT.md) · [Report a bug](https://github.com/cobalt-sync/cobalt-sync/issues)
 

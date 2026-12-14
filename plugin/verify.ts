@@ -79,7 +79,7 @@ class VerifyOwner extends Modal {
     url.hash = this.token;
     const el = this.contentEl;
     el.createEl("p", {
-      text: "Verify with your passkey or authenticator, then return to Obsidian. This request expires in two minutes.",
+      text: "Use your sign-in passkey or authenticator code, then return to Obsidian. This request expires in two minutes.",
     });
     const link = el.createEl("a", {
       cls: "cobalt-sync-dashboard-link",

@@ -575,11 +575,29 @@
   color: var(--cobalt-danger);
 }
 
-@media (hover: hover) {
-  .cobalt-sync-ui button.mod-cta:not(.mod-warning, .mod-destructive, :disabled):hover,
-  :is(.cobalt-sync-settings, .cobalt-sync-verify-owner) a.cobalt-sync-dashboard-link:hover {
-    background: color-mix(in srgb, var(--cobalt-action) 90%, black);
-  }
+.cobalt-sync-key-names:not(:empty) {
+  margin-top: 5px;
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+.cobalt-sync-ui :is(button:enabled, a[href]) {
+  cursor: pointer;
+}
+.cobalt-sync-ui :is(button, a[href]):focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 3px;
+}
+/* Obsidian desktop can report hover: none even with a mouse. */
+.cobalt-sync-ui :is(.setting-item-control, .cobalt-sync-start, .cobalt-sync-invite-actions, .modal-content) > button:enabled:not(.mod-cta, .mod-warning, .mod-destructive):hover {
+  background: var(--background-modifier-hover);
+  box-shadow: inset 0 0 0 1px var(--background-modifier-border-hover);
+}
+.cobalt-sync-ui button:enabled:is(.mod-warning, .mod-destructive):hover {
+  filter: brightness(0.88);
+}
+.cobalt-sync-ui button.mod-cta:not(.mod-warning, .mod-destructive, :disabled):hover,
+:is(.cobalt-sync-settings, .cobalt-sync-verify-owner) a.cobalt-sync-dashboard-link:hover {
+  background: color-mix(in srgb, var(--cobalt-action) 90%, black);
 }
 
 .is-mobile .cobalt-sync-settings .setting-item-control:has(button.mod-cta),

@@ -53,11 +53,11 @@ export function setupWelcome(resume) {
   <div id="owner" ${resume ? "" : "hidden"}>
     <p class="fine" id="step">Step 1 of 2</p>
     <h1 tabindex="-1" id="owner-title">Secure your server</h1>
-    <p class="lede" id="hint">This passkey signs you in to the dashboard. It can’t unlock notes or connect a new device on its own.</p>
-    <button type="button" id="proceed" data-resume="${resume}">Create passkey</button>
+    <p class="lede" id="hint">Open the dashboard and confirm sensitive actions. This won’t unlock your notes.</p>
+    <button type="button" id="proceed" data-resume="${resume}">Create sign-in passkey</button>
     <div id="alternative" ${resume ? "hidden" : ""}>
       <button type="button" class="link" id="skip">Continue without a passkey</button>
-      <p class="fine">Open the dashboard from a connected device. Keep your recovery kit in case you lose access.</p>
+      <p class="fine">Until you add a sign-in method, anyone using an unlocked owner device can view your recovery kit and approve devices.</p>
     </div>
     <p role="alert" id="problem" class="error"></p>
   </div>
@@ -136,8 +136,8 @@ export function approve() {
   return layout(
     "Verify your invitation",
     `<div id="approve"><h1>Verify your invitation</h1>
-<p class="lede">Use your passkey only if you just opened an invitation in Obsidian on this device. Your notes stay encrypted.</p>
-<p><button type="button" data-approve>Verify with passkey</button></p>
+<p class="lede">Use your sign-in passkey only if you just opened an invitation in Obsidian on this device. Your notes stay encrypted.</p>
+<p><button type="button" data-approve>Use sign-in passkey</button></p>
 <p class="error" data-error></p>
 </div>`,
   );
@@ -176,6 +176,12 @@ button.quiet{background:transparent;color:var(--bad);border:1px solid var(--line
 .verify form{margin-top:18px}
 button.danger{background:#b42318}
 button:disabled{opacity:.58;cursor:wait}
+:is(button,.button):focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+@media(hover:hover){
+  :is(button:enabled,.button):hover{filter:brightness(.88)}
+  :is(button.secondary,button.quiet,.actions button):enabled:hover{background:color-mix(in srgb,var(--fg) 9%,var(--card));border-color:var(--muted);filter:none}
+  button.link:enabled:hover{text-decoration:underline;filter:none}
+}
 @media(max-width:480px){.row{flex-wrap:wrap}.row .who{flex-basis:70%}.row>button{width:100%;margin:0;min-height:44px}.row .key-actions{width:100%}.row .key-actions button{flex:1;min-height:44px}.row.key .who{flex-basis:100%}main{padding:20px 16px}header{margin-bottom:28px}}
 .empty{padding:14px 16px;color:var(--muted)}
 .key-actions{display:flex;gap:10px;align-items:center}.row .key-actions button{margin:0;padding:8px 12px;font-size:14px}.key-actions .quiet{background:var(--card)}
@@ -237,7 +243,7 @@ function setupPage() {
     $("#step").textContent = "Step 2 of 2";
     $("#owner-title").textContent = "Finish connecting your first device";
     $("#hint").textContent =
-      "Use your passkey to get a new code. This replaces the previous code.";
+      "Use your sign-in passkey to get a new code. This replaces the previous code.";
     button.textContent = "Get a new code";
   }
   if (!enroll) resume();
@@ -417,7 +423,7 @@ function confirmRemoval(app,d,m){
   };
   const s=d.security;
   if(s.passkeys.length && passkeys())
-    card.append(el("button",{onclick:()=>submit("passkey")},"Remove with a passkey"));
+    card.append(el("button",{onclick:()=>submit("passkey")},"Remove with sign-in passkey"));
   if(s.totp){
     const input=el("input",{id:"remove-code",inputmode:"numeric",autocomplete:"one-time-code",pattern:"[0-9]{6}",maxlength:"6",required:""});
     card.append(el("form",{onsubmit:e=>{e.preventDefault();submit("code")}},
@@ -445,7 +451,7 @@ async function addDevice(app,button) {
     app.replaceChildren(el("h1",{},"Add a device"),
       el("p",{class:"lede"},"Open this link in Obsidian on the new device. Approve it on a connected device or use your recovery kit."),
       card,clock,el("a",{class:"button",href:link},"Open in Obsidian"),copy,back,
-      el("p",{class:"fine"},"Your dashboard passkey can’t unlock your notes. Only enter a recovery key in Obsidian."));
+      el("p",{class:"fine"},"Your sign-in passkey can’t unlock your notes. Only enter a recovery key in Obsidian."));
     function tick(){
       if(!clock.isConnected)return;
       const seconds=Math.max(0,Math.ceil((until-Date.now())/1000));
@@ -514,7 +520,7 @@ function security(s) {
     }
     async function remove() {
       const effect = recovery ? "This stops future downloads for this recovery passkey. It won’t erase copies already saved."
-        : (s.passkeys.length === 1 && !s.totp ? "This is your last sign-in method. You’ll need a connected device to open the dashboard. Invitations will no longer require a second check." : "You won’t be able to sign in with this passkey.");
+        : (s.passkeys.length === 1 && !s.totp ? "This is your last sign-in method. Anyone using an unlocked owner device will be able to view the recovery kit and approve devices." : "You won’t be able to sign in with this passkey.");
       if (!confirm("Remove “"+k.name+"”? "+effect+(current?" This will sign you out.":""))) return;
       try { await changeSecurity(s,path+"remove",{id:k.id}); }
       catch(e) { alert(e.message); }
@@ -525,28 +531,29 @@ function security(s) {
       el("div",{class:"key-actions"},el("button",{class:"secondary",onclick:rename},"Rename"),el("button",{class:"quiet",onclick:remove},"Remove")));
   }
   const addKey = el("div", { class: "row" },
-    el("div", { class: "who" }, el("div", {}, "Add a passkey or security key"),
-      el("div", { class: "sub" }, passkeys() ? "Use your phone, computer or a YubiKey." : "Passkeys need HTTPS. Open this page through your HTTPS address.")),
+    el("div", { class: "who" }, el("div", {}, "Phone, computer or security key"),
+      el("div", { class: "sub" }, passkeys() ? "Use Face ID, Windows Hello or a YubiKey." : "Passkeys need HTTPS. Open this page through your HTTPS address.")),
     el("button", { class: "secondary", ...(passkeys() ? {} : { disabled: "" }), onclick: async () => {
       const name = prompt("Name this passkey", "Passkey"); if (name === null) return;
       try { const o = await api("/v1/admin/passkey/options", {}); await changeSecurity(s,"/v1/admin/passkey/add",{response:await createPasskey(o),name}); }
       catch (e) { if (e.name !== "NotAllowedError") alert(e.message); }
-    } }, "Add passkey"));
+    } }, "Add sign-in passkey"));
   const totpRow = s.totp
     ? el("div", { class: "row" }, el("div", { class: "who" }, el("div", {}, "Authenticator app ", el("span", { class: "ok" }, "On")), el("div", { class: "sub" }, "6-digit codes from Google Authenticator, 1Password, Authy and others.")),
         el("button", { class: "quiet", onclick: async () => { if (!confirm("Turn off authenticator codes?")) return; try { await changeSecurity(s,"/v1/admin/totp/remove"); } catch(e) { alert(e.message); } } }, "Turn off"))
     : el("div", { class: "row" }, el("div", { class: "who" }, el("div", {}, "Authenticator app"), el("div", { class: "sub" }, "6-digit codes from Google Authenticator, 1Password, Authy and others."), el("div", { class: "setup", id: "totp-setup" })),
         el("button", { class: "secondary", onclick: () => startTotp(s) }, "Set up"));
   return el("div", {},
-    el("h2", {}, "Dashboard passkeys ("+s.passkeys.length+")"),
-    el("p",{class:"fine"},"This passkey signs you in to the dashboard. It can’t unlock notes or connect a new device on its own."),
+    el("h2", {}, "Sign-in passkeys ("+s.passkeys.length+")"),
+    el("p",{class:"fine"},"Open the dashboard and confirm sensitive actions. This won’t unlock your notes."),
     el("div", { class: "list" }, ...s.passkeys.map(k=>keyRow(k,false)), addKey),
     el("h2", {}, "Verification codes"),
     el("div", { class: "list" }, totpRow),
-    ...(s.recovery.length ? [
-      el("h2", {}, "Recovery passkeys ("+s.recovery.length+")"),
-      el("p",{class:"fine"},"These restore vault access. They’re separate from dashboard sign-in."),
-      el("div",{class:"list"},...s.recovery.map(k=>keyRow(k,true)))] : []));
+    el("h2", {}, "Recovery passkeys ("+s.recovery.length+")"),
+    el("p",{class:"fine"}, s.recovery.length
+      ? "Use these in Obsidian to restore your vault without another device."
+      : "To restore your vault without a paired device, use your recovery kit or add a recovery passkey in Obsidian on desktop (experimental)."),
+    ...(s.recovery.length ? [el("div",{class:"list"},...s.recovery.map(k=>keyRow(k,true)))] : []));
 }
 async function startTotp(s) {
   const t = await api("/v1/admin/totp/start", {});
@@ -585,7 +592,7 @@ async function ownerPage() {
       }
     }
     if (info.passkeys && passkeys())
-      controls.append(el("button", {type:"button", onclick:()=>confirm()}, "Verify with passkey"));
+      controls.append(el("button", {type:"button", onclick:()=>confirm()}, "Use sign-in passkey"));
     if (info.totp) {
       const code = el("input", {inputmode:"numeric", autocomplete:"one-time-code", maxlength:"6", required:"", pattern:"[0-9]{6}"});
       controls.append(el("form", {onsubmit:e=>{e.preventDefault(); confirm(code.value); code.value="";}},

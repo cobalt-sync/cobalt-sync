@@ -117,8 +117,7 @@ export class Preferences extends PluginSettingTab {
       this.refreshDevices();
       new Setting(el).setName("Recovery and security").setHeading();
       if (p.members.find((m) => m.device === p.c.device)?.role === "owner") {
-        const refreshKeys = passkeyList(el, p);
-        const stopPasskey = recoveryPasskeySetting(el, p, refreshKeys);
+        const stopPasskey = passkeySettings(el, p);
         new Setting(el)
           .setName("Recovery kit")
           .setDesc("Save your key in case you lose access to your devices.")
@@ -176,38 +175,40 @@ export class Preferences extends PluginSettingTab {
   }
 }
 
-function passkeyList(el: HTMLElement, host: CobaltSync) {
-  if (!host.channel.supportsKeyNames || !host.channel.online) return;
-  const keys = new Setting(el).setName("Passkeys").setDesc("Loading…");
+function passkeySettings(el: HTMLElement, host: CobaltSync) {
+  const signIn = new Setting(el)
+    .setName("Sign-in passkeys")
+    .setDesc(
+      "Open the dashboard and confirm sensitive actions. These keys can’t unlock your notes.",
+    );
+  const recovery = new Setting(el)
+    .setName("Recovery passkeys")
+    .setDesc("Restore this vault on another computer without a paired device.");
+  const stop = recoveryPasskeySetting(recovery, host, refresh);
+  recovery.settingEl.hidden = !stop;
+  const signInNames = signIn.infoEl.createDiv({ cls: "cobalt-sync-key-names" });
+  const recoveryNames = recovery.infoEl.createDiv({
+    cls: "cobalt-sync-key-names",
+  });
   let latest = 0;
   function refresh() {
+    if (!host.channel.supportsKeyNames || !host.channel.online) return;
     const version = ++latest;
-    void host.channel
-      .request({ type: "keyNames" })
-      .then(({ signIn, recovery, protected: secured }) => {
-        if (!keys.settingEl.isConnected || version !== latest) return;
-        if (!Array.isArray(signIn) || !Array.isArray(recovery)) {
-          keys.setDesc("Open the dashboard to see your passkeys.");
-          return;
-        }
-        keys.setDesc(
-          createFragment((f) => {
-            if (secured === false)
-              f.createDiv({
-                text: "Anyone using this device can access recovery and approve devices. Add a passkey or authenticator in the dashboard.",
-              });
-            else if (!signIn.length && !recovery.length)
-              f.createDiv({ text: "No passkeys added." });
-            for (const name of signIn)
-              f.createDiv({ text: name + " · Sign-in" });
-            for (const name of recovery)
-              f.createDiv({ text: name + " · Recovery" });
-          }),
+    void host.channel.request({ type: "keyNames" }).then((reply) => {
+      if (!signIn.settingEl.isConnected || version !== latest) return;
+      if (!Array.isArray(reply.signIn) || !Array.isArray(reply.recovery))
+        return;
+      if (reply.protected === false)
+        signIn.setDesc(
+          "Anyone using this device can view the recovery kit and approve devices. Add a sign-in passkey or authenticator in the dashboard.",
         );
-      });
+      signInNames.setText(reply.signIn.join(" · "));
+      recoveryNames.setText(reply.recovery.join(" · "));
+      recovery.settingEl.hidden = !stop && !reply.recovery.length;
+    });
   }
   refresh();
-  return refresh;
+  return stop;
 }
 
 function dashboardSetting(el: HTMLElement, host: CobaltSync) {

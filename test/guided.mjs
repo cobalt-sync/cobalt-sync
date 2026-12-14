@@ -85,7 +85,7 @@ test("Tailscale first run, passkey renewal after restart and one-time Obsidian c
   await click("Set up Cobalt Sync");
   await page.screenshot({ path: ".lab/guided-choice.png" });
   const skipped = await send("/v1/setup/without-passkey", {});
-  await click("Create passkey");
+  await click("Create sign-in passkey");
   const old = await link();
   await assert.rejects(
     join(skipped.json.link, { name: "Test", label: "Old", http: send }),
@@ -131,6 +131,8 @@ test("Tailscale first run, passkey renewal after restart and one-time Obsidian c
   await page.getByText("Test phone", { exact: false }).first().waitFor();
   await page.getByText("Owner passkey", { exact: true }).waitFor();
   await page.getByText("Used to sign in").waitFor();
+  await page.getByRole("heading", { name: "Sign-in passkeys (1)" }).waitFor();
+  await page.getByRole("heading", { name: "Recovery passkeys (0)" }).waitFor();
   page.once("dialog", (d) => d.accept("Blue YubiKey"));
   await click("Rename");
   await page.getByText("Blue YubiKey").waitFor();

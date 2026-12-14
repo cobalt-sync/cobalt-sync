@@ -12,10 +12,13 @@ import { b64url as b64 } from "../shared/pairing.mjs";
 function page(nonce, options) {
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>${productName} recovery</title>
-<style nonce="${nonce}">body{font:17px/1.6 system-ui;max-width:26rem;margin:12vh auto;padding:1rem;color:#17233e;background:#fafaff}h1{line-height:1.2;font-size:1.75rem}button{background:#224ed8;color:white;border:0;border-radius:9px;font:inherit;padding:.55em 1em}button:disabled{opacity:.55}</style>
+<style nonce="${nonce}">body{font:17px/1.6 system-ui;max-width:26rem;margin:12vh auto;padding:1rem;color:#17233e;background:#fafaff}h1{line-height:1.2;font-size:1.75rem}button{background:#224ed8;color:white;border:0;border-radius:9px;font:inherit;padding:.55em 1em}button:enabled{cursor:pointer}button:disabled{opacity:.55;cursor:wait}
+button:focus-visible{outline:3px solid #224ed8;outline-offset:3px}
+@media(hover:hover){button:enabled:hover{background:#193da9}}
+button:enabled:active{background:#132e80}</style>
 <main><strong>${productName} · On this computer</strong>
 <h1>${!options.enroll ? "Unlock your vault" : "Create a recovery passkey"}</h1>
-<p id="message">${!options.enroll ? "Use a recovery passkey you saved in Obsidian." : "Your browser may ask you twice. Save a passkey, then use it to confirm recovery works."}</p>
+<p id="message" role="status">${!options.enroll ? "Choose the recovery passkey you added in Obsidian. Your sign-in passkey can’t unlock notes." : "This key restores your vault. It’s separate from your sign-in passkey. Save it, then use it once to check that it works."}</p>
 <button id="go">Continue</button></main>
 <script nonce="${nonce}">
 const settings=${JSON.stringify(options)};
@@ -56,7 +59,7 @@ go.onclick=async()=>{
   if(!result.ok)throw Error("expired");
   statusText.textContent="Return to Obsidian to finish. You can close this tab.";go.remove();
  }catch(e){
-   statusText.textContent=e.message==="unsupported"?"This passkey or browser doesn’t support recovery. Use another provider or your text kit.":"Couldn’t confirm your passkey. Try again in Obsidian or use your text kit.";
+   statusText.textContent=e.message==="unsupported"?"This browser or key doesn’t support recovery. Try another passkey provider or use your recovery kit.":"Couldn’t confirm your passkey. Try again in Obsidian or use your text kit.";
    go.disabled=false;
  }
 };

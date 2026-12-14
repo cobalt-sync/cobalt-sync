@@ -231,9 +231,9 @@ export class ConnectModal extends Modal {
     }
     const method = methods.totp
       ? methods.passkeys
-        ? "Use your passkey or enter a code from your authenticator app."
+        ? "Use your sign-in passkey or enter an authenticator code."
         : "Enter the 6-digit code from your authenticator app."
-      : "Use the passkey you saved for this server.";
+      : "Use your sign-in passkey for this server.";
     contentEl.createEl("p", {
       cls: "cobalt-sync-connect-lede",
       text:
@@ -268,7 +268,7 @@ export class ConnectModal extends Modal {
         });
         contentEl.createEl("p", {
           cls: "cobalt-sync-connect-lede",
-          text: "Use your passkey, then return here. Obsidian will continue automatically.",
+          text: "Use your sign-in passkey, then return here. Obsidian will continue automatically.",
           attr: { role: "status" },
         });
         const back = contentEl.createEl("button", { text: "Back" });
@@ -680,7 +680,7 @@ export class RestoreModal extends Modal {
     this.screen(
       this.link ? "Add this device" : "Restore your vault",
       this.link
-        ? "Your dashboard passkey signs you in. To unlock your notes, use your recovery kit or pair from another device in Obsidian."
+        ? "Your sign-in passkey can’t unlock notes. To unlock your notes, use your recovery kit or pair from another device in Obsidian."
         : "Choose the text file you saved with your recovery key.",
     );
     const picker = this.contentEl.createEl("input", {
@@ -695,7 +695,7 @@ export class RestoreModal extends Modal {
     );
     this.button("Enter key instead", () => this.manual(), true);
     if (this.wraps.length)
-      this.button("Back to passkey", () => this.passkey(), true);
+      this.button("Back to recovery passkey", () => this.passkey(), true);
     picker.onchange = async () => {
       const file = picker.files?.[0];
       picker.value = "";

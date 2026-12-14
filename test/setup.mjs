@@ -287,7 +287,9 @@ try {
   await plugin(a, (t) => t.app.setting.close());
   await web.goto(desktopLink);
   await web.waitForSelector(".row .who");
-  await web.getByRole("button", { name: "Add passkey", exact: true }).click();
+  await web
+    .getByRole("button", { name: "Add sign-in passkey", exact: true })
+    .click();
   await web.getByText("Windows Hello", { exact: true }).waitFor();
   console.log("PASS passkey added with WebAuthn");
   await web.getByRole("button", { name: "Set up" }).click();
@@ -338,7 +340,7 @@ try {
       .waitFor({ timeout: 5000 });
     assert(!web.url().includes("#"));
     assert.equal(await a.locator(".cobalt-sync-kit-key").count(), 0);
-    await web.getByRole("button", { name: "Verify with passkey" }).click();
+    await web.getByRole("button", { name: "Use sign-in passkey" }).click();
     await web
       .getByRole("heading", { name: "Verified", exact: true })
       .waitFor({ timeout: 7000 });
@@ -673,7 +675,9 @@ try {
     /In this note|No one else is here/i,
   );
   await mobileSettings
-    .getByText("Windows Hello · Sign-in")
+    .locator(".setting-item")
+    .filter({ hasText: "Sign-in passkeys" })
+    .getByText("Windows Hello", { exact: true })
     .waitFor({ timeout: 4000 });
   const openDashboard = mobileSettings.getByRole("button", {
     name: "Open dashboard",
@@ -1070,7 +1074,7 @@ try {
   const verified = web.waitForResponse((r) =>
     r.url().endsWith("/v1/auth/passkey/verify"),
   );
-  await web.getByRole("button", { name: "Verify with passkey" }).click();
+  await web.getByRole("button", { name: "Use sign-in passkey" }).click();
   assert.equal((await verified).headers()["set-cookie"], undefined);
   await web.getByRole("heading", { name: "Identity verified" }).waitFor();
   await pasted.getByText(/invited you to share/).waitFor({ timeout: 10000 });
@@ -1156,7 +1160,9 @@ try {
     (r) => r.url().endsWith("/v1/admin/remove"),
     { timeout: 10000 },
   );
-  await web.getByRole("button", { name: "Remove with a passkey" }).click();
+  await web
+    .getByRole("button", { name: "Remove with sign-in passkey" })
+    .click();
   assert.equal((await removal).status(), 200);
   await until("owner rotates after dashboard approval", () =>
     plugin(a, (t) => t.c.epoch === 1),
@@ -1212,8 +1218,34 @@ try {
     });
     const url = await page.evaluate(() => window.localRecoveryUrl);
     assert(/^http:\/\/cobalt-[a-f0-9]{48}\.localhost:\d+\/#/.test(url));
+    const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+    await cancel.waitFor();
     await web.goto(url);
-    await web.getByRole("button", { name: "Continue" }).click();
+    const proceed = web.getByRole("button", { name: "Continue" });
+    const initial = await proceed.evaluate(
+      (el) => getComputedStyle(el).backgroundColor,
+    );
+    await proceed.hover();
+    assert.notEqual(
+      await proceed.evaluate((el) => getComputedStyle(el).backgroundColor),
+      initial,
+    );
+    assert.equal(
+      await proceed.evaluate((el) => getComputedStyle(el).cursor),
+      "pointer",
+    );
+    await cancel.hover();
+    assert(await cancel.isEnabled());
+    assert.equal(
+      await cancel.evaluate((el) => getComputedStyle(el).cursor),
+      "pointer",
+    );
+    assert.equal(await cancel.locator(".loading-spinner, .spinner").count(), 0);
+    assert.equal(
+      await cancel.evaluate((el) => el.matches(".is-loading, .mod-loading")),
+      false,
+    );
+    await proceed.click();
     await web
       .getByText("Return to Obsidian", { exact: false })
       .waitFor({ timeout: 12000 });
@@ -1222,16 +1254,59 @@ try {
   await kit.locator("button.mod-cta").click();
   if (desktopRecovery) {
     const security = await openSettings(a);
-    await passkeyFromObsidian(
-      security,
-      security.getByRole("button", { name: "Add recovery passkey" }),
+    const addKey = security.getByRole("button", {
+      name: "Add recovery passkey",
+    });
+    await security.evaluate(() => {
+      const original = window.open;
+      window.open = () => {
+        window.open = original;
+        return null;
+      };
+    });
+    await addKey.click();
+    await security
+      .getByText("Continue in your browser on this computer.")
+      .waitFor();
+    const cancel = security.getByRole("button", {
+      name: "Cancel",
+      exact: true,
+    });
+    // Offscreen Electron windows can report no mouse. Exercise the actual
+    // :hover rule in the Settings renderer even on a headless CI worker.
+    const css = await security.context().newCDPSession(security);
+    await css.send("DOM.enable");
+    await css.send("CSS.enable");
+    const { root } = await css.send("DOM.getDocument");
+    const { nodeId } = await css.send("DOM.querySelector", {
+      nodeId: root.nodeId,
+      selector:
+        ".cobalt-sync-settings .setting-item:has(.cobalt-sync-key-names) button",
+    });
+    const color = () =>
+      cancel.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const resting = await color();
+    await css.send("CSS.forcePseudoState", {
+      nodeId,
+      forcedPseudoClasses: ["hover"],
+    });
+    assert.notEqual(await color(), resting);
+    await css.detach();
+    await cancel.click();
+    await addKey.waitFor({ timeout: 3000 });
+    console.log(
+      "PASS recovery setup can be cancelled and retried with visible hover feedback",
     );
+    await passkeyFromObsidian(security, addKey);
     await verifyOwner("Add a recovery passkey");
     await security
       .getByText(/Recovery passkey saved and verified/)
       .waitFor({ timeout: 10000 });
     await security
-      .getByText(/Recovery passkey .+ · Recovery/)
+      .locator(".setting-item")
+      .filter({ hasText: "Recovery passkeys" })
+      .locator(".cobalt-sync-key-names")
+      .filter({ hasText: /Recovery passkey .+/ })
       .waitFor({ timeout: 5000 });
     await plugin(a, (t) => t.app.setting.close());
     console.log(
