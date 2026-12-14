@@ -194,7 +194,8 @@ export class VaultSync {
     }
     return moved.size > 0;
   }
-  async capture(dirty) {
+  /** @param {Iterable<string>} dirty @param {Version} [deletion] */
+  async capture(dirty, deletion) {
     const ops = [];
     let matches,
       adopted = false;
@@ -212,7 +213,17 @@ export class VaultSync {
       const row = this.disk.get(path);
       this.held.delete(path);
       if (!bytes) {
-        if (row) this.missing.add(path);
+        // Authorization belongs to the exact local version from the prompt.
+        // A rename, replacement or edit during the prompt invalidates it.
+        if (
+          bytes === undefined &&
+          row &&
+          row === deletion &&
+          !this.missing.has(path)
+        ) {
+          this.publishRemoval(row);
+          adopted = true;
+        } else if (row) this.missing.add(path);
         continue;
       }
       this.missing.delete(path);
@@ -279,7 +290,7 @@ export class VaultSync {
     }
     return adopted || ops.length > 0;
   }
-  /** @param {{all?:boolean, paths?:string[], moves?:[string,string][], busy?:Set<string>, project?:boolean, budget?:number}} [options] */
+  /** @param {{all?:boolean, paths?:string[], moves?:[string,string][], deletions?:Version[], busy?:Set<string>, project?:boolean, budget?:number}} [options] */
   sync(options) {
     return this.serial(() => this.syncNow(options));
   }
@@ -287,6 +298,7 @@ export class VaultSync {
     all = false,
     paths = [],
     moves = [],
+    deletions = [],
     busy = new Set(),
     project = true,
     budget = Infinity,
@@ -298,9 +310,17 @@ export class VaultSync {
       const found = await this.io.scan();
       this.backlog = [...new Set([...this.disk.keys(), ...found])];
     }
+    // A scan or a group of deletions always needs review.
+    const deletion =
+      !all &&
+      !this.scanning &&
+      deletions.length === 1 &&
+      !this.held.has(deletions[0].path)
+        ? deletions[0]
+        : undefined;
     if (this.scanning)
       for (const path of this.backlog.splice(0, budget * 6)) dirty.add(path);
-    if (await this.capture(dirty)) changed = true;
+    if (await this.capture(dirty, deletion)) changed = true;
     if (changed) this.save();
     if (this.scanning || !project || (!this.pending && !this.held.size)) return;
     await this.project(busy, budget);
@@ -444,6 +464,11 @@ export class VaultSync {
       this.disk.get(path) !== row
     )
       throw Error("The file changed. Review it again.");
+    this.publishRemoval(row);
+    this.save();
+  }
+  publishRemoval(row) {
+    const { path } = row;
     batches(
       [
         {
@@ -460,7 +485,6 @@ export class VaultSync {
     );
     this.disk.delete(path);
     this.missing.delete(path);
-    this.save();
   }
   undoMissing(path, body) {
     return this.serial(() => this.undoMissingNow(path, body));
@@ -483,7 +507,8 @@ export class VaultSync {
     return this.serial(() => this.saveCopyNow(path, bytes, alwaysCopy));
   }
   async saveCopyNow(path, bytes, alwaysCopy) {
-    if (this.awaitingFirstSync) throw Error("Finish connecting this vault first.");
+    if (this.awaitingFirstSync)
+      throw Error("Finish connecting this vault first.");
     let dest = path;
     const reserved = new Set(
       [...this.history.targets().values()].map((row) => row.path),

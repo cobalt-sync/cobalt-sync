@@ -337,6 +337,21 @@ try {
     );
   });
 
+  await b.evaluate(() => {
+    const file = app.vault.getFileByPath("Phone/Groceries.md");
+    window.deletingNote = app.fileManager.promptForDeletion(file);
+  });
+  await b.locator(".modal button.mod-warning").click();
+  assert.equal(await b.evaluate(() => window.deletingNote), true);
+  await until(
+    "a single phone deletion syncs without another confirmation",
+    async () =>
+      !existsSync(join(desk.root, "Phone/Groceries.md")) &&
+      !existsSync(join(mobile.root, "Phone/Groceries.md")) &&
+      (await current(a)) &&
+      (await current(b)),
+  );
+
   // Cold restart of the phone. Mobile state must reload from the vault.
   await until(
     "phone queue drained before closing",

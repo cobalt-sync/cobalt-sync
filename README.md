@@ -26,6 +26,8 @@ Use a local vault with other sync services turned off. Keep it outside iCloud, O
 4. **Connect another device.** Enable the plugin in the vault you want to sync. On your connected device open **Settings → Cobalt Sync → Add a device**. On the new device, choose **Scan QR code** or **Enter address or link**. Enter the eight digits from the new device on the first one. Choose **Approve device**, then verify in the browser on the first device.
 5. **Check your first sync.** If both vaults have files, review the [first sync summary](RECOVERY.md#first-sync). Choose **Keep both** if you’re unsure. Create a note on one device and edit it on the other to check that changes travel both ways.
 
+Deleting one file through Obsidian also deletes it on your other devices. You can restore it from [File history](RECOVERY.md). Cobalt asks before syncing unexpected or grouped removals.
+
 [Server setup and troubleshooting](SELF-HOSTING.md) · [File limits and history](RECOVERY.md) · [Try two local editors](DEVELOPMENT.md#try-two-real-editors)
 
 ### What stays private?

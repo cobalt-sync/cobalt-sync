@@ -55,17 +55,17 @@ export class Recovery extends Modal {
     const matches = (path: string) => path.toLowerCase().includes(this.query);
     const missing = [...sync.missing].filter(matches);
     if (missing.length) {
-      new Setting(el).setName("Missing here").setHeading();
+      new Setting(el).setName("Missing on this device").setHeading();
       for (const path of missing.slice(0, this.limit)) {
         const saved = sync.disk.get(path);
         if (!saved) continue;
         const { body } = saved;
         new Setting(el)
           .setName(path)
-          .setDesc("Deletion hasn’t been sent to other devices.")
+          .setDesc("Your other devices still have their copies.")
           .addButton((b) =>
             b
-              .setButtonText("Bring back")
+              .setButtonText("Restore here")
               .onClick(() => this.act(() => sync.undoMissing(path, body))),
           )
           .addButton((b) =>

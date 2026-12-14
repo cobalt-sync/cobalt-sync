@@ -31,6 +31,8 @@ import type { Room } from "./editor";
 import { Notebooks } from "./notebooks";
 import { FirstSync } from "./first-sync";
 import { Recovery } from "./recovery";
+import { watchDeletions } from "./deletions";
+import type { Version } from "../shared/history.mjs";
 import { installHistoryPane } from "./timeline";
 import { VaultSync } from "../shared/vault.mjs";
 import { supported } from "../shared/files.mjs";
@@ -59,6 +61,7 @@ export default class CobaltSync extends Plugin {
   store!: Store;
   private dirty = new Set<string>();
   private moves: [string, string][] = [];
+  private deletions: Version[] = [];
   private checkAt = 0;
   private initial = true;
   firstSync?: FirstSync;
@@ -447,6 +450,30 @@ export default class CobaltSync extends Plugin {
         this.dirty.add(path);
         this.checkAt = Date.now() + 350;
       };
+      this.register(
+        watchDeletions(
+          this.app.fileManager,
+          (file) => {
+            if (
+              !(file instanceof TFile) ||
+              this.initial ||
+              this.firstSync ||
+              this.files.scanning ||
+              this.files.missing.has(file.path) ||
+              this.files.held.has(file.path) ||
+              this.channel.error
+            )
+              return;
+            if (this.books.edits.pending?.op.path === file.path)
+              this.books.edits.flush();
+            return this.files.disk.get(file.path);
+          },
+          (row) => {
+            this.deletions.push(row);
+            stage(row.path);
+          },
+        ),
+      );
       this.registerEvent(
         this.app.vault.on("create", (entry) => {
           if (entry instanceof TFile) stage(entry.path);
@@ -525,7 +552,9 @@ export default class CobaltSync extends Plugin {
     // Take the batch before awaiting so events during the sync queue again.
     const paths = [...this.dirty],
       moves = this.moves,
-      all = this.initial;
+      all = this.initial,
+      deletions = this.deletions;
+    this.deletions = [];
     this.moves = [];
     this.dirty.clear();
     this.initial = false;
@@ -535,6 +564,7 @@ export default class CobaltSync extends Plugin {
         all,
         paths,
         moves,
+        deletions,
         busy,
         project,
         // A burst of staged writes in one renderer turn can overflow the

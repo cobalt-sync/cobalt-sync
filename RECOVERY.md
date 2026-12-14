@@ -36,7 +36,8 @@ Open **Settings → Cobalt Sync → File history → Review** or run **Cobalt Sy
 | Two people replace a PDF, image or opaque document | A deterministic revision becomes current. Other originals remain in the encrypted archive. | Use **Save copy** if you want another version in the vault. |
 | Two people rename one file | All devices settle on the same name. Both moves are in history. | A later rename from the synced path supersedes both. |
 | After setup, two people independently create different files with the same path | One keeps the path. The other normally gets an ID suffix. | Inspect the two files and check links before renaming. |
-| A tracked file disappears here | Other devices keep their copies. | Choose **Bring back** or **Delete everywhere** and confirm. Each file needs its own decision. |
+| You delete one file through Obsidian | Cobalt syncs the deletion after Obsidian confirms it. A concurrent edit on another device survives. | Restore a deleted file from **File history**. If a copy is open on another device, close the note to let sync finish. |
+| A file disappears without confirmation, during a scan or in a group | Cobalt leaves the other devices alone. | In **File history**, choose **Restore here** or **Delete everywhere** and confirm. |
 | A deletion races an unseen edit | Deletion removes only the content revisions visible to the person confirming. A concurrent edit survives. | Check the surviving version. Earlier bytes remain available in history. |
 | You need an earlier file | Restoring makes a new file from the chosen revision. | Click **Restore** or **Save copy**. Occupied paths receive a numbered fallback. |
 | An editor cannot safely accept a change, the path is unsafe or a file exceeds the limit | The client can hold that file while processing other paths. | Close the tab, check the type, size and local access, then run **Cobalt Sync → Rescan vault**. |

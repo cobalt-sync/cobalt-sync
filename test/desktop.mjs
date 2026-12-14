@@ -391,16 +391,15 @@ try {
       equal(1, moved, "Ferry at eleven") &&
       (await both(a, b)),
   );
-  await remove(a, guide);
-  await until("second deletion awaits review", async () =>
-    (await state(a)).includes("Review"),
-  );
-  await history(a);
-  await review.getByRole("button", { name: "Delete everywhere" }).click();
-  await review.getByRole("button", { name: "Confirm delete" }).click();
-  await a.keyboard.press("Escape");
+  // A single file deleted through Obsidian needs no second confirmation.
+  await a.evaluate((path) => {
+    const file = app.vault.getFileByPath(path);
+    window.deletingGuide = app.fileManager.promptForDeletion(file);
+  }, guide);
+  await a.locator(".modal button.mod-warning").click();
+  assert.equal(await a.evaluate(() => window.deletingGuide), true);
   await until(
-    "confirmed unopposed deletion replicated",
+    "Obsidian deletion replicated without a second confirmation",
     async () => !existsSync(vaultFile(1, guide)) && (await both(a, b)),
   );
   await history(b);
