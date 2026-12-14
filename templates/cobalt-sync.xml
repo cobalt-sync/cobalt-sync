@@ -13,8 +13,8 @@
   <Description>Use a local pool for app data. Open the WebUI and enter the one-time code from the container log, then follow the link in Obsidian. Keep the log and recovery kit private. Use a trusted LAN or HTTPS proxy.</Description>
   <Category>Productivity: Tools:Utilities</Category>
   <WebUI>http://[IP]:[PORT:8787]/</WebUI>
-  <Icon>https://raw.githubusercontent.com/cobalt-sync/cobalt-sync/sync-lab/site/cobalt.png</Icon>
-  <TemplateURL>https://raw.githubusercontent.com/cobalt-sync/cobalt-sync/sync-lab/templates/cobalt-sync.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/cobalt-sync/cobalt-sync/main/site/cobalt.png</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/cobalt-sync/cobalt-sync/develop/templates/cobalt-sync.xml</TemplateURL>
   <Beta>true</Beta>
   <ExtraParams>--user=99:100 --read-only --tmpfs=/tmp --cap-drop=ALL --security-opt=no-new-privileges:true --init</ExtraParams>
   <Config Name="Server port" Target="8787" Default="8787" Mode="tcp" Description="Open the WebUI on a trusted network. Do not forward this port to the internet." Type="Port" Display="always" Required="true" Mask="false">8787</Config>

@@ -4,7 +4,7 @@
 
 The product should feel like writing in a normal local vault. The person who runs the server installs one application. Everybody else accepts an invitation or pairs a device, sees a small sign that their changes are safe, and gets back to writing. A failed network request should never become a decision about which copy of a vault to destroy.
 
-[Run the desktop lab](DEVELOPMENT.md) · [Interactive walkthrough](walkthrough.html) · [Invitations and plugin compatibility](ONBOARDING.md) · [Live image capture](evidence/image-embed.png) · [Settings capture](evidence/settings.png) · [Security design](SECURITY-DESIGN.md) · [Operations and release](RELEASE.md)
+[Run the desktop demo](DEVELOPMENT.md) · [Interactive walkthrough](walkthrough.html) · [Invitations and plugin compatibility](ONBOARDING.md) · [Live image capture](evidence/image-embed.png) · [Settings capture](evidence/settings.png) · [Security design](SECURITY-DESIGN.md) · [Operations and release](RELEASE.md)
 
 ## What exists today
 
@@ -61,7 +61,7 @@ Preserve the user's theme, typography, reading width, keybindings and note struc
 
 **Presence rules.** Publish a viewing state only for a visible open note. A blurred tab becomes idle after 30 seconds and a hidden window clears its live cursor. Reading view counts as viewing. Use expiring encrypted heartbeats, a session nonce and increasing counter. In production use receiver monotonic time for expiry. Never rely on synchronized device clocks. Drop presence before delaying text. Color and short labels identify people together. Provide independent controls for sharing location and showing others. Respect reduced motion, high contrast and screen readers. Announce a join, departure or review item once, never every keystroke.
 
-**Acceptance review.** Capture light and dark themes, narrow desktop, phone, tablet, scaled text, long names, multiple panes, one remote user and five concurrent cursors. Record a keyboard-only path for inviting, jumping, pausing and resolving. Check quiet mode, hidden names and overlapping text. No layout shift on a remote keystroke. No audible notification for routine edits. The captures above are from the desktop lab and cover only a subset.
+**Acceptance review.** Capture light and dark themes, narrow desktop, phone, tablet, scaled text, long names, multiple panes, one remote user and five concurrent cursors. Record a keyboard-only path for inviting, jumping, pausing and resolving. Check quiet mode, hidden names and overlapping text. No layout shift on a remote keystroke. No audible notification for routine edits. The captures above are from the desktop demo and cover only a subset.
 
 ## 4. One editing history per note
 
@@ -80,7 +80,7 @@ Preserve the user's theme, typography, reading width, keybindings and note struc
 ### Write, deliver, apply, recover
 
 1. Convert CodeMirror transactions into minimal Yjs operations. Tag their origin. Keep undo scoped to local transactions using [selective undo](https://docs.yjs.dev/api/undo-manager). Preserve IME composition, selections and scroll. Defer remote projection during composition and apply rebased deltas on completion. Map positions using [relative positions](https://docs.yjs.dev/api/relative-positions). Use one binding per pane and one state per note.
-2. Persist an encrypted operation in a serialized local journal before transmission. Group small writes off the UI thread, coalesce network updates over roughly 30–80 ms and keep a bounded outstanding window. Local persistence and server acknowledgement have separate indicators. In the lab, synchronous writes make the durability boundary easy to inspect. Replace them before measuring typing performance.
+2. Persist an encrypted operation in a serialized local journal before transmission. Group small writes off the UI thread, coalesce network updates over roughly 30–80 ms and keep a bounded outstanding window. Local persistence and server acknowledgement have separate indicators. Measure typing performance with the same queued writes used by the plugin.
 3. Authenticate the sender, check entitlement and epoch, validate frame limits and deduplicate by operation ID. Atomically commit ciphertext plus delivery sequence. Return the existing receipt for an identical retry and reject a different payload with the same ID. Notify other clients after commit. Use a single ordered writer per vault.
 4. On receipt verify membership, signature, authenticated context and declared bounds before use. Persist the encrypted inbox and advance its contiguous cursor together. Project into the editor or file in a separate recoverable step. A bad event blocks its affected item and creates a durable exception. Never advance past unverifiable history silently. A missing sequence causes a gap request.
 5. On wake, reconnect or missing heartbeats pull since the last verified cursor. Use a bounded HTTPS catch-up path if a proxy breaks WebSockets. Treat notifications as hints. Reconcile by hashes in the background and process queued work fairly. New text and small files take priority over bulk uploads. Recheck the server head after draining. Define “up to date” as no pending included work, blocked writes, unexplained gaps or outstanding projections against that verified head.
@@ -116,4 +116,4 @@ Preserve the user's theme, typography, reading width, keybindings and note struc
 
 ## 6. What proves it is ready
 
-[Security gates](SECURITY-DESIGN.md) and [release gates](RELEASE.md) are part of this design. In particular the product needs to pass encrypted multi-vault recovery, dual-device onboarding, invalid path and interrupted-write tests before it touches a personal vault. Continue the lab with the next narrow milestone of a verified many-note import and fresh-device restore. The user should be able to inspect the differences and cancel without a single change to the source.
+[Security gates](SECURITY-DESIGN.md) and [release gates](RELEASE.md) are part of this design. In particular the product needs to pass encrypted multi-vault recovery, dual-device onboarding, invalid path and interrupted-write tests before it touches a personal vault. Verify a large import and restore it on a new device. The user should be able to inspect the differences and cancel without a single change to the source.

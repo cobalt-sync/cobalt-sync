@@ -2,7 +2,7 @@
 
 ## Private alpha
 
-The [workflow](.github/workflows/alpha.yml) runs for plugin, shared code, server and build changes on `sync-lab` in the private repository. It stops publishing when the repository becomes public. It checks the plugin and tests, packages just the three plugin files, starts both Linux images, verifies health and CLI across restarts, then publishes to GitHub Container Registry. It checks the remote manifest for amd64 and arm64 and verifies private visibility.
+The [workflow](.github/workflows/alpha.yml) runs for plugin, shared code, server and build changes on `develop` in the private repository. It stops publishing when the repository becomes public. It checks the plugin and tests, packages just the three plugin files, starts both Linux images, verifies health and CLI across restarts, then publishes to GitHub Container Registry. It checks the remote manifest for amd64 and arm64 and verifies private visibility.
 
 Use the [private install guide](SELF-HOSTING.md#private-alpha-builds) to pair a specific plugin artifact with its matching image. Record the commit and image digest when testing. The `pq-alpha` tag moves. The earlier `alpha` tag is reserved for classical vaults. Keep the two installations separate. Keep a copy of the plugin and checksum before workflow artifacts expire. Release assets should be versioned separately when ready.
 

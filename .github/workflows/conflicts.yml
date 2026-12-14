@@ -2,7 +2,7 @@ name: Sync correctness
 on:
   pull_request:
   push:
-    branches: [main, sync-lab]
+    branches: [main, develop]
   workflow_dispatch:
     inputs:
       seed:

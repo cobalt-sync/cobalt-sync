@@ -1,17 +1,17 @@
-# Test harness only: a fixed roster of synthetic lab devices instead of
+# Test harness only: a fixed roster of test devices instead of
 # setup and invite links, on a loopback port, with a per-run container name.
 services:
   cobalt-sync:
     image: !reset null
     pull_policy: !reset null
-    container_name: cobalt-sync-lab-${COBALT_SYNC_PORT}
+    container_name: cobalt-sync-test-${COBALT_SYNC_PORT}
     ports: !override
       - "127.0.0.1:${COBALT_SYNC_PORT}:8787"
     environment:
       ROSTER: /config/roster.json
     volumes:
       - type: bind
-        source: ${COBALT_SYNC_ROSTER:?Prepare the lab and supply its public roster.json path}
+        source: ${COBALT_SYNC_ROSTER:?Supply the public roster.json path for the test devices}
         target: /config/roster.json
         read_only: true
         bind:

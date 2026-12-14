@@ -75,7 +75,7 @@ Removal cannot erase previously downloaded files, historical keys or copies of e
 - Passkeys and authenticator codes are per server, shared by its owners, not per person.
 - There has been no independent review.
 
-## 1. Boundaries of the running lab
+## 1. Security boundaries of the preview
 
 For the planned connector trust model see [remote access for AI apps](MCP.md).
 

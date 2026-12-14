@@ -15,7 +15,7 @@ export function container(lab) {
     }).trim();
   // COBALT_SYNC_STORAGE=external runs the server on PostgreSQL + S3 instead.
   const external = process.env.COBALT_SYNC_STORAGE === "external";
-  const files = ["-f", "compose.yaml", "-f", "compose.lab.yaml"];
+  const files = ["-f", "compose.yaml", "-f", "compose.test.yaml"];
   if (external) files.push("-f", "compose.external.yaml");
   const minio = external && process.env.COBALT_SYNC_TEST_MINIO_IMAGE;
   if (minio) files.push("-f", "compose.minio-test.yaml");

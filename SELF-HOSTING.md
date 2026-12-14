@@ -130,7 +130,7 @@ docker exec cobalt-sync cobalt-sync reset-security  # lost every passkey and aut
 
 ## Private alpha builds
 
-The [private build workflow](https://github.com/cobalt-sync/cobalt-sync/actions/workflows/alpha.yml?query=branch%3Async-lab) packages the plugin and server together. Use a successful run for the same revision on both sides. For a fresh local test you can skip the compiler and image build.
+The [private build workflow](https://github.com/cobalt-sync/cobalt-sync/actions/workflows/alpha.yml?query=branch%3Adevelop) packages the plugin and server together. Use a successful run for the same revision on both sides. For a fresh local test you can skip the compiler and image build.
 
 1. Download the artifact from that run and extract it. Verify the checksum of `cobalt-sync.zip` against `SHA256SUMS`. Extract the inner ZIP into the test vault’s `.obsidian/plugins/` folder. Restart Obsidian and enable Cobalt Sync.
 2. Authenticate Docker to [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry) with package read access. Keep tokens out of Compose files and shell history.
@@ -171,7 +171,7 @@ The server keeps one folder, `/data` in the container:
 | `blobs/<ab>/<id>-<sha256>.frame` | Larger frames (encrypted file pieces), written durably before the row commits. Named by content, so a forged retry can never overwrite one |
 | `backups/events-<time>.sqlite` | Compacted copies of the database, every `BACKUP_HOURS` (24), keeping `BACKUP_KEEP` (7) |
 
-Every stored frame is checked against its hash when read, so a damaged or missing piece is reported (and `/health` returns 503) instead of served. Unfinished pieces from a crash are removed at start. Earlier lab databases upgrade in place. A database written by a newer server is refused.
+Every stored frame is checked against its hash when read, so a damaged or missing piece is reported (and `/health` returns 503) instead of served. Unfinished pieces from a crash are removed at start. Compatible databases upgrade in place. A database written by a newer server is refused.
 
 The database must be on a local disk. On Linux the server reads the mount table and refuses NFS, SMB and similar network filesystems (override with `ALLOW_NETWORK_DATABASE=1` at your own risk), and warns on union mounts such as Unraid's `/mnt/user`. Use `/mnt/cache/appdata/cobalt-sync-pq` or a pool path. Pieces may live anywhere: set `BLOB_DIR` and mount a larger drive or share there.
 
@@ -192,7 +192,7 @@ Any secret can be read from a file instead: `DATABASE_URL_FILE`, `S3_ACCESS_KEY_
 docker compose -f compose.yaml -f compose.external.yaml up -d
 ```
 
-The fixed lab roster used by the e2e suites lives in [compose.lab.yaml](compose.lab.yaml); real servers use setup and invite links instead.
+Automated tests use [a separate Compose file](compose.test.yaml) with a fixed list of test devices. Use setup and invite links for your own server.
 
 Every backend gets the same guarantees: gapless sequences committed in order (Postgres inserts take one advisory lock), pieces durable before their row, and hashes checked on every read. `npm test` runs the storage contract on SQLite and local files. Set `COBALT_SYNC_TEST_PG=postgres://…` and `COBALT_SYNC_TEST_S3=http://key:secret@host:port/bucket` to run it against Postgres, S3 and both together. `COBALT_SYNC_STORAGE=external npm run e2e:docker` runs the whole Obsidian suite on Postgres + S3 and scans the raw database dump and bucket for plaintext.
 

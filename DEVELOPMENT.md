@@ -2,15 +2,17 @@
 
 Use synthetic data only. [Setup](SELF-HOSTING.md) · [Release checks](ALPHA.md) · [Test guide](TESTING.md) · [Walkthrough](walkthrough.html) · [Plan](PLAN.md)
 
+Development happens on `develop`. The default branch, `main`, is reserved for release builds.
+
 ## Try two real editors
 
 From this directory on a trusted desktop with Obsidian and Node 22.20+ installed, run the following. Run `npm ci` first on a fresh checkout.
 
 ~~~powershell
-npm run lab
+npm run demo
 ~~~
 
-On Windows the launcher uses the normal per-user install location. Set `OBSIDIAN_EXE` for another location. The lab starts the server on a random loopback port. It opens Maya and Leo in individual generated profiles using a temporary local browser debugging port for each test window. Allow both to finish loading. Put them side by side.
+On Windows the launcher uses the normal per-user install location. Set `OBSIDIAN_EXE` for another location. The demo starts the server on a random loopback port. It opens Maya and Leo in individual generated profiles using a temporary local browser debugging port for each test window. Allow both to finish loading. Put them side by side.
 
 1. Type in **Field notes**. Watch the text, name flag and selection in the other window. Use the avatar to find your collaborator. Settings → Cobalt Sync controls pause and cursor privacy.
 2. On one side run **Field Study → Insert a coastal study** in the command palette once. This independent test plugin inserts an embed and then writes the PNG. Leave both editors open and watch it appear across the pair.
@@ -18,16 +20,16 @@ On Windows the launcher uses the normal per-user install location. Set `OBSIDIAN
 4. Create a Markdown note under **Trips/Day one**. Add two paragraphs, let it sync, then open it in both windows. Pause one device, change different paragraphs, and resume. Both changes should appear automatically with both editors still open. Check **Settings → Cobalt Sync → File history** for earlier edits.
 5. Click the **clock** in the file header to open [File history in the right sidebar](evidence/file-history.png). Expand an edit and switch between **Changes** and **Version**. **Save a copy** writes a new file without overwriting the open one. The tab follows the active file, including images. Use the archive icon to find deleted files across the vault.
 6. Delete that note on one side. Open **File history** to bring it back or confirm deletion across devices. Search the other device’s history to restore the saved version.
-7. Close both windows normally to stop the lab. Each run creates a new pair. Generated profiles, local client key material and temporary vaults are under the ignored `.lab/` directory. Keep them private and disposable. The automated Docker tests remove their own temporary Docker volumes after the run.
+7. Close both windows normally to stop the demo. Each run creates a new pair. Generated profiles, local client key material and temporary vaults are under the ignored `.lab/` directory. Keep them private and disposable. The automated Docker tests remove their own temporary Docker volumes after the run.
 
-For a local Docker server use `npm run lab:docker` with Docker Compose available. If Docker runs in Ubuntu under WSL, use the following in PowerShell.
+For a local Docker server use `npm run demo:docker` with Docker Compose available. If Docker runs in Ubuntu under WSL, use the following in PowerShell.
 
 ~~~powershell
 $env:COBALT_SYNC_WSL = 'Ubuntu'
-npm run lab:docker
+npm run demo:docker
 ~~~
 
-The interactive Docker lab also uses a disposable project. Closing both windows removes that test container and volume. No login or external server is required. Use only a trusted local Docker engine. The profiles contain intentionally readable fixture credentials. Never publish the generated profiles, debugging ports, or lab server.
+The interactive Docker demo also uses a disposable project. Closing both windows removes that test container and volume. No login or external server is required. Use only a trusted local Docker engine. The profiles contain intentionally readable fixture credentials. Never publish the generated profiles, debugging ports, or test server.
 
 ## Try a phone layout
 
@@ -51,7 +53,7 @@ The [conflict testing guide](TESTING.md) lists what each test proves, which plug
 | `npm run build` | Type-check and build the installable plugin in `dist/`. |
 | `npm run build:fixtures` | Build a separate plugin under `.lab/plugin/` for synthetic device files. Never distribute it. |
 | `npm run e2e` | Two isolated Obsidian editors plus a fresh recovery profile. Exercises the plugin, real typing and selection, another plugin's image, offline edits, app and server restarts, nested moves, multipart files, deletion review, automatic live and on-disk merging, sidebar previews, copy recovery, server marker scans and an empty replacement server. |
-| `npm run e2e:setup` | First run with no lab keys: setup link and QR in the server log, connecting through Obsidian settings, the recovery kit, dashboard sign-in from Obsidian, adding a WebAuthn passkey (Chromium virtual authenticator) and an authenticator app, a phone joining with an invite plus a 6-digit code, passkey approval in the browser, two-way sync, dashboard removal with a fresh passkey, offline catch-up, recovery with the replacement kit and removal through Obsidian Settings. Checks the vault key is absent from both vault folders, the server log and server data. |
+| `npm run e2e:setup` | First run with no preloaded keys. Test the setup link and QR in the server log, connecting through Obsidian settings, the recovery kit, dashboard sign-in from Obsidian, adding a WebAuthn passkey (Chromium virtual authenticator) and an authenticator app, a phone joining after both devices show the same eight digits, passkey approval in the browser, two-way sync, dashboard removal with a fresh passkey, offline catch-up, recovery with the replacement kit and removal through Obsidian Settings. Checks the vault key is absent from both vault folders, the server log and server data. |
 | `npm run e2e:mobile` | Full plugin in Obsidian's phone emulation with mobile storage, synced through the server with a desktop client, including offline merge and phone restart. |
 | `npm run e2e:docker` | Same collaboration and recovery suite using Compose and a persistent test volume across container restart. The empty replacement server test runs only with the local server. Set `COBALT_SYNC_WSL` as above if Docker is in WSL. |
 
