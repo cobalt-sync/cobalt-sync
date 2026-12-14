@@ -6,6 +6,25 @@ The [workflow](.github/workflows/alpha.yml) runs for plugin, shared code, server
 
 Use the [private install guide](SELF-HOSTING.md#private-alpha-builds) to pair a specific plugin artifact with its matching image. Record the commit and image digest when testing. The `pq-alpha` tag moves. The earlier `alpha` tag is reserved for classical vaults. Keep the two installations separate. Keep a copy of the plugin and checksum before workflow artifacts expire. Release assets should be versioned separately when ready.
 
+## Private plugin updates with BRAT
+
+Use this in the existing iPhone vault. Keep the Mac recovery build separate. The universal plugin has no experimental desktop recovery passkey helper.
+
+1. In **Settings → Community plugins**, install and enable **BRAT**. Leave Cobalt Sync installed.
+2. [Create a fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new?name=Cobalt%20BRAT%20iPhone&target_name=cobalt-sync&expires_in=90&contents=read). Set the owner to **cobalt-sync**. Choose **Only select repositories**, select only **cobalt-sync/cobalt-sync**, and grant **Contents → Read-only**. GitHub includes read-only metadata. This grants access to the private source as well as the release files. Keep the token private.
+3. Open **Settings → BRAT → Add beta plugin**. Enter **cobalt-sync/cobalt-sync**. Under **GitHub token**, create a secret named **cobalt-brat** and paste the token there. Select that secret. A private repository may appear missing until the token is selected.
+4. Choose **Latest version → Add plugin**, then restart Obsidian. Confirm Cobalt shows the same device and finishes syncing. Leave **Auto-update plugins at startup** enabled for future betas. If the token expires, replace its value in Obsidian.
+
+### Prepare the next beta
+
+Use a successful **Private alpha** run on develop with passing sync checks. Run the following in Bash or Git Bash with the version and numeric run ID. Use a beta version higher than the last one. The next public release must outrank the last beta.
+
+```sh
+bash scripts/brat.sh 0.1.1-beta.1 RUN_ID
+```
+
+This creates a private draft using the tested plugin files and sets the beta version in the packaged manifest. Verify the three files against the draft checksums and test an upgrade in a disposable paired vault. Publish the draft as a prerelease with the repository still private. BRAT users following **Latest version** can receive it immediately. Keep the public release workflow separate.
+
 ## Personal trial
 
 Use a disposable vault on a trusted network. Start from empty storage. Never point this test at your working vault.
