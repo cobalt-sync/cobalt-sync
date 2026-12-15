@@ -384,7 +384,8 @@ try {
   }
   const ownerSettings = await openSettings(a);
   await ownerSettings
-    .locator(".cobalt-sync-settings")
+    .locator(".cobalt-sync-settings .setting-item")
+    .filter({ hasText: "Recovery kit" })
     .getByRole("button", { name: "View", exact: true })
     .click();
   await verifyOwner("View recovery kit");
@@ -436,6 +437,12 @@ try {
   });
   apps.push(phoneApp);
   const b = phoneApp.page;
+  await plugin(b, async (t) => {
+    const app = t.app;
+    await app.workspace
+      .getLeaf(false)
+      .openFile(app.vault.getFileByPath("Trip.md"));
+  });
   // Exercise both mobile entry points with the actual QR shown to the owner.
   // No hardware access and no invite images written to disk.
   const qr = await a.locator(".cobalt-sync-qr").screenshot();
@@ -597,6 +604,16 @@ try {
     (t, link) => t.openLink(Object.fromEntries(new URL(link).searchParams)),
     invite,
   );
+  // An external protocol link alone cannot initiate pairing. Cancel it,
+  // then paste the same link in Settings with a conflicting note open.
+  await joinModal.getByRole("button", { name: "Show pairing code" }).waitFor();
+  assert.equal(await joinModal.locator(".cobalt-sync-match").count(), 0);
+  await b.keyboard.press("Escape");
+  await joinModal.waitFor({ state: "hidden" });
+  const paste = await openSettings(b);
+  await paste.getByRole("button", { name: "Enter address or link" }).click();
+  await paste.getByLabel("Server address or link").fill(invite);
+  await paste.getByRole("button", { name: "Continue", exact: true }).click();
   await joinModal.locator(".cobalt-sync-match").waitFor({ timeout: 8000 });
   assert.doesNotMatch(
     await joinModal.innerText(),
@@ -626,18 +643,15 @@ try {
     await verifyOwner("Approve a new device");
   };
   await approveMatching(joinModal);
-  await until("phone shows who invited it", async () =>
-    (await joinModal.textContent()).includes("Maya Chen’s vault"),
-  );
-  await joinModal.locator("input").last().fill("Maya’s phone");
-  await joinModal.screenshot({ path: join(evidence, "connect-invite.png") });
-  await joinModal.locator("button.mod-cta").click();
-  await until("desktop sees the phone join", () =>
-    a.evaluate(
-      () =>
-        document.querySelector(".cobalt-sync-invite-status.is-done")
-          ?.textContent,
-    ),
+  await joinModal.waitFor({ state: "hidden", timeout: 12000 });
+  await until(
+    "populated vault joins after owner approval without another click",
+    () =>
+      a.evaluate(
+        () =>
+          document.querySelector(".cobalt-sync-invite-status.is-done")
+            ?.textContent,
+      ),
   );
   const first = b.locator(".modal.cobalt-sync-first");
   await first.getByText("Already match").waitFor({ timeout: 15000 });
@@ -675,7 +689,19 @@ try {
     ),
   );
   await first.getByRole("button", { name: "Keep both" }).click();
+  assert.equal(
+    await plugin(b, (t) => t.app.workspace.activeEditor.editor.getValue()),
+    "By car",
+  );
   await first.getByRole("button", { name: "Start syncing" }).click();
+  await until("first sync updates the open note in place", () =>
+    plugin(
+      b,
+      (t) =>
+        t.app.workspace.activeEditor?.file?.path === "Trip.md" &&
+        t.app.workspace.activeEditor.editor.getValue() === "By train",
+    ),
+  );
   await until("both copies reach the owner", () =>
     plugin(a, async (t) => {
       const v = t.app.vault;

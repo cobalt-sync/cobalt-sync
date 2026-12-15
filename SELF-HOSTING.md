@@ -56,7 +56,7 @@ Cobalt shows the kit once during first setup. It closes after 30 seconds or when
 
 ## 4. Add a device or invite someone
 
-**With an owner device nearby** choose **Settings → Cobalt Sync → Add a device**. Leave the window open. Enable the plugin on the new device. Use an empty vault or [review an existing one](RECOVERY.md#first-sync). Scan the QR code or paste its link within five minutes. Read the eight digits on the new device. Enter them in Obsidian on the original device and select **Approve device**. Verify in your browser on the original owner device. The new device needs neither a browser nor a recovery key. After three mistakes or a cancellation, create a new link. If Obsidian shows **Join**, review the vault and files first.
+**With an owner device nearby** choose **Settings → Cobalt Sync → Add a device**. Leave the window open. Enable the plugin on the new device. Use an empty vault or [review an existing one](RECOVERY.md#first-sync). Scan the QR code or paste its link within five minutes. Read the eight digits on the new device. Enter them in Obsidian on the original device and select **Approve device**. Verify in your browser on the original owner device. The new device needs neither a browser nor a recovery key. After three mistakes or a cancellation, create a new link. Your device connects automatically after approval. If you opened the link from outside Obsidian, check the server and choose **Show pairing code** first.
 
 **For a member’s next device**, ask the owner to choose **Invite someone** again. Links issued before the mandatory verification update expire on upgrade. Existing devices stay connected.
 

@@ -222,8 +222,11 @@ export default class CobaltSync extends Plugin {
       ).open();
       return;
     }
-    new ConnectModal(this.app, link, (config) =>
-      this.finishConnect(config, link.kind === "setup"),
+    new ConnectModal(
+      this.app,
+      link,
+      (config) => this.finishConnect(config, link.kind === "setup"),
+      typeof params !== "string",
     ).open();
   }
   openRestore(choice?: RecoveryChoice) {

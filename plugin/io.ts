@@ -30,7 +30,12 @@ export interface Store {
 export interface Disk {
   read(name: string): Promise<Buffer | undefined>;
   scan(): Promise<string[]>;
-  replace(name: string, expected?: string, bytes?: Buffer): Promise<void>;
+  replace(
+    name: string,
+    expected?: string,
+    bytes?: Buffer,
+    beforeWrite?: () => void,
+  ): Promise<void>;
 }
 
 const toArrayBuffer = (b: Uint8Array) =>
@@ -96,7 +101,12 @@ export class ObsidianDisk implements Disk {
     await visit("/", 0);
     return found;
   }
-  async replace(name: string, expected?: string, bytes?: Buffer) {
+  async replace(
+    name: string,
+    expected?: string,
+    bytes?: Buffer,
+    beforeWrite?: () => void,
+  ) {
     if (!supported(name)) throw Error("Invalid vault path");
     if (expected !== undefined) {
       const current = await this.read(name);
@@ -107,6 +117,7 @@ export class ObsidianDisk implements Disk {
     const vault = this.app.vault;
     const known = vault.getAbstractFileByPath(name);
     if (bytes === undefined) {
+      beforeWrite?.();
       if (known instanceof TFile) await this.app.fileManager.trashFile(known);
       else if (await this.adapter.exists(name)) await this.adapter.remove(name);
       return;
@@ -125,6 +136,7 @@ export class ObsidianDisk implements Disk {
       } else if (stat.type !== "folder") throw Error("Missing folder");
     }
     const data = toArrayBuffer(bytes);
+    beforeWrite?.();
     if (known instanceof TFile) await vault.modifyBinary(known, data);
     else if (await this.adapter.exists(name))
       await this.adapter.writeBinary(name, data);

@@ -28,12 +28,18 @@ export class FirstSync extends Modal {
   }
   private ready = () =>
     !this.disposed && this.host.channel.caughtUp && !this.host.channel.paused;
-  private busy = (path: string) =>
-    this.app.workspace
-      .getLeavesOfType("markdown")
-      .some(
-        ({ view }) => view instanceof MarkdownView && view.file?.path === path,
+  private busy = (path: string, hash: string) =>
+    this.app.workspace.getLeavesOfType("markdown").some(({ view }) => {
+      if (!(view instanceof MarkdownView) || view.file?.path !== path)
+        return false;
+      // CodeMirror can use LF for a CRLF file. Compare every open copy to
+      // the reviewed bytes, including edits that have not reached disk yet.
+      const text = view.getViewData();
+      return (
+        digest(Buffer.from(text)) !== hash &&
+        digest(Buffer.from(text.replace(/\r?\n/g, "\r\n"))) !== hash
       );
+    });
 
   get waiting() {
     return !this.running && (!!this.plan || !!this.error);

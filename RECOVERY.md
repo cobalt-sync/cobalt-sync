@@ -6,14 +6,14 @@
 
 ## First sync
 
-Use an empty vault to download your files, or connect an existing one. If both sides have files, Cobalt checks them on this device before uploading anything. Choose **Later** to pause. Return to **Settings → Cobalt Sync → Review files** when you’re ready.
+Use an empty vault to download your files, or connect an existing one. When you add a device, Cobalt checks its files before syncing. Matching files, downloads and verified updates need no confirmation. Cobalt asks before uploading local-only files or resolving conflicts. Choose **Later** to pause. Return to **Settings → Cobalt Sync → Review files** when you’re ready.
 
 - Matching files stay in place. Files found on just one side are copied to the other. Everyone sharing the vault can read what you upload.
 - If a local file matches a verified older version, Cobalt updates it and follows recorded renames.
 - If the copies differ and Cobalt can’t establish which came first, **Keep both** saves your local copy under a new name. **Replace with synced copy** discards those local edits. They may never have been saved in history.
 - If a file was deleted elsewhere, choose whether to sync it again or delete the local copy. An empty folder on a new device never deletes files on other devices.
 
-Check the totals and choose **Start syncing**. If files change during review, check again. After setup, Cobalt remembers which version each device last saw so it can merge offline edits.
+If prompted, check the totals and choose **Start syncing**. Saved notes can stay open. If you’re still editing a note that needs to change, let Obsidian save it and choose **Check again**. After setup, Cobalt remembers which version each device last saw so it can merge offline edits.
 
 ## History beside the editor
 

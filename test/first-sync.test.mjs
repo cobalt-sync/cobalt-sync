@@ -99,6 +99,7 @@ test("known ancestors update in place, including a moved and edited file and a m
   await a.push();
   const n = serverFrames.length;
   const plan = await preview();
+  assert.equal(plan.needsReview, false);
   assert.equal(plan.updates.length, 3);
   assert.equal(plan.downloads.size, 0);
   assert.deepEqual(plan.questions, []);
@@ -197,7 +198,7 @@ test("offline, open editor, changed disk and changed feed all invalidate a destr
       () => true,
       (p) => p === "Note.md",
     ),
-    /Close/,
+    /unsaved changes/,
   );
   b.put("New.md", "new");
   await assert.rejects(approve(plan, choices), ReviewError);
@@ -332,6 +333,46 @@ test("a late feed or disconnection during verification cannot authorize an outda
   assert.equal(b.get("Shared.txt"), "mine");
 });
 
+test("auto-pairing never approves uploads to an empty remote vault", async (t) => {
+  const { b, preview, serverFrames } = setup(t);
+  b.files.c.reviewUploads = true;
+  b.put("Welcome.md", "my own notes");
+  const plan = await preview();
+  assert.equal(plan.needsReview, true);
+  assert.deepEqual(plan.uploads, ["Welcome.md"]);
+  await b.push();
+  assert.equal(serverFrames.length, 0);
+});
+
+test("an unsaved edit during the last disk read prevents replacement", async (t) => {
+  const { a, b, preview, approve } = setup(t);
+  a.put("Welcome.md", "synced");
+  await a.push();
+  b.put("Welcome.md", "saved");
+  const plan = await preview();
+  let typing = false;
+  const replace = b.files.io.replace.bind(b.files.io);
+  b.files.io.replace = async (path, expected, bytes, beforeWrite) => {
+    typing = true;
+    beforeWrite();
+    return replace(path, expected, bytes);
+  };
+  await assert.rejects(
+    approve(
+      plan,
+      { "Welcome.md": "synced" },
+      () => true,
+      (path, hash) => {
+        assert.equal(hash, plan.local.get(path));
+        return typing;
+      },
+    ),
+    /unsaved changes/,
+  );
+  assert.equal(b.get("Welcome.md"), "saved");
+  assert.equal(b.files.store.has(b.files.state), false);
+});
+
 test("a new owner with no remote history needs no conflict review", async (t) => {
   const { a, b, c, preview, approve, finish } = setup(t);
   b.put("Plan.md", "draft");
@@ -358,6 +399,7 @@ test("identical files across multiple feed batches are adopted once, even with r
   assert.ok(serverFrames.length > 1);
   receive();
   const plan = await preview();
+  assert.equal(plan.needsReview, false);
   assert.equal(plan.matches.length, 105);
   assert.equal(plan.uploads.length, 0);
   const n = serverFrames.length;

@@ -10,7 +10,7 @@ Check the [workflow runs](https://github.com/cobalt-sync/cobalt-sync/actions/wor
 
 Run `node --test test/first-sync.test.mjs` for mixed vaults, prior versions, renames, deleted paths, attachments, edits during review, interrupted writes and restart safety. These cases run in `npm test` on CI. They compare independent vaults after replay and check that another scan sends no extra changes.
 
-Run `npm run e2e:setup` for a real Obsidian release build joining a populated vault at phone width. It checks that **Later** blocks uploads, review shows both versions, and **Keep both** preserves both notes without duplicating matching files.
+Run `npm run e2e:setup` for a real Obsidian release build joining a populated vault at phone width. It checks that a pasted device link connects after approval without a second Join prompt, **Later** blocks uploads, and **Keep both** updates an open tab while preserving its original text in a separate file.
 
 ## Live typing
 

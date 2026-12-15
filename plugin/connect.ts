@@ -96,7 +96,7 @@ export class ConnectModal extends Modal {
     app: App,
     private link: Link,
     private done: (config: Joined) => Promise<void>,
-    private consent = false,
+    private externalLink = false,
   ) {
     super(app);
   }
@@ -105,6 +105,23 @@ export class ConnectModal extends Modal {
   async onOpen() {
     this.modalEl.addClass("cobalt-sync-ui", "cobalt-sync-connect");
     this.titleEl.setText(`Connect to ${productName}`);
+    // A website can launch an obsidian:// link. Ask here before sending a
+    // request. Scanning or pasting in Settings already expressed that intent.
+    if (this.externalLink && this.link.kind === "invite" && this.link.pair) {
+      this.titleEl.setText("Connect this vault?");
+      this.contentEl.createDiv({
+        cls: "cobalt-sync-connect-host",
+        text: destination(this.link.server),
+      });
+      this.contentEl.createEl("p", {
+        text: "Continue only if you started this on your other device.",
+      });
+      this.contentEl.createEl("button", {
+        cls: "mod-cta",
+        text: "Show pairing code",
+      }).onclick = () => void this.check();
+      return;
+    }
     await this.check();
   }
   /** Only the issuing device can release a device grant. */
@@ -134,7 +151,7 @@ export class ConnectModal extends Modal {
       if (result.waiting) {
         this.titleEl.setText("Check your other device");
         intro.setText(
-          "Enter this code in Obsidian on your connected device. Don’t share it with anyone.",
+          "Enter this code on your other device. Once you approve, this device connects automatically. Never share the code.",
         );
         if (!waiting)
           contentEl.createDiv({
@@ -146,33 +163,23 @@ export class ConnectModal extends Modal {
       }
       waiting?.remove();
       grant = result.grant;
-      if (
-        this.consent &&
-        grant?.kind === "device" &&
-        grant.name &&
-        vaultFiles(this.app) === 0
-      ) {
-        const disk = await this.app.vault.adapter.list("/");
-        if (
-          !disk.files.length &&
-          disk.folders.every((f) => f.startsWith(".")) &&
-          !this.closed
-        ) {
-          this.busy = true;
-          try {
-            intro.setText("Connecting this device…");
-            const config = await join(this.link, {
-              label: this.label,
-              autoLabel: true,
-              http: this.post,
-            });
-            await this.done(config);
-            this.close();
-            new Notice(productName + " is connected.");
-            return;
-          } finally {
-            this.busy = false;
-          }
+      if (grant?.kind === "device" && grant.role === "owner" && grant.name) {
+        this.busy = true;
+        try {
+          intro.setText("Connecting this device…");
+          const config = await join(this.link, {
+            label: this.label,
+            autoLabel: true,
+            http: this.post,
+          });
+          // Pair now, but let first sync review local uploads even when the
+          // other vault is empty. Keep that protection across restarts.
+          await this.done({ ...config, reviewUploads: true });
+          this.close();
+          new Notice(productName + " is connected.");
+          return;
+        } finally {
+          this.busy = false;
         }
       }
     } catch (error) {
@@ -213,7 +220,6 @@ export class ConnectModal extends Modal {
     if (this.closed || this.link.kind !== "invite") return;
     const { contentEl } = this;
     const { id, server, pair } = this.link;
-    const empty = !!pair && vaultFiles(this.app) === 0;
     contentEl.empty();
     this.titleEl.setText(pair ? "Add this device" : "Join this vault");
     contentEl.createDiv({
@@ -247,11 +253,6 @@ export class ConnectModal extends Modal {
           ? " This older server requires verification before you can enter the code."
           : ""),
     });
-    if (empty)
-      contentEl.createEl("p", {
-        cls: "setting-item-description",
-        text: "This empty vault will start syncing after you approve on the other device.",
-      });
     if (problem)
       contentEl.createEl("p", {
         cls: "cobalt-sync-connect-error",
@@ -264,7 +265,6 @@ export class ConnectModal extends Modal {
         text: "Verify in browser",
       });
       button.onclick = () => {
-        this.consent = empty;
         contentEl.empty();
         this.titleEl.setText("Verify in your browser");
         contentEl.createDiv({
@@ -299,7 +299,6 @@ export class ConnectModal extends Modal {
           if (!methods.passkeys) b.setCta();
           b.setButtonText("Verify code").onClick(() => {
             if (!code) return;
-            this.consent = empty;
             void this.check(code);
           });
         });
@@ -515,7 +514,7 @@ export class RestoreModal extends Modal {
         const invitation = acceptOffer(state, this.server, offer);
         this.cancelRequest = undefined;
         this.close();
-        new ConnectModal(this.app, invitation, this.done, true).open();
+        new ConnectModal(this.app, invitation, this.done).open();
       } catch (e) {
         if (stopped || this.closed || this.expired) return;
         cancel();

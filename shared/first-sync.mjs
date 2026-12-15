@@ -170,7 +170,9 @@ export async function compareFiles(files) {
     uploads,
     downloads,
     questions,
-    needsReview: revision > 0 && local.size > 0,
+    needsReview:
+      questions.length > 0 ||
+      (uploads.length > 0 && (revision > 0 || files.c.reviewUploads === true)),
   };
 }
 
@@ -187,15 +189,17 @@ async function verified(io, path, hash) {
  * @param {Awaited<ReturnType<typeof compareFiles>>} plan
  * @param {Map<string,"keep"|"synced">} choices
  * @param {()=>boolean} ready
- * @param {(path:string)=>boolean} busy
+ * @param {(path:string, hash:string)=>boolean} busy
  */
 export async function applyFirstSync(files, plan, choices, ready, busy) {
   const { io, history } = files;
   function check(path = "") {
     if (!ready() || history.revisions.size !== plan.revision) changed();
-    if (path && busy(path))
+    if (path && busy(path, plan.local.get(path)))
       throw new ReviewError(
-        "Close “" + path + "” on this device, then check again.",
+        "“" +
+          path +
+          "” has unsaved changes. Let Obsidian save it, then check again.",
       );
   }
   check();
@@ -218,11 +222,12 @@ export async function applyFirstSync(files, plan, choices, ready, busy) {
       target.path,
       path === target.path ? hash : undefined,
       bytes,
+      () => check(path),
     );
     await verified(io, target.path, digest(bytes));
     if (path !== target.path) {
       check(path);
-      await io.replace(path, hash);
+      await io.replace(path, hash, undefined, () => check(path));
     }
     rows.set(target.path, target);
   }
@@ -241,7 +246,7 @@ export async function applyFirstSync(files, plan, choices, ready, busy) {
       await install(path, hash, q.target);
     } else if (!keep) {
       check(path);
-      await io.replace(path, hash);
+      await io.replace(path, hash, undefined, () => check(path));
     }
   }
   check();
