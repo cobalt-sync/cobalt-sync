@@ -445,9 +445,13 @@ test("same-token saved replacements stay readable, identical inserts do not dupl
       await x.pull();
       assert(choices.includes(x.get(path)), x.get(path));
       assert.equal(x.get(path), a.get(path));
-      const histories = [
-        ...x.files.history.files.get(x.files.disk.get(path).file).bodies,
-      ].map((r) => x.files.history.bytes(r).toString());
+      // A corrective child supersedes the heads. Both signed originals
+      // must still be recoverable through the conflict history.
+      const file = x.files.disk.get(path).file;
+      const history = x.files.history;
+      const histories = [...history.conflictCopies(file)].map((id) =>
+        history.bytes(id).toString(),
+      );
       assert(histories.includes(left) && histories.includes(right));
     }
   }

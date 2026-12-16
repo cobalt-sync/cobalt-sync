@@ -384,8 +384,49 @@ export function mergeLines(original, versions, native) {
       return result;
     }
   }
-  const base = split(original),
-    parsed = versions.map(split);
+  let base = split(original);
+  const parsed = versions.map(split);
+  // Two independent new headers share an empty property set. A wrapped
+  // property already present in the original still needs a whole-file diff.
+  if (
+    !base &&
+    !original.startsWith("---\n") &&
+    parsed.every(Boolean) &&
+    !/^[A-Za-z_][\w.-]*:(?:[ \t]|$)/m.test(original)
+  )
+    base = { fields: new Map(), body: original, close: "---" };
+  else if (base && parsed.every(Boolean)) {
+    // Treat a moved closer as an insertion at its new position. Leaving
+    // both delimiters in the diff can align them instead of the crossed
+    // field, duplicating that field when another writer edits its value.
+    const withoutClose = (s) =>
+      ["---", ...s.fields.values(), ...(s.newline ? [s.body] : [])].join("\n");
+    const moved = parsed.filter(
+      (s) =>
+        s.fields.size !== base.fields.size &&
+        withoutClose(s) === withoutClose(base),
+    );
+    if (
+      moved.length &&
+      moved.every((s) => s.fields.size === moved[0].fields.size) &&
+      parsed.every(
+        (s) =>
+          moved.includes(s) ||
+          (s.fields.size === base.fields.size &&
+            [...s.fields.keys()].every((key) => base.fields.has(key))),
+      )
+    ) {
+      return mergeBody(
+        withoutClose(base),
+        parsed.map((s, source) => ({
+          source,
+          body: moved.includes(s) ? versions[source] : withoutClose(s),
+        })),
+        () => {},
+        markdownLines,
+      );
+    }
+  }
   const stable = base && parsed.every(Boolean);
   const sides = versions.map((text, source) => ({
     body: stable ? parsed[source].body : text,
