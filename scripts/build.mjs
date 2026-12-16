@@ -20,7 +20,9 @@ if (
   manifest.version !== pkg.version ||
   !/^\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?$/.test(manifest.version)
 )
-  throw Error("Use the same release or beta version in package.json and manifest.json.");
+  throw Error(
+    "Use the same release or beta version in package.json and manifest.json.",
+  );
 
 const result = await build({
   entryPoints: ["plugin/main.ts"],
@@ -42,8 +44,12 @@ const result = await build({
 const code = result.outputFiles[0].text;
 if (!fixtures && !desktopRecovery) {
   for (const output of Object.values(result.metafile.outputs)) {
-    for (const { path } of output.imports) {
-      if (path !== "obsidian" && !path.startsWith("@codemirror/"))
+    for (const { path, kind } of output.imports) {
+      if (
+        !((path === "fs" || path === "path") && kind === "require-call") &&
+        path !== "obsidian" &&
+        !path.startsWith("@codemirror/")
+      )
         throw Error(
           "Unsupported runtime dependency in community build: " + path,
         );

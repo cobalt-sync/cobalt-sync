@@ -450,6 +450,7 @@ export default class CobaltSync extends Plugin {
       );
       this.registerEvent(this.app.workspace.on("file-open", () => this.draw()));
       const stage = (path: string) => {
+        path=path.normalize("NFC");
         if (!supported(path)) return;
         if (this.books.edits.pending?.op.path === path)
           this.books.edits.flush();
@@ -472,7 +473,7 @@ export default class CobaltSync extends Plugin {
               return;
             if (this.books.edits.pending?.op.path === file.path)
               this.books.edits.flush();
-            return this.files.disk.get(file.path);
+            return this.files.disk.get(file.path.normalize("NFC"));
           },
           (row) => {
             this.deletions.push(row);
@@ -583,7 +584,7 @@ export default class CobaltSync extends Plugin {
         // index remote notes and their attachments as they arrive.
         budget: 3,
       });
-      this.checkAt = this.files.held.size ? Date.now() + 2400 : 0;
+      this.checkAt = this.files.waitingToApply.size && !this.files.pending ? Date.now() + 2400 : 0;
     } catch {
       this.channel.stop("File sync held · check local storage");
     } finally {

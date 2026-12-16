@@ -9,7 +9,13 @@ import {
   nameKey,
   parents,
 } from "./history.mjs";
-import { supported, digest, fileProblem, OversizedFile } from "./files.mjs";
+import {
+  fold,
+  supported,
+  digest,
+  fileProblem,
+  OversizedFile,
+} from "./files.mjs";
 import { id } from "./wire.mjs";
 import { validPhoto } from "./profile.mjs";
 import { importable, delta, importChange, encodeText } from "./notes.mjs";
@@ -45,6 +51,7 @@ export class VaultSync {
   // Only source reads need explicit retries. Destination writes and busy
   // editors are checked again by project() against the latest revision.
   retries = new Map();
+  writeRetries = new Map();
   waitingToApply = new Set();
   hold(path, message) {
     this.waitingToApply.add(path);
@@ -56,6 +63,7 @@ export class VaultSync {
     this.held.delete(path);
     this.problems.delete(path);
     this.retries.delete(path);
+    this.writeRetries.delete(path);
   }
   readFailed(path, error) {
     this.hold(path, fileProblem(error));
@@ -68,7 +76,10 @@ export class VaultSync {
     this.retries.set(path, { delay, at: Date.now() + delay });
   }
   get retryDue() {
-    for (const entry of this.retries.values())
+    for (const entry of [
+      ...this.retries.values(),
+      ...this.writeRetries.values(),
+    ])
       if (entry.at <= Date.now()) return true;
     return false;
   }
@@ -250,6 +261,7 @@ export class VaultSync {
           path: dest,
           at: Date.now(),
         });
+        if (fold(path) === fold(dest)) dirty.delete(path);
         dirty.add(dest);
       }
     }
@@ -383,7 +395,9 @@ export class VaultSync {
     budget = Infinity,
   } = {}) {
     if (this.awaitingFirstSync) return;
-    const dirty = new Set(paths);
+    const dirty = new Set(paths.map((p) => p.normalize("NFC")));
+    moves = moves.map((pair) => pair.map((p) => p.normalize("NFC")));
+    busy = new Set([...busy].map((p) => p.normalize("NFC")));
     if (!all) {
       let slots = budget;
       for (const [path, entry] of this.retries) {
@@ -397,6 +411,23 @@ export class VaultSync {
     let changed = this.rename(moves, dirty);
     if (all) {
       const found = await this.io.scan();
+      // Recover case-only changes missed while Obsidian was closed.
+      // Never infer moves between two distinct existing names.
+      if (this.io.recase) {
+        const names = new Map(),
+          present = new Set(found);
+        for (const path of found) {
+          const key = fold(path);
+          names.set(key, names.has(key) ? null : path);
+        }
+        const cases = [];
+        for (const path of this.disk.keys()) {
+          const actual = names.get(fold(path));
+          if (actual && !present.has(path) && !this.disk.has(actual))
+            cases.push([path, actual]);
+        }
+        if (this.rename(cases, dirty)) changed = true;
+      }
       this.backlog = [
         ...new Set([...this.disk.keys(), ...found, ...this.held]),
       ];
@@ -417,6 +448,24 @@ export class VaultSync {
     await this.project(busy, budget);
     if (this.pending && !Number.isFinite(budget))
       await this.project(busy, budget);
+  }
+  waiting(path) {
+    return (
+      this.writeRetries.get(path)?.at > Date.now() ||
+      this.retries.get(path)?.at > Date.now()
+    );
+  }
+  writeFailed(path) {
+    this.hold(
+      path,
+      "Couldn’t restore this file. Check free space and file access.",
+    );
+    this.waitingToApply.delete(path);
+    const delay = Math.min(
+      60000,
+      (this.writeRetries.get(path)?.delay ?? 1200) * 2,
+    );
+    this.writeRetries.set(path, { at: Date.now() + delay, delay });
   }
   async mergeHeads(row) {
     const bytes = await reconcile(this.history, row);
@@ -447,6 +496,35 @@ export class VaultSync {
   }
   async project(busy, budget) {
     const targets = this.history.targets();
+    const blocked = new Set();
+    if (this.io.recase) {
+      for (const [path, before] of this.disk) {
+        const dest = targets.get(before.file)?.path;
+        if (!dest || dest === path || fold(dest) !== fold(path)) continue;
+        if (
+          busy.has(path) ||
+          busy.has(dest) ||
+          this.disk.has(dest) ||
+          this.waiting(path)
+        ) {
+          blocked.add(before.file);
+          if (busy.has(path) || busy.has(dest))
+            this.hold(path, "Close this note to finish syncing.");
+          continue;
+        }
+        try {
+          await this.io.recase(path, dest);
+          this.disk.delete(path);
+          this.disk.set(dest, { ...before, path: dest });
+          this.clearHold(path);
+          this.missing.delete(path);
+          this.save();
+        } catch {
+          this.writeFailed(path);
+          blocked.add(before.file);
+        }
+      }
+    }
     const desired = new Map(
       [...targets.values()].map((row) => [row.path, row]),
     );
@@ -461,7 +539,19 @@ export class VaultSync {
     for (const path of new Set([...desired.keys(), ...this.disk.keys()])) {
       const before = this.disk.get(path),
         after = desired.get(path);
-      if (after?.others?.length && bodyKey(before ?? {}) !== bodyKey(after)) {
+      if (
+        blocked.has(before?.file) ||
+        blocked.has(after?.file) ||
+        this.waiting(path)
+      ) {
+        if (before) skip.add(before.file);
+        if (after) skip.add(after.file);
+        continue;
+      }
+      if (
+        after?.others?.length &&
+        (!before || bodyKey(before) !== bodyKey(after))
+      ) {
         try {
           await this.mergeHeads(after);
         } catch {
@@ -544,7 +634,6 @@ export class VaultSync {
           this.pending = true;
           return;
         }
-        this.clearHold(path);
         plan.push({ path, before, after });
       } catch (error) {
         this.readFailed(path, error);
@@ -588,13 +677,15 @@ export class VaultSync {
         this.clearHold(path);
         changed = true;
       } catch {
-        this.hold(
-          path,
-          "Couldn’t restore this file. Check free space and file access.",
-        );
+        this.writeFailed(path);
         if (before) skip.add(before.file);
         if (after) skip.add(after.file);
       }
+    }
+    if (this.io.recovered?.size) {
+      const found = [...this.io.recovered];
+      this.io.recovered.clear();
+      if (await this.capture(found)) changed = true;
     }
     if (changed) this.save();
   }

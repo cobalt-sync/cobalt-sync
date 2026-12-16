@@ -224,7 +224,7 @@ class HistoryPane extends ItemView {
     label.createSpan({
       text: file.extension === "md" ? file.basename : file.name,
     });
-    const record = this.host.files.disk.get(path);
+    const record = this.host.files.disk.get(path.normalize("NFC"));
     if (!seed && !record) {
       el.createDiv({
         cls: "cobalt-sync-history-message",

@@ -51,6 +51,7 @@ export class Notebooks {
     return this.sessions.get(file)?.room;
   }
   current(path?: string) {
+    path=path?.normalize("NFC");
     if (this.seed && path === this.seed.note) return this.seed;
     const row = path && this.files.disk.get(path);
     return row ? this.get(row.file) : undefined;
@@ -59,6 +60,7 @@ export class Notebooks {
     return Room.extension((path) => this.resolve(path), this.watchers);
   }
   resolve(path: string) {
+    path=path.normalize("NFC");
     if (this.seed && path === this.seed.note) return this.seed;
     const row = this.files.disk.get(path);
     if (!row || !this.files.history.collaborative(row)) return;

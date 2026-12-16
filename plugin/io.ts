@@ -1,4 +1,5 @@
-import { normalizePath, TFile, type App } from "obsidian";
+import { NativeVault } from "./native-vault";
+import { Platform, normalizePath, TFile, type App } from "obsidian";
 import {
   supported,
   segment,
@@ -54,11 +55,26 @@ export class ObsidianDisk implements Disk {
   constructor(
     private app: App,
     private skip: string,
-  ) {}
+  ) {
+    const adapter = this.adapter as typeof this.adapter & {
+      getBasePath?: () => string;
+    };
+    if (Platform.isDesktop && adapter.getBasePath) {
+      this.native = new NativeVault(adapter.getBasePath(), skip);
+    }
+  }
+  readonly native?: NativeVault;
+  get recovered() {
+    return this.native?.recovered;
+  }
+  get recase() {
+    return this.native?.recase.bind(this.native);
+  }
   private get adapter() {
     return this.app.vault.adapter;
   }
   async read(name: string) {
+    if (this.native) return this.native.read(name);
     if (!supported(name)) throw Error("Invalid vault path");
     const path = normalizePath(name);
     if (path !== name) throw Error("Invalid vault path");
@@ -78,6 +94,7 @@ export class ObsidianDisk implements Disk {
     return bytes;
   }
   async scan() {
+    if (this.native) return this.native.scan();
     const found: string[] = [];
     const visit = async (dir: string, depth: number) => {
       const { files, folders } = await this.adapter.list(dir);
@@ -108,6 +125,8 @@ export class ObsidianDisk implements Disk {
     beforeWrite?: () => void,
   ) {
     if (!supported(name)) throw Error("Invalid vault path");
+    if (this.native)
+      return this.native.replace(name, expected, bytes, beforeWrite);
     if (expected !== undefined) {
       const current = await this.read(name);
       if (!current || digest(current) !== expected)
