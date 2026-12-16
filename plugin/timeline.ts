@@ -249,6 +249,7 @@ class HistoryPane extends ItemView {
       : [...h.revisions.values()].filter((r) => r.file === record!.file);
     // Group contiguous typing by author. Never group two concurrent branches,
     // a rename, or a saved whole-file replacement into one session.
+    const copies = seed ? new Set<string>() : h.conflictCopies(record!.file);
     const groups: Group[] = [];
     for (const rev of revisions) {
       const prev = groups.at(-1);
@@ -256,6 +257,7 @@ class HistoryPane extends ItemView {
         prev &&
         rev.patch &&
         prev.last.patch &&
+        !copies.has(prev.last.id) &&
         rev.device === prev.last.device &&
         Math.abs(rev.at - prev.last.at) < 60000 &&
         day(rev.at) === day(prev.last.at) &&
@@ -300,7 +302,7 @@ class HistoryPane extends ItemView {
       const person = this.host.c.people[rev.device];
       const current = seed
         ? group === visible[0]
-        : !merged && item?.bodies.has(rev.id);
+        : !merged && record?.body === rev.id;
       const line = el.createDiv({ cls: "cobalt-sync-history-line" });
       const toggle = line.createEl("button", {
         cls: "cobalt-sync-history-entry",
@@ -349,6 +351,7 @@ class HistoryPane extends ItemView {
               : rev.patch
                 ? "Edited"
                 : "Updated";
+      if (copies.has(rev.id)) details.createSpan({ text: "Conflict copy · " });
       if (current) details.createSpan({ text: "Current", cls: "cobalt-sync-history-current" });
       details.createSpan({
         text: verb + (!text && rev.size != null ? " · " + size(rev.size) : ""),

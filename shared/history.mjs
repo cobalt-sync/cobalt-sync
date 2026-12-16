@@ -492,6 +492,26 @@ export class History {
     check(result.length === rev.size && digest(result) === rev.hash);
     return result;
   }
+  // Conflict copies are signed originals. Materialize a separate vault
+  // file only when the user chooses Save a copy, even for large attachments.
+  conflictCopies(file) {
+    const copies = new Set();
+    const add = (ids) => {
+      for (const id of ids) copies.add(id);
+    };
+    const heads = [...this.files.get(file).bodies].sort();
+    if (heads.length > 1)
+      add(
+        heads.every((id) => this.revisions.get(id).text)
+          ? heads
+          : heads.slice(1),
+      );
+    for (const rev of this.revisions.values()) {
+      if (rev.file === file && rev.kind === "edit" && rev.parents.length > 1)
+        add(rev.parents);
+    }
+    return copies;
+  }
   // A move has no body, so an offline edit follows a concurrent rename.
   // All observed content and path revisions travel with the disk projection.
   /** @returns {Map<string,Version>} */

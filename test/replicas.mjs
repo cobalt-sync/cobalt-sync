@@ -17,7 +17,7 @@ import { VaultSync } from "../shared/vault.mjs";
 
 // Independent filesystem roots, keys, encrypted archives and checkpoints.
 // Capture the sealed feed so tests can deliver causal branches in any order.
-export function lab(t) {
+export function lab(t, engines = []) {
   const root = realpathSync.native(
     mkdtempSync(join(tmpdir(), "cobalt-sync-check-")),
   );
@@ -29,7 +29,7 @@ export function lab(t) {
     mkdirSync(dir, { recursive: true });
     const conf = { ...d, root: dir };
     const start = () =>
-      new VaultSync(conf, new NodeStore(home), new NodeDisk(dir), (p) => {
+      new (engines[i] ?? VaultSync)(conf, new NodeStore(home), new NodeDisk(dir), (p) => {
         const f = seal(conf, "change", p);
         serverFrames.push(f);
         return f;

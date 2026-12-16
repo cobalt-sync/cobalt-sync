@@ -1,3 +1,4 @@
+import { reconcile } from "./merge.mjs";
 import { open, seal } from "./box.mjs";
 import {
   batchSize,
@@ -417,6 +418,33 @@ export class VaultSync {
     if (this.pending && !Number.isFinite(budget))
       await this.project(busy, budget);
   }
+  async mergeHeads(row) {
+    const bytes = await reconcile(this.history, row);
+    if (!bytes) return;
+    const change =
+      this.history.collaborative(row) && importable(row.path, bytes)
+        ? importChange(this.history.note(row), bytes)
+        : { data: await describe(bytes, this.send, this.store, false) };
+    // The original heads remain independently restorable from history.
+    const revision = id();
+    batches(
+      [
+        {
+          id: revision,
+          kind: "edit",
+          at: Date.now(),
+          path: row.path,
+          file: row.file,
+          parent: row.body,
+          others: row.others,
+          ...change,
+        },
+      ],
+      this.send,
+    );
+    row.body = revision;
+    delete row.others;
+  }
   async project(busy, budget) {
     const targets = this.history.targets();
     const desired = new Map(
@@ -433,6 +461,15 @@ export class VaultSync {
     for (const path of new Set([...desired.keys(), ...this.disk.keys()])) {
       const before = this.disk.get(path),
         after = desired.get(path);
+      if (after?.others?.length && bodyKey(before ?? {}) !== bodyKey(after)) {
+        try {
+          await this.mergeHeads(after);
+        } catch {
+          this.hold(path, "Couldn’t verify the competing versions.");
+          skip.add(after.file);
+          continue;
+        }
+      }
       if (
         busy.has(path) &&
         before &&
