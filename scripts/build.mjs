@@ -18,9 +18,9 @@ if (manifest.id !== productId || manifest.name !== productName)
   );
 if (
   manifest.version !== pkg.version ||
-  !/^\d+\.\d+\.\d+$/.test(manifest.version)
+  !/^\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?$/.test(manifest.version)
 )
-  throw Error("Use the same x.y.z version in package.json and manifest.json.");
+  throw Error("Use the same release or beta version in package.json and manifest.json.");
 
 const result = await build({
   entryPoints: ["plugin/main.ts"],
