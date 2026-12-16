@@ -196,6 +196,7 @@ function region(base, start, end, group, record) {
   }
 
   if (values.length < 2) return values[0] ?? [];
+  if (!record) return values.flat(); // Opaque YAML keeps whole lines.
   // Preserve beta.6's disjoint inline changes (task checkbox vs due date,
   // for example). Only combine ranges separated by unchanged text.
   if (
@@ -303,26 +304,38 @@ function mergeBody(text, sides, record, tokenize) {
   return out.flat().join("\n");
 }
 
-// Parse only simple one-line properties. If the header boundary changes,
-// diff the entire file in ONE coordinate system. Splitting just one side
-// into header and body would treat moved text as a deletion + insertion.
+// Delimiters are independent of whether we understand the YAML inside.
 function split(text) {
   const lines = text.split("\n");
   if (lines[0] !== "---") return;
   const end = lines.findIndex((v, i) => i > 0 && /^---[ \t]*$/.test(v));
   if (end < 1) return;
-  const fields = new Map();
-  for (const line of lines.slice(1, end)) {
-    const key = /^([A-Za-z_][\w.-]*):(?:[ \t]|$)/.exec(line)?.[1];
-    if (!key || fields.has(key)) return;
-    fields.set(key, line);
-  }
+  const header = lines.slice(0, end + 1).join("\n");
   return {
-    fields,
+    lines,
+    end,
+    header,
+    fields: fields(lines.slice(1, end)),
     close: lines[end],
     body: lines.slice(end + 1).join("\n"),
     newline: end < lines.length - 1,
   };
+}
+
+function fields(lines) {
+  const result = new Map();
+  let owner;
+  for (const line of lines) {
+    const key = /^([A-Za-z_][\w.-]*):(?:[ \t]|$)/.exec(line)?.[1];
+    if (key) {
+      if (result.has(key)) return;
+      result.set(key, line);
+      owner = key;
+    } else if (owner) {
+      result.set(owner, result.get(owner) + "\n" + line);
+    } else return;
+  }
+  return result;
 }
 
 function properties(base, sides, native) {
@@ -338,6 +351,7 @@ function properties(base, sides, native) {
       ),
     ];
     const kept = changes.filter((v) => v !== undefined);
+    if (kept.length > 1 && kept.some((v) => v.includes("\n"))) return;
     const current = native?.fields.get(key);
     const line = !changes.length
       ? before
@@ -384,50 +398,39 @@ export function mergeLines(original, versions, native) {
       return result;
     }
   }
-  let base = split(original);
+  const base = split(original);
   const parsed = versions.map(split);
-  // Two independent new headers share an empty property set. A wrapped
-  // property already present in the original still needs a whole-file diff.
+  const stable = base && parsed.every((s) => s?.end === base.end);
+  const replay = base && split(native);
+  const semantic =
+    base?.fields && parsed.every((s) => s?.fields && s.close === base.close);
   if (
     !base &&
     !original.startsWith("---\n") &&
     parsed.every(Boolean) &&
     !/^[A-Za-z_][\w.-]*:(?:[ \t]|$)/m.test(original)
-  )
-    base = { fields: new Map(), body: original, close: "---" };
-  else if (base && parsed.every(Boolean)) {
-    // Treat a moved closer as an insertion at its new position. Leaving
-    // both delimiters in the diff can align them instead of the crossed
-    // field, duplicating that field when another writer edits its value.
-    const withoutClose = (s) =>
-      ["---", ...s.fields.values(), ...(s.newline ? [s.body] : [])].join("\n");
-    const moved = parsed.filter(
-      (s) =>
-        s.fields.size !== base.fields.size &&
-        withoutClose(s) === withoutClose(base),
-    );
-    if (
-      moved.length &&
-      moved.every((s) => s.fields.size === moved[0].fields.size) &&
-      parsed.every(
-        (s) =>
-          moved.includes(s) ||
-          (s.fields.size === base.fields.size &&
-            [...s.fields.keys()].every((key) => base.fields.has(key))),
-      )
-    ) {
-      return mergeBody(
-        withoutClose(base),
-        parsed.map((s, source) => ({
-          source,
-          body: moved.includes(s) ? versions[source] : withoutClose(s),
-        })),
-        () => {},
-        markdownLines,
+  ) {
+    // Both writers added the same delimiters. Align them once in the diff.
+    original = "---\n---\n" + original;
+  } else if (!stable && base && parsed.every(Boolean)) {
+    // When the closer crosses intact lines, anchor the diff on those lines
+    // instead of the delimiter. Other edits anywhere in the note still apply.
+    const moved = parsed.some((s) => {
+      if (s.end === base.end) return false;
+      const [shorter, longer] = s.end > base.end ? [base, s] : [s, base];
+      for (let i = shorter.end; i < longer.end; i++)
+        if (longer.lines[i] !== shorter.lines[i + 1]) return false;
+      return true;
+    });
+    if (moved) {
+      const withoutClose = (s) =>
+        s.lines.filter((_, i) => i !== s.end).join("\n");
+      original = withoutClose(base);
+      versions = versions.map((v, i) =>
+        parsed[i].end === base.end ? withoutClose(parsed[i]) : v,
       );
     }
   }
-  const stable = base && parsed.every(Boolean);
   const sides = versions.map((text, source) => ({
     body: stable ? parsed[source].body : text,
     source,
@@ -442,8 +445,30 @@ export function mergeLines(original, versions, native) {
     markdownLines,
   );
   if (stable) {
-    const header = properties(base, parsed, split(native));
+    const header =
+      (semantic
+        ? properties(base, parsed, replay?.fields ? replay : undefined)
+        : undefined) ??
+      mergeBody(
+        base.header,
+        parsed.map((s, source) => ({ source, body: s.header })),
+        undefined,
+        (text) => text.split("\n"),
+      );
     return header + (body || parsed.some((s) => s.newline) ? "\n" : "") + body;
+  }
+  // A whole-document diff can repeat a newly added key. Keep beta.6's
+  // scalar choice only when its other properties and merged prose agree.
+  if (semantic && replay?.fields) {
+    const merged = split(body);
+    if (
+      merged &&
+      !merged.fields &&
+      merged.body === replay.body &&
+      merged.newline === replay.newline &&
+      replay.header === properties(base, parsed, replay)
+    )
+      return native;
   }
   // A single-line file is itself a whole-file alternative. Preserve the
   // existing intact choice and the other signed copy in history.
@@ -454,12 +479,5 @@ export function mergeLines(original, versions, native) {
     versions.every((s) => !s.includes("\n"))
   )
     return native;
-  if (
-    collision &&
-    [original, ...versions].some((s) => s.startsWith("---\n")) &&
-    body.startsWith("---\n") &&
-    !split(body)
-  )
-    return undefined;
   return body;
 }

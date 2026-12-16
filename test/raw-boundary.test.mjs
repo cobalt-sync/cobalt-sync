@@ -34,6 +34,34 @@ for (const [mode, base, left, right, expected] of [
     "---\nstatus: draft\nowner: Leo\n---\nNext",
   ],
   [
+    "move closer and edit a later paragraph",
+    header + field + "Intro\n\nNext",
+    "---\nstatus: draft\n" + field + "---\nIntro\n\nLater",
+    header + "owner: Leo\nIntro\n\nNext",
+    "---\nstatus: draft\nowner: Leo\n---\nIntro\n\nLater",
+  ],
+  [
+    "independent edits inside a block list",
+    "---\ntags:\n  - a\n  - b\n---\nNext",
+    "---\ntags:\n  - x\n  - b\n---\nNext",
+    "---\ntags:\n  - a\n  - y\n---\nNext",
+    "---\ntags:\n  - x\n  - y\n---\nNext",
+  ],
+  [
+    "opaque header keeps independent body edits",
+    "---\n# comment\nold\n---\nA\nMiddle\nB",
+    "---\n# comment\nfirst\n---\nMac\nMiddle\nB",
+    "---\n# comment\nsecond\n---\nA\nMiddle\nWindows",
+    /^---\n# comment\n(first\nsecond|second\nfirst)\n---\nMac\nMiddle\nWindows$/,
+  ],
+  [
+    "block list with concurrent properties and body edits",
+    "---\ntags:\n  - a\n  - b\n---\nA\nMiddle\nB",
+    "---\ntags:\n  - a\n  - b\nx: 1\n---\nMac\nMiddle\nB",
+    "---\ntags:\n  - a\n  - b\ny: 2\n---\nA\nMiddle\nWindows",
+    /^---\ntags:\n  - a\n  - b\n(x: 1\ny: 2|y: 2\nx: 1)\n---\nMac\nMiddle\nWindows$/,
+  ],
+  [
     "move closer up",
     "---\nstatus: draft\n" + field + "---\nNext",
     header + field + "Next",
@@ -69,7 +97,8 @@ for (const [mode, base, left, right, expected] of [
     await b.push();
     await a.pull();
     await settle(group);
-    if (expected) assert.equal(a.get(path), expected);
+    if (expected instanceof RegExp) assert.match(a.get(path), expected);
+    else if (expected) assert.equal(a.get(path), expected);
     else
       assert.match(
         a.get(path),

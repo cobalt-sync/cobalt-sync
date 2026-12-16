@@ -101,9 +101,7 @@ export async function reconcile(history, row) {
     textOf(native).replace(/^\uFEFF/, ""),
   );
   let bytes;
-  if (merged === undefined) bytes = values[0];
-  else if (merged === versions[0] && !history.textBodies(row))
-    bytes = values[0];
+  if (merged === versions[0] && !history.textBodies(row)) bytes = values[0];
   else {
     const bom = values.some((v) => v.toString().startsWith("\uFEFF"))
       ? "\uFEFF"

@@ -116,3 +116,41 @@ test("locked replacement backs off without starving another path", async (t) => 
   assert.equal(b.get(path), "second");
   assert.equal(b.files.held.size, 0);
 });
+
+test("mobile case-only rename never removes the shared file", async (t) => {
+  const [a, b] = lab(t).devices;
+  const desktop = await nativeDisk(a);
+  const { adapter, disk } = await nativeDisk(b, true);
+  const from = "plan.md",
+    to = "Plan.md";
+  a.put(from, "keep this");
+  await a.push();
+  await b.pull();
+
+  let current = from,
+    removals = 0;
+  const actual = (p) => (p.toLowerCase() === from ? current : p);
+  for (const key of ["stat", "exists", "readBinary"]) {
+    const read = adapter[key];
+    adapter[key] = (p) => read(actual(p));
+  }
+  const rename = adapter.rename;
+  adapter.rename = async (src, dest) => {
+    await rename(actual(src), dest);
+    current = dest;
+  };
+
+  const removed = () => {
+    removals++;
+  };
+  adapter.remove = removed;
+  disk.app.fileManager = { trashFile: removed };
+  assert.equal((await disk.read(to)).toString(), "keep this");
+  renameSync(desktop.local(from), desktop.local(to));
+  await a.push();
+  await b.pull();
+  assert.equal(removals, 0);
+  assert.deepEqual(await disk.scan(), [to]);
+  assert.equal((await disk.read(to)).toString(), "keep this");
+  assert.deepEqual([...b.files.disk.keys()], [to]);
+});

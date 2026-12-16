@@ -1,6 +1,7 @@
 import { NativeVault } from "./native-vault";
 import { Platform, normalizePath, TFile, type App } from "obsidian";
 import {
+  fold,
   supported,
   segment,
   digest,
@@ -67,8 +68,22 @@ export class ObsidianDisk implements Disk {
   get recovered() {
     return this.native?.recovered;
   }
-  get recase() {
-    return this.native?.recase.bind(this.native);
+  async recase(from: string, to: string) {
+    if (this.native) return this.native.recase(from, to);
+    const parent = from.slice(0, from.lastIndexOf("/") + 1);
+    if (
+      !supported(to) ||
+      fold(from) !== fold(to) ||
+      parent !== to.slice(0, to.lastIndexOf("/") + 1)
+    )
+      throw Error("Invalid case rename");
+    const { files } = await this.adapter.list(parent.slice(0, -1) || "/");
+    const matches = files
+      .map((p) => p.replace(/^\/+/, ""))
+      .filter((p) => fold(p) === fold(from));
+    if (matches.length !== 1 || matches[0] !== from)
+      throw Error("Missing or ambiguous case rename");
+    await this.adapter.rename(from, to);
   }
   private get adapter() {
     return this.app.vault.adapter;

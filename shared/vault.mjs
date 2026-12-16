@@ -497,38 +497,37 @@ export class VaultSync {
   async project(busy, budget) {
     const targets = this.history.targets();
     const blocked = new Set();
-    if (this.io.recase) {
-      for (const [path, before] of this.disk) {
-        const dest = targets.get(before.file)?.path;
-        if (!dest || dest === path || fold(dest) !== fold(path)) continue;
-        if (
-          busy.has(path) ||
-          busy.has(dest) ||
-          this.disk.has(dest) ||
-          this.waiting(path)
-        ) {
-          blocked.add(before.file);
-          if (busy.has(path) || busy.has(dest))
-            this.hold(path, "Close this note to finish syncing.");
-          continue;
-        }
-        try {
-          await this.io.recase(path, dest);
-          this.disk.delete(path);
-          this.disk.set(dest, { ...before, path: dest });
-          this.clearHold(path);
-          this.missing.delete(path);
-          this.save();
-        } catch {
-          this.writeFailed(path);
-          blocked.add(before.file);
-        }
+    this.pending = false;
+    for (const [path, before] of this.disk) {
+      const dest = targets.get(before.file)?.path;
+      if (!dest || dest === path || fold(dest) !== fold(path)) continue;
+      if (
+        !this.io.recase ||
+        busy.has(path) ||
+        busy.has(dest) ||
+        this.disk.has(dest) ||
+        this.waiting(path)
+      ) {
+        blocked.add(before.file);
+        if (busy.has(path) || busy.has(dest))
+          this.hold(path, "Close this note to finish syncing.");
+        continue;
+      }
+      try {
+        await this.io.recase(path, dest);
+        this.disk.delete(path);
+        this.disk.set(dest, { ...before, path: dest });
+        this.clearHold(path);
+        this.missing.delete(path);
+        this.save();
+      } catch {
+        this.writeFailed(path);
+        blocked.add(before.file);
       }
     }
     const desired = new Map(
       [...targets.values()].map((row) => [row.path, row]),
     );
-    this.pending = false;
     const skip = new Set();
     const plan = [];
     let changed = false;
