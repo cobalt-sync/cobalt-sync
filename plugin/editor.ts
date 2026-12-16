@@ -84,6 +84,7 @@ export class Room {
   private hideSelection = false;
   private projecting = false;
   private stale = false;
+  everBound = false;
   get mounted() {
     return this.ready.size > 0;
   }
@@ -112,7 +113,10 @@ export class Room {
     });
   }
   private isNote(view: EditorView) {
-    return view.state.field(editorInfoField, false)?.file?.path === this.note;
+    return (
+      view.state.field(editorInfoField, false)?.file?.path.normalize("NFC") ===
+      this.note
+    );
   }
   static extension(
     resolve: (path: string) => Room | undefined,
@@ -220,6 +224,7 @@ export class Room {
       return;
     const current = view.state.doc.toString();
     if (current !== this.expected && current !== this.text.toJSON()) return;
+    this.everBound = true;
     this.ready.add(view);
     this.project();
     this.announceSoon();

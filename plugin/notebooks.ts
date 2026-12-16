@@ -28,7 +28,13 @@ export class Notebooks {
       () => this.fail("Could not save this note’s changes"),
     );
     files.present = (_before: Version, after: Version) => {
-      const entry = this.sessions.get(after.file);
+      let entry = this.sessions.get(after.file);
+      // Projection may beat the first editor tick or the queued bind.
+      if (!entry?.room.mounted) {
+        for (const refresh of this.watchers) refresh();
+        entry = this.sessions.get(after.file);
+        if (entry) for (const view of entry.room.views) entry.room.bind(view);
+      }
       if (!entry?.room.mounted || entry.room.note !== after.path) return false;
       if (bodyKey(entry.version) !== bodyKey(after)) {
         // A remote revision raced the timer. Commit against the exact
@@ -51,7 +57,7 @@ export class Notebooks {
     return this.sessions.get(file)?.room;
   }
   current(path?: string) {
-    path=path?.normalize("NFC");
+    path = path?.normalize("NFC");
     if (this.seed && path === this.seed.note) return this.seed;
     const row = path && this.files.disk.get(path);
     return row ? this.get(row.file) : undefined;
@@ -60,12 +66,21 @@ export class Notebooks {
     return Room.extension((path) => this.resolve(path), this.watchers);
   }
   resolve(path: string) {
-    path=path.normalize("NFC");
+    path = path.normalize("NFC");
     if (this.seed && path === this.seed.note) return this.seed;
     const row = this.files.disk.get(path);
     if (!row || !this.files.history.collaborative(row)) return;
     const existing = this.sessions.get(row.file);
-    if (existing) {
+    // A new note can be captured empty, then saved with text before
+    // the first bind. Only replace a room that never owned editor edits.
+    if (
+      existing &&
+      !existing.room.everBound &&
+      bodyKey(existing.version) !== bodyKey(row)
+    ) {
+      existing.room.close();
+      this.sessions.delete(row.file);
+    } else if (existing) {
       existing.room.note = path;
       existing.version = {
         ...existing.version,
