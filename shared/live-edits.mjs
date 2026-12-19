@@ -3,8 +3,12 @@ import { decrypt, encrypt, hkdf, randomBytes } from "./crypto.mjs";
 import { validId } from "./wire.mjs";
 
 // The deadline runs from the first edit, even while typing continuously.
-const liveMs = 50;
-const soloMs = 100;
+// Every sent change carries a 4.6 KB signature and stays in the server's
+// log. Typing alone is grouped into one change every 5 seconds; while
+// someone else has the note open, about three a second. The encrypted
+// draft on this device covers a crash in between.
+const liveMs = 300;
+const soloMs = 5000;
 const largePatch = 64 * 1024;
 
 export class LiveEdits {

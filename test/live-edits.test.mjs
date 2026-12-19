@@ -63,7 +63,7 @@ for (const live of [false, true]) {
   test(`typing with ${live ? "a peer" : "no peer"} has a fixed deadline, including deletes and Unicode`, async (t) => {
     const { a, b, serverFrames } = await setup(t);
     const { batch, type, body, errors } = editor(t, a, live);
-    const delay = live ? 50 : 100;
+    const delay = live ? 300 : 5000;
     type("a");
     t.mock.timers.tick(delay - 1);
     type("b");
@@ -239,7 +239,7 @@ test("measure signed WebSocket push traffic for 40 edits at 25 ms intervals", as
     sizes.push(bytes(frames));
     assert.deepEqual(session.errors, []);
   }
-  assert.deepEqual(counts, [40, 10, 20]);
-  assert(sizes[1] < sizes[0] * 0.3 && sizes[2] < sizes[0] * 0.55);
+  assert.deepEqual(counts, [40, 1, 4]);
+  assert(sizes[1] < sizes[0] * 0.05 && sizes[2] < sizes[0] * 0.15);
   t.diagnostic("Unbatched, solo, shared push bytes: " + sizes.join(", "));
 });
