@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { open, seal } from "./box.mjs";
+import { open, seal, unseal } from "./box.mjs";
 import { validPhoto, newerProfile } from "./profile.mjs";
 import { validId } from "./wire.mjs";
 import {
@@ -72,6 +72,8 @@ export class History {
   revisions = new Map();
   pieces = new Map();
   seen = new Set();
+  // Paths of frames authenticated this session and held in memory since.
+  checked = new Set();
   count = 0;
   cache = new Map();
   /** @type {Entry[]} */
@@ -122,7 +124,10 @@ export class History {
         } else {
           history.add(frame, true);
           if (history.pieces.get(frame.id)?.cold) await store.checkpoint();
-          else store.pin(path, raw);
+          else {
+            store.pin(path, raw);
+            history.checked.add(path);
+          }
         }
       }
     }
@@ -339,7 +344,11 @@ export class History {
         size: part.size,
       });
       this.store.writeCold("pieces/" + this.filename(), JSON.stringify(index));
-    } else if (!replay) saveFrame(this.store, path, frame);
+    } else if (!replay) {
+      saveFrame(this.store, path, frame);
+      // The store keeps this text in memory. NodeStore reads from disk.
+      if (this.store.fetch) this.checked.add(path);
+    }
     this.seen.add(frame.id);
     this.count++;
     return payload.type === "files";
@@ -370,7 +379,10 @@ export class History {
     }
   }
   readFrame(path) {
-    return open(this.c, JSON.parse(this.store.read(path)));
+    const frame = JSON.parse(this.store.read(path));
+    // A frame held in memory since its signature was checked needs only
+    // decryption. Checking the signature again is the slow part.
+    return this.checked.has(path) ? unseal(this.c, frame) : open(this.c, frame);
   }
   // The content revisions were authored against the same Markdown document.
   // An independent rename can disable live editing without changing those bytes.

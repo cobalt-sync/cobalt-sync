@@ -15,6 +15,7 @@ export class SyncDetails extends Modal {
     const overview = new Setting(el).setName("This device");
     const queue = new Setting(el).setName("Transfers");
     const storage = new Setting(el).setName("Local sync data");
+    const startup = new Setting(el).setName("Last startup");
     const problems = el.createDiv();
     const actions = new Setting(el);
     actions.addButton((b) =>
@@ -44,6 +45,9 @@ export class SyncDetails extends Modal {
         files.backlog.length,
         files.history.count,
         files.disk.size,
+        p.startup.length,
+        p.books.noteBuilds,
+        channel.roundTrip,
         ...Array.from(issues, (path) => [path, files.problems.get(path)]),
       ];
       const next = JSON.stringify(key);
@@ -80,6 +84,26 @@ export class SyncDetails extends Modal {
       storage.setDesc(
         (used === undefined ? "" : fileSize(used) + " · ") +
           "Includes history and pending uploads.",
+      );
+      // Seconds since the plugin loaded when each step first finished.
+      startup.setDesc(
+        [
+          ...p.startup.map(
+            ([step, ms]) => step + " " + (ms / 1000).toFixed(1) + " s",
+          ),
+          ...(p.books.noteBuilds
+            ? [
+                "Rebuilt " +
+                  p.books.noteBuilds +
+                  " open notes in " +
+                  (p.books.noteBuildMs / 1000).toFixed(1) +
+                  " s",
+              ]
+            : []),
+          ...(channel.roundTrip === undefined
+            ? []
+            : ["Server round trip " + channel.roundTrip + " ms"]),
+        ].join(" · "),
       );
       if (!issues.size) reviewButton.remove();
       else if (!reviewButton.parentElement)

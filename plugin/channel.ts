@@ -46,6 +46,8 @@ type Hooks = {
   state: () => void;
   saveEpoch?: (config: Config) => void;
   members?: (list: unknown[], request?: string) => void;
+  // First time each connection step completes, for the startup report.
+  mark?: (step: string) => void;
 };
 export type DeviceRequest = {
   id: string;
@@ -159,6 +161,7 @@ export class Channel {
   private attempt = 0;
   private disposed = false;
   private started = false;
+  private checking = 0;
   private lastCheck = 0;
   private lastResponse = 0;
   private ref = 0;
@@ -167,6 +170,8 @@ export class Channel {
   supportsRecoveryPasskeyNames = false;
   supportsOwnerCheck = false;
   rotating = false;
+  // Milliseconds for the server to answer the most recent check.
+  roundTrip?: number;
   online = false;
   paused = false;
   error = "";
@@ -221,6 +226,7 @@ export class Channel {
     const now = Date.now();
     this.lastResponse = Math.min(this.lastResponse, now - 14000 + 2500);
     this.lastCheck = now;
+    this.checking = now;
     this.send({ type: "check" });
   }
   private async queued(path: string, id: string) {
@@ -379,6 +385,7 @@ export class Channel {
       this.connect();
     } else if (this.online && now - this.lastCheck >= 4000) {
       this.lastCheck = now;
+      this.checking = now;
       this.send({ type: "check" });
     }
   }
@@ -392,6 +399,8 @@ export class Channel {
         : this.c.relay!,
     ));
     this.lastResponse = Date.now();
+    this.hooks.mark?.("Started server connection");
+    ws.onopen = () => this.hooks.mark?.("Server connection open");
     let challenged = false;
     ws.onmessage = (e) => {
       if (ws !== this.socket || this.paused || this.disposed) return;
@@ -481,7 +490,10 @@ export class Channel {
         if (!("seq" in m) || !Number.isSafeInteger(m.seq) || m.seq < 0)
           throw Error();
         if (m.type === "head") {
-          this.lastResponse = Date.now();
+          if (this.checking) {
+            this.roundTrip = Date.now() - this.checking;
+            this.checking = 0;
+          }
           if (!this.guard.allows(m.seq) || m.seq < this.target)
             return this.stop("Server history moved backwards");
           this.online = true;
@@ -513,6 +525,7 @@ export class Channel {
         } else if (m.type === "end") {
           if (!this.pulling || m.seq < this.cursor) throw Error();
           this.guard.commit();
+          this.hooks.mark?.("First server page received");
           this.target = Math.max(this.target, m.seq);
           // One server page at a time, even on slow phone storage.
           void this.store.settled().then(() => {

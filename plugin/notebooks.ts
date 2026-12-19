@@ -9,6 +9,9 @@ type Session = { room: Room; version: Version };
 
 export class Notebooks {
   sharing = true;
+  // Time spent rebuilding notes from history when an editor first opens them.
+  noteBuilds = 0;
+  noteBuildMs = 0;
   readonly edits: LiveEdits;
   private sessions = new Map<string, Session>();
   private watchers = new Set<() => void>();
@@ -91,7 +94,10 @@ export class Notebooks {
       return existing.room;
     }
     try {
+      const began = performance.now();
       const note = this.files.history.note(row);
+      this.noteBuilds++;
+      this.noteBuildMs += Math.round(performance.now() - began);
       const entry: Session = {
         version: row,
         room: new Room(path, Buffer.from(note.state).toString("base64"), {

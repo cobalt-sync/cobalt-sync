@@ -56,6 +56,13 @@ export default class CobaltSync extends Plugin {
   tab?: Preferences;
   kit?: RecoveryKit;
   private loaded = false;
+  // When each startup step first finished, in milliseconds since load.
+  readonly startup: [string, number][] = [];
+  private began = performance.now();
+  mark(step: string) {
+    if (this.startup.some(([name]) => name === step)) return;
+    this.startup.push([step, Math.round(performance.now() - this.began)]);
+  }
   private rosterKey = "";
   files!: VaultSync;
   store!: Store;
@@ -158,7 +165,9 @@ export default class CobaltSync extends Plugin {
     );
     let booted: Booted | string;
     try {
+      this.began = performance.now();
       booted = await boot(this);
+      this.mark("Listed local sync files");
       if (typeof booted !== "string") {
         await this.start(booted);
         return;
@@ -321,6 +330,7 @@ export default class CobaltSync extends Plugin {
       this.applyRoster(list, false);
     }
     const history = await History.load(c, store);
+    this.mark("Read sync history");
     this.files = new VaultSync(
       c,
       store,
@@ -358,6 +368,7 @@ export default class CobaltSync extends Plugin {
       store,
       {
         state: () => this.draw(),
+        mark: (step) => this.mark(step),
         saveEpoch: (next) => {
           this.kit?.close();
           saveEpoch(this, next);
@@ -403,6 +414,7 @@ export default class CobaltSync extends Plugin {
     );
     store.onFailure = (reason) => this.channel.stop(reason);
     await this.channel.restoreOutbox(history.seen);
+    this.mark("Sync engine ready");
     try {
       this.books.edits.recover();
     } catch (err) {
@@ -520,6 +532,7 @@ export default class CobaltSync extends Plugin {
       this.registerInterval(
         window.setInterval(() => void this.reconcile(), 90),
       );
+      this.mark("Obsidian layout ready");
       this.channel.connect();
       this.registerInterval(
         window.setInterval(() => {
@@ -674,6 +687,13 @@ export default class CobaltSync extends Plugin {
   }
   private draw() {
     if (!this.loaded) return;
+    if (this.channel.online) this.mark("Signed in to server");
+    if (this.channel.caughtUp) {
+      this.mark("Caught up with server");
+      if (!this.initial && !this.files.scanning)
+        this.mark("Checked vault files");
+      if (this.label === "Up to date") this.mark("Up to date");
+    }
     if (this.connected !== this.channel.online) {
       this.connected = this.channel.online;
       if (this.connected)
