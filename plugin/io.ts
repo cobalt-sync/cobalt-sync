@@ -34,6 +34,9 @@ export interface Disk {
   read(name: string): Promise<Buffer | undefined>;
   scan(): Promise<string[]>;
   stat?(name: string): Promise<{ size: number; mtime: number } | undefined>;
+  // Size and time from an index already in memory, for the startup check.
+  // May lag the disk; a mismatch only costs a read.
+  quickStat?(name: string): { size: number; mtime: number } | undefined;
   replace(
     name: string,
     expected?: string,
@@ -109,6 +112,14 @@ export class ObsidianDisk implements Disk {
     )
       throw new ChangingFile("File changed during read");
     return bytes;
+  }
+  // Obsidian indexes every vault file with its size and time when it
+  // starts, and keeps that current. On mobile each disk stat crosses the
+  // file bridge, so the startup check reads the index instead.
+  quickStat(name: string) {
+    if (this.native || !supported(name)) return undefined;
+    const file = this.app.vault.getFileByPath(name);
+    return file ? { size: file.stat.size, mtime: file.stat.mtime } : undefined;
   }
   async stat(name: string) {
     if (this.native) return this.native.info(name);

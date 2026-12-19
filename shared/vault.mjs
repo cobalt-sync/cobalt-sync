@@ -626,6 +626,9 @@ export class VaultSync {
     )
       return false;
     try {
+      const quick = this.io.quickStat?.(path);
+      if (quick && quick.size === mark.size && quick.mtime === mark.mtime)
+        return true;
       const stat = await this.io.stat(path);
       return !!stat && stat.size === mark.size && stat.mtime === mark.mtime;
     } catch {
