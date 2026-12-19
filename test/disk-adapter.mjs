@@ -4,6 +4,7 @@ import {
   stat,
   readFile,
   writeFile,
+  appendFile,
   rename,
   unlink,
 } from "node:fs/promises";
@@ -34,6 +35,7 @@ export function diskAdapter(home) {
       return readFile(local(key), "utf8");
     },
     write: (key, text) => writeFile(local(key), text),
+    append: (key, text) => appendFile(local(key), text),
     remove: (key) => unlink(local(key)),
     rename: (a, b) => rename(local(a), local(b)),
   };

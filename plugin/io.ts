@@ -19,6 +19,7 @@ export interface Store {
   fetch?(key: string): Promise<string>;
   pin?(key: string, text: string): void;
   writeCold?(key: string, text: string): Promise<void>;
+  append?(key: string, text: string): Promise<void>;
   has(key: string): boolean;
   read(key: string): string;
   list(dir: string): string[];

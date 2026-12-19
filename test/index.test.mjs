@@ -175,12 +175,12 @@ test("a damaged index is discarded and every frame is checked instead", async (t
 test("an index from another format version is rebuilt without signature checks", async (t) => {
   const { conf, frames } = await busy(t, 140);
   const dir = await receive(t, conf, frames);
-  const { seal, open: unbox } = await import("../shared/box.mjs");
+  const { sealLocal, openLocal } = await import("../shared/local.mjs");
   const [name] = indexFiles(dir);
   const path = join(dir, "state", "index", name);
-  const record = unbox(conf, JSON.parse(readFileSync(path, "utf8")));
+  const record = openLocal(conf, "index/" + name, readFileSync(path, "utf8"));
   record.v = 0;
-  writeFileSync(path, JSON.stringify(seal(conf, "change", record)));
+  writeFileSync(path, sealLocal(conf, "index/" + name, record));
   let trusted = 0,
     checked = 0;
   const add = History.prototype.add;
@@ -267,10 +267,10 @@ test("a saved note state replaces replaying the note's whole history", async (t)
   const [name] = readdirSync(join(dir, "state", "notes"));
   const path = join(dir, "state", "notes", name);
   const frame = JSON.parse(readFileSync(path, "utf8"));
-  frame.sig =
-    frame.sig.slice(0, 20) +
-    (frame.sig[20] === "A" ? "B" : "A") +
-    frame.sig.slice(21);
+  frame.box =
+    frame.box.slice(0, 40) +
+    (frame.box[40] === "A" ? "B" : "A") +
+    frame.box.slice(41);
   writeFileSync(path, JSON.stringify(frame));
   const last = await open(dir, conf);
   await last.history.warm(row(last.history));

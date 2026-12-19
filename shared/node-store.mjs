@@ -1,5 +1,6 @@
 import { join, dirname } from "node:path";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -55,6 +56,14 @@ export class NodeStore {
         );
       }
     }
+    return Promise.resolve();
+  }
+  // Add to the end of a log. A crash can leave a torn last line, which
+  // readers ignore.
+  append(key, text) {
+    const dest = this.path(key);
+    mkdirSync(dirname(dest), { recursive: true });
+    appendFileSync(dest, text, { mode: 0o600, flush: true });
     return Promise.resolve();
   }
   remove(key) {

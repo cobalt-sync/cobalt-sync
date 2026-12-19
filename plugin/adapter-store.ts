@@ -16,6 +16,8 @@ export class AdapterStore implements Store {
   // live only on disk once their ordered write has completed.
   private sizes = new Map<string, number>();
   private staged = new Map<string, string>();
+  // Keys with a write still queued. Their text must stay in memory.
+  private writing = new Map<string, number>();
   get storageBytes() {
     let total = 0;
     for (const size of this.sizes.values()) if (size > 0) total += size;
@@ -157,6 +159,25 @@ export class AdapterStore implements Store {
     this.pin(key, text);
     return this.persist(key, text);
   }
+  // Add to the end of a log. Logs are never rewritten in place: a new log
+  // gets a new key, so a queued removal or write can't race an append. A
+  // crash can leave a torn last line, which readers ignore.
+  append(key: string, text: string) {
+    const prior = this.files.get(key);
+    this.pin(key, (prior ?? "") + text);
+    return this.queue(async () => {
+      const dest = this.full(key);
+      const parts = key.split("/").slice(0, -1);
+      for (let i = 1; i <= parts.length; i++)
+        await this.ensure(this.full(parts.slice(0, i).join("/")));
+      if (!(await this.adapter.exists(dest)))
+        await this.adapter.write(dest, text);
+      else if (this.adapter.append) await this.adapter.append(dest, text);
+      // Without an append call, write the whole log. Each later queued
+      // append writes it again, so a skipped one is never lost.
+      else await this.adapter.write(dest, this.files.get(key) ?? text);
+    });
+  }
   writeCold(key: string, text: string) {
     if (this.has(key)) throw Error("Duplicate sync record");
     const size = Buffer.byteLength(text);
@@ -165,8 +186,26 @@ export class AdapterStore implements Store {
     this.staged.set(key, text);
     return this.persist(key, text);
   }
+  size(key: string) {
+    return this.sizes.get(key);
+  }
+  // Drop a record from memory once it is safely on disk. The next read
+  // fetches it again.
+  unpin(key: string) {
+    const text = this.files.get(key);
+    if (text === undefined || this.writing.has(key)) return false;
+    this.bytes -= Buffer.byteLength(text);
+    this.files.delete(key);
+    return true;
+  }
   private persist(key: string, text: string) {
-    return this.queue(async () => {
+    this.writing.set(key, (this.writing.get(key) ?? 0) + 1);
+    const done = () => {
+      const left = (this.writing.get(key) ?? 1) - 1;
+      if (left) this.writing.set(key, left);
+      else this.writing.delete(key);
+    };
+    const job = this.queue(async () => {
       const dest = this.full(key);
       const parts = key.split("/").slice(0, -1);
       for (let i = 1; i <= parts.length; i++)
@@ -178,6 +217,8 @@ export class AdapterStore implements Store {
       await this.adapter.rename(dest + ".tmp", dest);
       this.staged.delete(key);
     });
+    job.then(done, done);
+    return job;
   }
   remove(key: string) {
     this.bytes -= Buffer.byteLength(this.files.get(key) ?? "");

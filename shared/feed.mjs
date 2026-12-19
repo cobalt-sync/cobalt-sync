@@ -1,6 +1,5 @@
 import { sha256Hex } from "./crypto.mjs";
-import { open, seal } from "./box.mjs";
-import { saveFrame } from "./history.mjs";
+import { openLocal, sealLocal } from "./local.mjs";
 
 // This is a local continuity check, not a consensus protocol. A new profile
 // has no anchor. A returning client checks the signed frame sequence against
@@ -20,11 +19,8 @@ export class FeedGuard {
     this.c = c;
     this.store = store;
     if (store.has("feed.json")) {
-      const f = JSON.parse(store.read("feed.json"));
-      const d = open(c, f);
+      const d = openLocal(c, "feed.json", store.read("feed.json"));
       if (
-        f.kind !== "change" ||
-        f.device !== c.device ||
         d.type !== "feed" ||
         !Number.isSafeInteger(d.size) ||
         d.size <= 0 ||
@@ -63,10 +59,9 @@ export class FeedGuard {
   commit() {
     if (this.cursor < this.size || (this.cursor === this.size && this.anchored))
       return;
-    saveFrame(
-      this.store,
+    this.store.write(
       "feed.json",
-      seal(this.c, "change", {
+      sealLocal(this.c, "feed.json", {
         type: "feed",
         size: this.cursor,
         hash: this.hash,

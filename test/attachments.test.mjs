@@ -7,7 +7,8 @@ import { lab } from "./replicas.mjs";
 import { AdapterStore } from "../plugin/adapter-store.ts";
 import { ChangingFile, maxBytes, digest } from "../shared/files.mjs";
 import { VaultSync } from "../shared/vault.mjs";
-import { seal, open } from "../shared/box.mjs";
+import { seal } from "../shared/box.mjs";
+import { openLocal, sealLocal } from "../shared/local.mjs";
 import { History } from "../shared/history.mjs";
 
 const mib = 1024 * 1024;
@@ -118,13 +119,11 @@ test("encrypted attachments transfer, reopen without reading bodies and recover 
   await assert.rejects(again.history.loadBytes(row.body));
   assert.equal(digest(await b.files.io.read(gif)), digest(data));
   const index = "state/" + parts[0].path.replace("history/", "pieces/");
-  const original = JSON.parse(await right.read(index));
-  const old = open(b.conf, original);
+  const key = index.slice("state/".length);
+  const old = openLocal(b.conf, key, await right.read(index));
   await right.write(
     index,
-    JSON.stringify(
-      seal(b.conf, "change", { ...old, path: "history/000000009999.json" }),
-    ),
+    sealLocal(b.conf, key, { ...old, path: "history/000000009999.json" }),
   );
   await assert.rejects(
     boot(b, right, () => {}),

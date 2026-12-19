@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { open, seal, unseal } from "./box.mjs";
+import { openLocal, sealLocal } from "./local.mjs";
 import { validPhoto, newerProfile } from "./profile.mjs";
 import { validId } from "./wire.mjs";
 import { sha256Hex } from "./crypto.mjs";
@@ -39,6 +40,9 @@ const indexVersion = 1;
 // Save a note's state after replaying at least this many edits to build it.
 const noteEvery = 32;
 const filename = (n) => String(n).padStart(12, "0") + ".json";
+// Indexed frames kept in memory. Older ones go back to disk only and are
+// read again when needed, so a long session can't fill the memory limit.
+const residentBytes = 16 * 1024 * 1024;
 // A digest of a stored frame's exact text. Native hashing where available.
 async function fingerprint(text) {
   const subtle = globalThis.crypto?.subtle;
@@ -112,6 +116,9 @@ export class History {
   /** @type {Map<string,{sequence:number,id:string,pixels:string|null}>} */
   profiles = new Map();
   profileVersion = 0;
+  // Indexed frames in memory, oldest first: path to digest and size.
+  resident = new Map();
+  residentSize = 0;
   // Startup restores the archive from a signed local index of frame
   // summaries. Indexed frames stay on disk until something reads them, and
   // only the frames after the index are read and checked now.
@@ -149,9 +156,11 @@ export class History {
       for (const [k, raw] of raws.entries()) {
         let record;
         try {
-          const frame = JSON.parse(/** @type {any} */ (raw).value);
-          check(frame.device === c.device && frame.kind === "change");
-          record = open(c, frame);
+          record = openLocal(
+            c,
+            "index/" + batch[k],
+            /** @type {any} */ (raw).value,
+          );
           check(
             record.type === "history-index" &&
               Number.isSafeInteger(record.from) &&
@@ -191,10 +200,8 @@ export class History {
         const { name, path } = item;
         check(name === history.filename());
         const raw = await item.raw;
-        const frame = JSON.parse(raw);
         if (item.cold) {
-          check(frame.device === c.device && frame.kind === "change");
-          const record = open(c, frame);
+          const record = openLocal(c, "pieces/" + name, raw);
           check(
             record.type === "piece-index" &&
               record.path === path &&
@@ -214,11 +221,12 @@ export class History {
           history.tail.push({
             t: "piece",
             id: record.id,
-            device: frame.device,
+            device: c.device,
             size: record.size,
             cold: true,
           });
         } else {
+          const frame = JSON.parse(raw);
           // These exact bytes were checked in full before. Decrypt only.
           const print = trusted[i + k];
           history.add(
@@ -274,6 +282,26 @@ export class History {
         todo.slice(i, i + loadBatch).map((path) => this.hydrateOne(path)),
       );
   }
+  // Keep an indexed frame in memory within the budget. Release the
+  // oldest: it goes back to disk only and is read again when next needed.
+  hold(path, print, size) {
+    if (!this.store.unpin) return;
+    const prior = this.resident.get(path);
+    if (prior) this.residentSize -= prior.size;
+    this.resident.delete(path);
+    this.resident.set(path, { print, size });
+    this.residentSize += size;
+    for (const [old, item] of this.resident) {
+      if (this.residentSize <= residentBytes || old === path) break;
+      this.resident.delete(old);
+      this.residentSize -= item.size;
+      if (!this.store.unpin(old)) continue;
+      this.checked.delete(old);
+      this.digests.set(old, item.print);
+      // Bodies built from released frames must be read again.
+      this.whole.clear();
+    }
+  }
   hydrateOne(path) {
     let job = this.loading.get(path);
     if (!job) {
@@ -287,6 +315,7 @@ export class History {
           this.store.pin(path, raw);
           this.checked.add(path);
           this.digests.delete(path);
+          this.hold(path, expected, raw.length);
         } finally {
           this.loading.delete(path);
         }
@@ -477,13 +506,14 @@ export class History {
     const part = this.pieces.get(frame.id);
     if (part?.cold && this.store.writeCold) {
       if (!replay) this.store.writeCold(path, JSON.stringify(frame));
-      const index = seal(this.c, "change", {
+      const name = "pieces/" + this.filename();
+      const index = sealLocal(this.c, name, {
         type: "piece-index",
         path,
         id: frame.id,
         size: part.size,
       });
-      this.store.writeCold("pieces/" + this.filename(), JSON.stringify(index));
+      this.store.writeCold(name, index);
     } else if (!replay) {
       saveFrame(this.store, path, frame);
       // The store keeps this text in memory. NodeStore reads from disk.
@@ -594,19 +624,23 @@ export class History {
           );
         await this.store.writeCold(
           "index/" + filename(to),
-          JSON.stringify(
-            seal(this.c, "change", {
-              type: "history-index",
-              v: indexVersion,
-              from,
-              to,
-              frames,
-              digests,
-            }),
-          ),
+          sealLocal(this.c, "index/" + filename(to), {
+            type: "history-index",
+            v: indexVersion,
+            from,
+            to,
+            frames,
+            digests,
+          }),
         );
         this.tail.splice(0, frames.length);
         this.indexed = to;
+        // These frames are on disk and indexed now. Let them leave memory.
+        for (const [k, print] of digests.entries())
+          if (print) {
+            const path = "history/" + filename(from + k + 1);
+            this.hold(path, print, this.store.size?.(path) ?? 8192);
+          }
       }
     }
   }
@@ -765,12 +799,12 @@ export class History {
     const key = "notes/" + id + ".json";
     if (!this.store.writeCold || this.store.has(key)) return;
     try {
-      const frame = seal(this.c, "change", {
+      const text = sealLocal(this.c, key, {
         type: "note-state",
         id,
         ...packNote(note),
       });
-      this.store.writeCold(key, JSON.stringify(frame)).catch(() => {});
+      this.store.writeCold(key, text).catch(() => {});
     } catch {
       // Too large to save. The note is rebuilt from history instead.
       return;
@@ -791,7 +825,9 @@ export class History {
   }
   // Saved note states on disk, not yet in memory, that would shorten
   // rebuilding this row.
-  saved(row) {
+  // Deep: also look past states cached in memory, which can be evicted
+  // before the caller's synchronous rebuild.
+  saved(row, deep = false) {
     if (!this.store.fetch || !this.textBodies(row)) return [];
     const found = [],
       stack = parents(row),
@@ -800,7 +836,7 @@ export class History {
       const id = stack.pop();
       if (visited.has(id)) continue;
       visited.add(id);
-      if (this.cache.has(id) || this.anchors.has(id)) continue;
+      if (this.anchors.has(id) || (!deep && this.cache.has(id))) continue;
       if (this.store.has("notes/" + id + ".json")) found.push(id);
       else if (this.revisions.get(id)?.patch)
         stack.push(...this.revisions.get(id).parents);
@@ -809,16 +845,14 @@ export class History {
   }
   // Load those states. Each must reproduce the signed hash of its revision.
   // A state that fails is removed, and the note is rebuilt from history.
-  async warm(row) {
-    for (const id of this.saved(row)) {
+  async warm(row, deep = false) {
+    for (const id of this.saved(row, deep)) {
       const key = "notes/" + id + ".json";
       let job = this.warming.get(id);
       if (!job) {
         job = (async () => {
           try {
-            const frame = JSON.parse(await this.store.fetch(key));
-            check(frame.device === this.c.device && frame.kind === "change");
-            const record = open(this.c, frame);
+            const record = openLocal(this.c, key, await this.store.fetch(key));
             check(record.type === "note-state" && record.id === id);
             const note = unpackNote(record);
             const rev = this.revisions.get(id);
@@ -839,7 +873,7 @@ export class History {
     // Then read the frames a rebuild of this row needs, from the nearest
     // state in memory.
     try {
-      const { paths, bodies } = this.unread(row);
+      const { paths, bodies } = this.unread(row, deep);
       await this.hydrate(paths);
       const pieces = [];
       for (const id of bodies) {
@@ -857,7 +891,7 @@ export class History {
     }
   }
   // Frames that rebuilding this row reads and that are still on disk only.
-  unread(row) {
+  unread(row, deep = false) {
     const paths = new Set(),
       bodies = [];
     if (!this.digests.size) return { paths, bodies };
@@ -867,7 +901,7 @@ export class History {
       const id = stack.pop();
       if (visited.has(id)) continue;
       visited.add(id);
-      if (this.cache.has(id) || this.anchors.has(id)) continue;
+      if (this.anchors.has(id) || (!deep && this.cache.has(id))) continue;
       const rev = this.revisions.get(id);
       if (!rev) continue;
       if (this.digests.has(rev.source)) paths.add(rev.source);

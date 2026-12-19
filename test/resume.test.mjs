@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { generateKeyPair, randomBytes } from "../shared/crypto.mjs";
-import { open, seal } from "../shared/box.mjs";
+import { seal } from "../shared/box.mjs";
+import { openLocal } from "../shared/local.mjs";
 import { id } from "../shared/wire.mjs";
 import { FeedGuard } from "../shared/feed.mjs";
 import { NodeStore } from "../shared/node-store.mjs";
@@ -112,8 +113,7 @@ test("a checkpoint from an older version replays once, then resumes", async (t) 
   for (const f of l.frames) assert(old.advance(f));
   old.commit();
   // Remove the field that older versions never wrote.
-  const saved = JSON.parse(store.read("feed.json"));
-  const { prev, ...legacy } = open(l.c, saved);
+  const { prev, ...legacy } = openLocal(l.c, "feed.json", store.read("feed.json"));
   assert.equal(typeof prev, "string");
   writeFileSync(
     join(l.dir, "phone", "feed.json"),
