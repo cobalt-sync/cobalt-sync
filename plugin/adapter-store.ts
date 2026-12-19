@@ -18,7 +18,7 @@ export class AdapterStore implements Store {
   private staged = new Map<string, string>();
   get storageBytes() {
     let total = 0;
-    for (const size of this.sizes.values()) total += size;
+    for (const size of this.sizes.values()) if (size > 0) total += size;
     return total;
   }
   private chain: Promise<void> = Promise.resolve();
@@ -42,6 +42,16 @@ export class AdapterStore implements Store {
         const temp = file.endsWith(".tmp");
         const dest = temp ? file.slice(0, -4) : file;
         if (temp && paths.has(dest)) return;
+        const key = dest.slice(home.length + 1);
+        const lazy =
+          /^(?:history|pieces|index)\/\d{12}\.json$|^outbox\/\d{12}-[0-9a-f]{48}\.json$|^notes\/[0-9a-f]{48}\.json$/.test(
+            key,
+          );
+        // A record read later is size-checked then. Listing it is enough.
+        if (lazy && !temp) {
+          store.sizes.set(key, -1);
+          return;
+        }
         const stat = await adapter.stat(file);
         if (
           !stat ||
@@ -50,19 +60,8 @@ export class AdapterStore implements Store {
           stat.size < 0
         )
           throw Error("Could not check sync data size");
-        const key = dest.slice(home.length + 1);
-        const lazy =
-          /^(?:history|pieces)\/\d{12}\.json$|^outbox\/\d{12}-[0-9a-f]{48}\.json$/.test(
-            key,
-          );
-        if (lazy) {
-          if (stat.size > maxFrame)
-            throw new SyncLimitError("Invalid local sync record size.");
-          if (!temp) {
-            store.sizes.set(key, stat.size);
-            return;
-          }
-        }
+        if (lazy && stat.size > maxFrame)
+          throw new SyncLimitError("Invalid local sync record size.");
         // Refuse oversized files before reading their contents into memory.
         // Files in one batch are checked together, before any is pinned.
         if (!lazy && (planned += stat.size) > maxArchiveBytes)
@@ -121,11 +120,13 @@ export class AdapterStore implements Store {
     const size = this.sizes.get(key);
     if (size === undefined) throw Error("Missing sync record");
     if (size > maxFrame) throw Error("Invalid sync record size");
-    // The size was recorded at startup or on write. Checking the bytes read
-    // against it saves a second file call per record.
+    // The size was recorded on write, or is unknown (-1) for a record only
+    // listed at startup. Checking the bytes read saves a file call.
     const text = await this.adapter.read(this.full(key));
-    if (Buffer.byteLength(text) !== size)
+    const length = Buffer.byteLength(text);
+    if (size < 0 ? length > maxFrame : length !== size)
       throw Error("Invalid sync record size");
+    if (size < 0 && this.sizes.get(key) === size) this.sizes.set(key, length);
     return text;
   }
   list(dir: string) {

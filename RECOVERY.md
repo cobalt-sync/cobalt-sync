@@ -85,4 +85,4 @@ The [engine tests](test/vault.test.mjs) use temporary directories and authentica
 
 **Local storage.** Cobalt keeps encrypted attachment chunks on disk and loads them when needed. The archive can grow beyond 64 MiB. History and pending uploads take extra disk space, and deleting a file keeps its earlier versions.
 
-**Memory.** The preview limits the serialized records kept in memory to 64 MiB. These include note edits, small inline files, version records and checkpoints. That budget does not measure total app memory. If sync pauses at this limit, back up each device separately, including unsynced edits. Keep the recovery kit and original vault. Never delete the plugin state to free space.
+**Memory.** The preview limits the serialized records kept in memory to 64 MiB. These include note edits, small inline files, version records and checkpoints read this session. History covered by the local index stays on disk until a note or version needs it. That budget does not measure total app memory. If sync pauses at this limit, back up each device separately, including unsynced edits. Keep the recovery kit and original vault. Never delete the plugin state to free space.

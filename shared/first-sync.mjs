@@ -125,6 +125,7 @@ export async function compareFiles(files) {
   for (const [path, hash] of local) {
     const row = live.get(path),
       prior = names.get(fold(path));
+    if (row?.others?.length) await files.history.warm(row);
     if (row && files.hash(row) === hash) {
       matches.push(row);
       continue;

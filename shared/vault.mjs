@@ -123,6 +123,14 @@ export class VaultSync {
         this.disk.set(row.path, row);
       }
     }
+    if (store.has("marks.json")) {
+      try {
+        const data = open(c, JSON.parse(store.read("marks.json")));
+        if (data.type === "marks") this.marks = new Map(data.rows);
+      } catch {
+        // Without marks the next scan reads every file, as before.
+      }
+    }
     this.send = (payload) => {
       const frame = enqueue(payload);
       this.accept(frame);
@@ -280,8 +288,10 @@ export class VaultSync {
       adopted = false;
     for (const path of dirty) {
       if (!supported(path) || path === this.c.note) continue;
-      let bytes;
+      let bytes, stat;
       try {
+        // Taken before the read: a later write changes the modified time.
+        stat = await this.io.stat?.(path);
         bytes = await this.io.read(path);
       } catch (error) {
         this.readFailed(path, error);
@@ -320,7 +330,13 @@ export class VaultSync {
         this.pending = true;
         continue;
       }
-      if (row && this.hash(row) === hash) continue;
+      if (row && this.hash(row) === hash) {
+        if (stat) {
+          this.marks.set(path, { ...stat, body: bodyKey(row) });
+          this.marked++;
+        }
+        continue;
+      }
       const saved = row && this.savedEdit(row, hash);
       if (saved) {
         this.disk.set(path, { ...row, body: saved, others: undefined });
@@ -338,6 +354,7 @@ export class VaultSync {
           ]),
         );
         const known = matches.get(path);
+        if (known?.others?.length) await this.history.warm(known);
         if (
           known &&
           (!row || row.file === known.file) &&
@@ -352,6 +369,7 @@ export class VaultSync {
       const text = importable(path, bytes);
       let change;
       if (row && text && this.history.collaborative(row)) {
+        await this.history.warm(row);
         change = importChange(this.history.note(row), bytes);
       } else
         change = {
@@ -395,6 +413,10 @@ export class VaultSync {
     budget = Infinity,
   } = {}) {
     if (this.awaitingFirstSync) return;
+    // Competing versions are compared by their merged text. Read what
+    // that needs first, since the comparisons below are synchronous.
+    for (const row of this.disk.values())
+      if (row.others?.length) await this.history.warm(row);
     const dirty = new Set(paths.map((p) => p.normalize("NFC")));
     moves = moves.map((pair) => pair.map((p) => p.normalize("NFC")));
     busy = new Set([...busy].map((p) => p.normalize("NFC")));
@@ -440,14 +462,68 @@ export class VaultSync {
       !this.held.has(deletions[0].path)
         ? deletions[0]
         : undefined;
-    if (this.scanning)
-      for (const path of this.backlog.splice(0, budget * 6)) dirty.add(path);
+    if (this.scanning) {
+      // A scan reads and hashes a file only if its size or modified time
+      // differs from when its content last matched this device's record.
+      const checks = Number.isFinite(budget) ? 256 : Infinity;
+      // Each check is a file call. Run a bounded batch at once.
+      for (
+        let read = 0, seen = 0;
+        this.backlog.length && read < budget * 6 && seen < checks;
+      ) {
+        const chunk = this.backlog.splice(0, Math.min(24, checks - seen));
+        seen += chunk.length;
+        const same = await Promise.all(chunk.map((p) => this.unchanged(p)));
+        for (const [k, path] of chunk.entries())
+          if (!same[k]) {
+            dirty.add(path);
+            read++;
+          }
+      }
+    }
     if (await this.capture(dirty, deletion)) changed = true;
+    // Save as the scan goes, so a closed app keeps most of its work.
+    if (!this.backlog.length || this.marked >= 256) this.saveMarks();
     if (changed) this.save();
     if (this.scanning || !project || (!this.pending && !this.held.size)) return;
     await this.project(busy, budget);
     if (this.pending && !Number.isFinite(budget))
       await this.project(busy, budget);
+  }
+  // Size and modified time of each file when its content last matched its
+  // row. Kept on this device only.
+  marks = new Map();
+  // Marks changed since the last save.
+  marked = 0;
+  async unchanged(path) {
+    const mark = this.marks.get(path),
+      row = this.disk.get(path);
+    if (
+      !mark ||
+      !row ||
+      !this.io.stat ||
+      mark.body !== bodyKey(row) ||
+      this.held.has(path) ||
+      this.missing.has(path)
+    )
+      return false;
+    try {
+      const stat = await this.io.stat(path);
+      return !!stat && stat.size === mark.size && stat.mtime === mark.mtime;
+    } catch {
+      return false;
+    }
+  }
+  saveMarks() {
+    if (!this.marked) return;
+    this.marked = 0;
+    for (const path of this.marks.keys())
+      if (!this.disk.has(path)) this.marks.delete(path);
+    saveFrame(
+      this.store,
+      "marks.json",
+      seal(this.c, "change", { type: "marks", rows: [...this.marks] }),
+    );
   }
   waiting(path) {
     return (
@@ -538,6 +614,7 @@ export class VaultSync {
     for (const path of new Set([...desired.keys(), ...this.disk.keys()])) {
       const before = this.disk.get(path),
         after = desired.get(path);
+      if (after?.others?.length) await this.history.warm(after);
       if (
         blocked.has(before?.file) ||
         blocked.has(after?.file) ||
@@ -558,6 +635,12 @@ export class VaultSync {
           skip.add(after.file);
           continue;
         }
+      }
+      // Load any saved state of an open note first, so its editor can
+      // take this change now.
+      if (busy.has(path) && before && after) {
+        await this.history.warm(before);
+        await this.history.warm(after);
       }
       if (
         busy.has(path) &&

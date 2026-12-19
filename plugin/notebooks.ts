@@ -93,6 +93,15 @@ export class Notebooks {
       };
       return existing.room;
     }
+    // Part of this note's history is on disk only. Load it, then bind on
+    // the next refresh, instead of reading it during this call.
+    const history = this.files.history;
+    if (!history.ready(row)) {
+      void history.warm(row).then(() => {
+        for (const refresh of this.watchers) refresh();
+      });
+      return;
+    }
     try {
       const began = performance.now();
       const note = this.files.history.note(row);

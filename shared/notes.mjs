@@ -55,6 +55,43 @@ function finish(doc, crlf, effects = new Map()) {
     doc.destroy();
   }
 }
+// A note's state as plain data, for a saved local snapshot.
+export function packNote(note) {
+  return {
+    state: Buffer.from(note.state).toString("base64"),
+    crlf: note.crlf,
+    effects: [...note.effects].map(([key, effect]) => ({
+      key,
+      id: effect.id,
+      erase: Buffer.from(effect.erase).toString("base64"),
+      ...(effect.field && {
+        field: {
+          key: effect.field.key,
+          valueOnly: effect.field.valueOnly,
+          start: Y.relativePositionToJSON(effect.field.start),
+        },
+      }),
+    })),
+  };
+}
+export function unpackNote(data) {
+  const effects = new Map();
+  for (const effect of data.effects)
+    effects.set(effect.key, {
+      id: effect.id,
+      erase: Buffer.from(effect.erase, "base64"),
+      field: effect.field && {
+        key: effect.field.key,
+        valueOnly: effect.field.valueOnly,
+        start: Y.createRelativePositionFromJSON(effect.field.start),
+      },
+    });
+  return finish(
+    openDoc(Buffer.from(data.state, "base64")),
+    data.crlf === true,
+    effects,
+  );
+}
 export function initialNote(bytes) {
   const doc = openDoc();
   doc.clientID = 1;

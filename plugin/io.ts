@@ -32,6 +32,7 @@ export interface Store {
 export interface Disk {
   read(name: string): Promise<Buffer | undefined>;
   scan(): Promise<string[]>;
+  stat?(name: string): Promise<{ size: number; mtime: number } | undefined>;
   replace(
     name: string,
     expected?: string,
@@ -107,6 +108,14 @@ export class ObsidianDisk implements Disk {
     )
       throw new ChangingFile("File changed during read");
     return bytes;
+  }
+  async stat(name: string) {
+    if (this.native) return this.native.info(name);
+    if (!supported(name) || normalizePath(name) !== name) return undefined;
+    const stat = await this.adapter.stat(name);
+    return stat?.type === "file"
+      ? { size: stat.size, mtime: stat.mtime }
+      : undefined;
   }
   async scan() {
     if (this.native) return this.native.scan();

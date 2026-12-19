@@ -48,6 +48,8 @@ type Hooks = {
   members?: (list: unknown[], request?: string) => void;
   // First time each connection step completes, for the startup report.
   mark?: (step: string) => void;
+  // Whether local history already holds this frame.
+  known?: (id: string) => boolean;
 };
 export type DeviceRequest = {
   id: string;
@@ -539,6 +541,16 @@ export class Channel {
         // The server holds this queued change at or before the resume point,
         // so the feed will not return it. Replay from zero to confirm it.
         if (m.type === "receipt" && m.seq <= this.cursor) {
+          // Usually it already arrived, and only its outbox copy outlived
+          // the app. Then nothing needs replaying.
+          if (this.hooks.known?.(m.id)) {
+            const filename = this.filenames.get(m.id);
+            this.filenames.delete(m.id);
+            if (filename) void this.store.remove(filename);
+            this.sent.delete(m.id);
+            this.durable.delete(m.id);
+            return;
+          }
           this.guard.restart();
           this.cursor = 0;
           this.disconnect();

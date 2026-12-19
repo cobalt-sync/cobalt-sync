@@ -171,16 +171,15 @@ export class Recovery extends Modal {
       for (const row of joinedFiles.slice(0, this.limit)) {
         const info = new Setting(el).setName(row.path);
         if (history.collaborative(row)) {
-          try {
-            const bytes = history.content(row);
-            info.setDesc("Current text · Earlier edits are saved below");
-            info.descEl.createDiv({
-              cls: "cobalt-sync-sample",
-              text: bytes.toString("utf8").slice(0, 200) || "Empty note",
-            });
-          } catch {
-            info.setDesc("Preview unavailable");
-          }
+          info.setDesc("Current text · Earlier edits are saved below");
+          const sample = info.descEl.createDiv({ cls: "cobalt-sync-sample" });
+          void history.loadContent(row).then(
+            (bytes) =>
+              sample.setText(
+                bytes.toString("utf8").slice(0, 200) || "Empty note",
+              ),
+            () => info.setDesc("Preview unavailable"),
+          );
         } else info.setDesc("Current file · Other versions are saved below");
       }
     }

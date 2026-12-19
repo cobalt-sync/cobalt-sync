@@ -106,6 +106,9 @@ export function ago(at, now = Date.now()) {
 export class Settle {
   busy = false;
   syncedAt = 0;
+  // Set at startup: the next completed sync shows at once.
+  instant = false;
+  hold = true;
   /** @param {Kind} kind @returns {Kind} */
   step(kind, now = Date.now()) {
     if (kind === "busy") this.busy = true;
@@ -113,9 +116,14 @@ export class Settle {
       this.busy = false;
       this.syncedAt = 0;
     } else {
-      if (this.busy) this.syncedAt = now;
+      if (this.busy) {
+        this.syncedAt = now;
+        this.hold = !this.instant;
+        this.instant = false;
+      }
       this.busy = false;
-      if (this.syncedAt && now - this.syncedAt < 1200) return "busy";
+      if (this.hold && this.syncedAt && now - this.syncedAt < 1200)
+        return "busy";
     }
     return kind;
   }

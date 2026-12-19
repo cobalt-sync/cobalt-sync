@@ -85,6 +85,14 @@ export class NativeVault {
     const file = await this.resolve(name);
     return file ? this.bytes(file) : undefined;
   }
+  // Size and modified time, so a scan can skip a file it has already read.
+  async info(name: string) {
+    const file = await this.resolve(name);
+    const info = file ? await this.stat(file) : undefined;
+    return info?.isFile()
+      ? { size: info.size, mtime: info.mtimeMs }
+      : undefined;
+  }
   async scan() {
     const found: string[] = [];
     const visit = async (dir: string, prefix: string, depth: number) => {

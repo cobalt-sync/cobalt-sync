@@ -369,6 +369,7 @@ export default class CobaltSync extends Plugin {
       {
         state: () => this.draw(),
         mark: (step) => this.mark(step),
+        known: (id) => this.files.history.seen.has(id),
         saveEpoch: (next) => {
           this.kit?.close();
           saveEpoch(this, next);
@@ -533,6 +534,7 @@ export default class CobaltSync extends Plugin {
         window.setInterval(() => void this.reconcile(), 90),
       );
       this.mark("Obsidian layout ready");
+      this.settle.instant = true;
       this.channel.connect();
       this.registerInterval(
         window.setInterval(() => {
@@ -692,7 +694,12 @@ export default class CobaltSync extends Plugin {
       this.mark("Caught up with server");
       if (!this.initial && !this.files.scanning)
         this.mark("Checked vault files");
-      if (this.label === "Up to date") this.mark("Up to date");
+      if (this.label === "Up to date") {
+        this.mark("Up to date");
+        // Index newly checked history while idle, for the next start. Full
+        // batches are saved as frames arrive. Save a short one here too.
+        void this.files.history.saveIndex(32).catch(() => {});
+      }
     }
     if (this.connected !== this.channel.online) {
       this.connected = this.channel.online;

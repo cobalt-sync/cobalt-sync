@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import { open, seal, unseal } from "./box.mjs";
 import { validPhoto, newerProfile } from "./profile.mjs";
 import { validId } from "./wire.mjs";
+import { sha256Hex } from "./crypto.mjs";
 import {
   supported,
   digest,
@@ -17,6 +18,8 @@ import {
   joinNotes,
   plain,
   noteLimit,
+  packNote,
+  unpackNote,
 } from "./notes.mjs";
 
 export function parents(row) {
@@ -29,6 +32,21 @@ const piece = 768 * 1024;
 const inlineLimit = 8192;
 export const batchSize = 96;
 const loadBatch = 24;
+const indexBatch = 128;
+// Raise when the saved summary format changes. Older batches are then
+// rebuilt by decrypting their frames, without checking signatures again.
+const indexVersion = 1;
+// Save a note's state after replaying at least this many edits to build it.
+const noteEvery = 32;
+const filename = (n) => String(n).padStart(12, "0") + ".json";
+// A digest of a stored frame's exact text. Native hashing where available.
+async function fingerprint(text) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return sha256Hex(text);
+  return Buffer.from(
+    await subtle.digest("SHA-256", new TextEncoder().encode(text)),
+  ).toString("hex");
+}
 export function saveFrame(store, key, frame) {
   return store.write(key, JSON.stringify(frame));
 }
@@ -75,21 +93,92 @@ export class History {
   // Paths of frames authenticated this session and held in memory since.
   checked = new Set();
   count = 0;
+  // Frames covered by the saved index, and summaries of those after it.
+  indexed = 0;
+  tail = [];
+  // Note states restored from, or written to, saved local snapshots.
+  anchors = new Map();
+  warming = new Map();
+  /** @type {Promise<void>|undefined} */
+  saving;
+  // Indexed frames not read yet this session: path to digest.
+  digests = new Map();
+  loading = new Map();
+  // Revisions with a full body whose frame and pieces are in memory.
+  whole = new Set();
   cache = new Map();
   /** @type {Entry[]} */
   seeded = [];
   /** @type {Map<string,{sequence:number,id:string,pixels:string|null}>} */
   profiles = new Map();
   profileVersion = 0;
-  // A signed local index replaces the attachment body during startup.
-  // Original frames remain unchanged and are authenticated again on demand.
+  // Startup restores the archive from a signed local index of frame
+  // summaries. Indexed frames stay on disk until something reads them, and
+  // only the frames after the index are read and checked now.
   static async load(c, store) {
     if (!store.fetch) return new History(c, store);
+    let history;
+    try {
+      history = await History.read(c, store);
+    } catch (error) {
+      if (error instanceof SyncLimitError || !store.list("index").length)
+        throw error;
+      // A saved batch disagreed with history after it was applied. Start
+      // over without the index. Its digests are lost, so every frame is
+      // checked in full. Not expected outside storage damage.
+      for (const name of store.list("index"))
+        await store.remove("index/" + name);
+      history = await History.read(c, store);
+    }
+    history.saveIndex().catch(() => {});
+    return history;
+  }
+  static async read(c, store) {
     const history = new History(c, store, false);
     const names = store.list("history").filter((n) => n.endsWith(".json"));
+    const saved = store.list("index").filter((n) => /^\d{12}\.json$/.test(n));
+    // Digests of frames checked in full when a batch was saved, by position.
+    // They stay valid when a batch itself can no longer be used.
+    const trusted = [];
+    let bad = -1;
+    for (let i = 0; i < saved.length; i += loadBatch) {
+      const batch = saved.slice(i, i + loadBatch);
+      const raws = await Promise.allSettled(
+        batch.map((name) => store.fetch("index/" + name)),
+      );
+      for (const [k, raw] of raws.entries()) {
+        let record;
+        try {
+          const frame = JSON.parse(/** @type {any} */ (raw).value);
+          check(frame.device === c.device && frame.kind === "change");
+          record = open(c, frame);
+          check(
+            record.type === "history-index" &&
+              Number.isSafeInteger(record.from) &&
+              record.from >= 0 &&
+              batch[k] === filename(record.to) &&
+              Array.isArray(record.digests) &&
+              record.digests.length === record.to - record.from,
+          );
+          for (const [n, d] of record.digests.entries())
+            if (typeof d === "string" && d) trusted[record.from + n] = d;
+        } catch {
+          record = undefined;
+        }
+        if (bad >= 0) continue;
+        if (history.restore(record, names.length)) continue;
+        // Keep every batch before this one. Frames from here on are read
+        // and checked again, and a new index is saved for them.
+        bad = i + k;
+      }
+    }
+    if (bad >= 0)
+      for (const name of saved.slice(bad)) await store.remove("index/" + name);
+    const known = (history.indexed = history.count);
+    for (let n = 0; n < known; n++) check(names[n] === filename(n + 1));
     // Storage reads cross the mobile file bridge one call at a time. Start a
     // bounded batch together, then apply the frames in their saved order.
-    for (let i = 0; i < names.length; i += loadBatch) {
+    for (let i = known; i < names.length; i += loadBatch) {
       const batch = names.slice(i, i + loadBatch).map((name) => {
         const path = "history/" + name,
           index = "pieces/" + name;
@@ -98,11 +187,12 @@ export class History {
       });
       // A failed read must not leave the other reads unhandled.
       await Promise.allSettled(batch.map((b) => b.raw));
-      for (const { name, path, cold, raw: pending } of batch) {
+      for (const [k, item] of batch.entries()) {
+        const { name, path } = item;
         check(name === history.filename());
-        const raw = await pending;
+        const raw = await item.raw;
         const frame = JSON.parse(raw);
-        if (cold) {
+        if (item.cold) {
           check(frame.device === c.device && frame.kind === "change");
           const record = open(c, frame);
           check(
@@ -121,8 +211,21 @@ export class History {
           });
           history.seen.add(record.id);
           history.count++;
+          history.tail.push({
+            t: "piece",
+            id: record.id,
+            device: frame.device,
+            size: record.size,
+            cold: true,
+          });
         } else {
-          history.add(frame, true);
+          // These exact bytes were checked in full before. Decrypt only.
+          const print = trusted[i + k];
+          history.add(
+            frame,
+            true,
+            !!print && (await fingerprint(raw)) === print,
+          );
           if (history.pieces.get(frame.id)?.cold) await store.checkpoint();
           else {
             store.pin(path, raw);
@@ -131,7 +234,66 @@ export class History {
         }
       }
     }
+    // The seeded demo reads its text frames synchronously.
+    await history.hydrate(history.seeded.map((rev) => rev.source));
     return history;
+  }
+  // Apply one saved index batch, or nothing if it does not continue the
+  // archive exactly.
+  restore(record, total) {
+    if (
+      !record ||
+      record.v !== indexVersion ||
+      record.from !== this.count ||
+      record.to > total ||
+      !Array.isArray(record.frames) ||
+      record.frames.length !== record.digests.length
+    )
+      return false;
+    const ids = new Set();
+    for (const entry of record.frames) {
+      if (!validId(entry?.id) || this.seen.has(entry.id) || ids.has(entry.id))
+        return false;
+      ids.add(entry.id);
+    }
+    for (const [n, entry] of record.frames.entries()) {
+      const path = "history/" + this.filename();
+      this.apply(entry, path);
+      this.seen.add(entry.id);
+      this.count++;
+      if (record.digests[n]) this.digests.set(path, record.digests[n]);
+    }
+    return true;
+  }
+  // Read indexed frames from disk. Each must match the digest of the text
+  // that was checked in full when its batch was saved.
+  async hydrate(paths) {
+    const todo = [...new Set(paths)].filter((p) => this.digests.has(p));
+    for (let i = 0; i < todo.length; i += loadBatch)
+      await Promise.all(
+        todo.slice(i, i + loadBatch).map((path) => this.hydrateOne(path)),
+      );
+  }
+  hydrateOne(path) {
+    let job = this.loading.get(path);
+    if (!job) {
+      job = (async () => {
+        try {
+          const raw = await this.store.fetch(path);
+          const expected = this.digests.get(path);
+          if (expected === undefined) return;
+          if ((await fingerprint(raw)) !== expected)
+            throw Error("A local sync record changed on disk");
+          this.store.pin(path, raw);
+          this.checked.add(path);
+          this.digests.delete(path);
+        } finally {
+          this.loading.delete(path);
+        }
+      })();
+      this.loading.set(path, job);
+    }
+    return job;
   }
   constructor(c, store, replay = true) {
     this.c = c;
@@ -145,16 +307,18 @@ export class History {
     }
   }
   filename() {
-    return String(this.count + 1).padStart(12, "0") + ".json";
+    return filename(this.count + 1);
   }
-  add(frame, replay = false) {
+  add(frame, replay = false, trusted = false) {
     if (this.seen.has(frame.id)) {
       check(!replay);
       return false;
     }
     check(frame.kind === "change");
-    const payload = open(this.c, frame);
+    const payload = trusted ? unseal(this.c, frame) : open(this.c, frame);
     const path = "history/" + this.filename();
+    // What this frame adds to the index, without its content.
+    let entry;
     if (payload.type === "profile") {
       // A profile belongs to the signing device. Ignore stale replays,
       // including an older photo delivered after removal.
@@ -165,27 +329,14 @@ export class History {
           validPhoto(pixels) &&
           !("device" in payload),
       );
-      const next = { sequence, pixels, id: frame.id };
-      if (newerProfile(next, this.profiles.get(frame.device))) {
-        this.profiles.set(frame.device, next);
-        this.profileVersion++;
-      }
+      entry = { t: "profile", sequence, pixels };
     } else if (payload.type === "text") {
       check(
         payload.note === this.c.note &&
           typeof payload.update === "string" &&
           Number.isSafeInteger(payload.at),
       );
-      this.seeded.push({
-        id: frame.id,
-        source: path,
-        device: frame.device,
-        at: payload.at,
-        index: this.seeded.length,
-        path: payload.note,
-        kind: "edit",
-        patch: true,
-      });
+      entry = { t: "text", at: payload.at, note: payload.note };
     } else if (payload.type === "piece") {
       const bytes = Buffer.from(payload.bytes, "base64");
       check(
@@ -196,7 +347,7 @@ export class History {
       // Initial Markdown bodies are needed synchronously by the live editor.
       // Legacy pieces did not specify their purpose.
       const cold = payload.attachment === true || bytes.length > noteLimit;
-      this.pieces.set(frame.id, { path, size: bytes.length, cold });
+      entry = { t: "piece", size: bytes.length, cold };
     } else {
       check(
         payload.type === "files" &&
@@ -298,42 +449,31 @@ export class History {
           }
         } else check(op.data === undefined);
       }
-      for (const [index, op] of payload.ops.entries()) {
-        const { id, file, kind, parent, at, path: name, data } = op;
-        this.revisions.set(id, {
-          id,
-          file,
-          kind,
-          parent,
-          at,
-          path: name,
-          source: path,
-          order: this.revisions.size,
-          index,
-          device: frame.device,
-          hash: data?.hash,
-          size: data?.size,
-          parents: parent ? [parent, ...(op.others ?? [])].sort() : [],
+      entry = {
+        t: "files",
+        ops: payload.ops.map((op) => ({
+          id: op.id,
+          file: op.file,
+          kind: op.kind,
+          parent: op.parent,
+          others: op.others,
+          at: op.at,
+          path: op.path,
+          hash: op.data?.hash,
+          size: op.data?.size,
           patch: op.patch !== undefined,
           imported: op.imported === true,
           text:
             op.patch !== undefined ||
             (op.kind === "create" &&
               op.text === true &&
-              data?.size <= noteLimit),
-        });
-        if (kind === "create")
-          this.files.set(file, { names: new Set([id]), bodies: new Set([id]) });
-        else {
-          const item = this.files.get(file);
-          const heads = kind === "move" ? item.names : item.bodies;
-          heads.delete(parent);
-          for (const other of op.others ?? []) heads.delete(other);
-          // A removal consumes only the version the deleting device saw.
-          if (kind !== "remove") heads.add(id);
-        }
-      }
+              op.data?.size <= noteLimit),
+        })),
+      };
     }
+    entry.id = frame.id;
+    entry.device = frame.device;
+    this.apply(entry, path);
     const part = this.pieces.get(frame.id);
     if (part?.cold && this.store.writeCold) {
       if (!replay) this.store.writeCold(path, JSON.stringify(frame));
@@ -351,7 +491,124 @@ export class History {
     }
     this.seen.add(frame.id);
     this.count++;
+    if (this.store.writeCold) {
+      this.tail.push(entry);
+      // Index as frames arrive, so a closed app keeps this work.
+      if (!replay && this.tail.length >= indexBatch)
+        void this.saveIndex().catch(() => {});
+    }
     return payload.type === "files";
+  }
+  // Update the index from one frame's summary. A frame checked in full and
+  // a summary restored from the saved index both take this path.
+  apply(entry, path) {
+    if (entry.t === "profile") {
+      const next = {
+        sequence: entry.sequence,
+        pixels: entry.pixels,
+        id: entry.id,
+      };
+      if (newerProfile(next, this.profiles.get(entry.device))) {
+        this.profiles.set(entry.device, next);
+        this.profileVersion++;
+      }
+    } else if (entry.t === "text") {
+      this.seeded.push({
+        id: entry.id,
+        source: path,
+        device: entry.device,
+        at: entry.at,
+        index: this.seeded.length,
+        path: entry.note,
+        kind: "edit",
+        patch: true,
+      });
+    } else if (entry.t === "piece") {
+      this.pieces.set(entry.id, { path, size: entry.size, cold: entry.cold });
+    } else {
+      for (const [index, op] of entry.ops.entries()) {
+        const { id, file, kind, parent } = op;
+        this.revisions.set(id, {
+          id,
+          file,
+          kind,
+          parent,
+          at: op.at,
+          path: op.path,
+          source: path,
+          order: this.revisions.size,
+          index,
+          device: entry.device,
+          hash: op.hash,
+          size: op.size,
+          parents: parent ? [parent, ...(op.others ?? [])].sort() : [],
+          patch: op.patch,
+          imported: op.imported,
+          text: op.text,
+        });
+        if (kind === "create")
+          this.files.set(file, { names: new Set([id]), bodies: new Set([id]) });
+        else {
+          const item = this.files.get(file);
+          const heads = kind === "move" ? item.names : item.bodies;
+          heads.delete(parent);
+          for (const other of op.others ?? []) heads.delete(other);
+          // A removal consumes only the version the deleting device saw.
+          if (kind !== "remove") heads.add(id);
+        }
+      }
+    }
+  }
+  // Save summaries of checked frames in signed batches. The next start
+  // restores them and skips the signature check and decryption of every
+  // frame they cover. Each hot frame is tied to its summary by a digest.
+  // One save at a time. A call during a save waits for it.
+  saveIndex(least = indexBatch) {
+    if (!this.store.writeCold) return Promise.resolve();
+    if (!this.saving)
+      this.saving = this.writeIndex(least).finally(() => {
+        this.saving = undefined;
+      });
+    return this.saving;
+  }
+  get indexing() {
+    return this.saving ?? Promise.resolve();
+  }
+  async writeIndex(least) {
+    {
+      while (
+        this.tail.length &&
+        this.tail.length >= Math.min(least, indexBatch)
+      ) {
+        const frames = this.tail.slice(0, indexBatch);
+        const from = this.indexed,
+          to = from + frames.length;
+        const digests = [];
+        for (const [k, entry] of frames.entries())
+          digests.push(
+            entry.t === "piece" && entry.cold
+              ? ""
+              : await fingerprint(
+                  await this.store.fetch("history/" + filename(from + k + 1)),
+                ),
+          );
+        await this.store.writeCold(
+          "index/" + filename(to),
+          JSON.stringify(
+            seal(this.c, "change", {
+              type: "history-index",
+              v: indexVersion,
+              from,
+              to,
+              frames,
+              digests,
+            }),
+          ),
+        );
+        this.tail.splice(0, frames.length);
+        this.indexed = to;
+      }
+    }
   }
   // Reconstruct the seeded demo's checkpoints in local application order.
   // Only the selected versions become preview text and nothing is cached on disk.
@@ -367,7 +624,7 @@ export class History {
       const stop = Math.max(...indices);
       for (let i = 0; i <= stop; i++) {
         const rev = this.seeded[i];
-        const frame = JSON.parse(this.store.read(rev.source));
+        const frame = JSON.parse(this.readText(rev.source));
         check(frame.id === rev.id);
         const payload = open(this.c, frame);
         Y.applyUpdate(doc, Buffer.from(payload.update, "base64"));
@@ -378,8 +635,17 @@ export class History {
       doc.destroy();
     }
   }
+  // Synchronous read of a stored frame's text.
+  readText(path) {
+    if (this.digests.has(path)) {
+      // Not read yet. Start reading it, so the caller's retry succeeds.
+      this.hydrateOne(path).catch(() => {});
+      throw Error("Sync record not loaded yet");
+    }
+    return this.store.read(path);
+  }
   readFrame(path) {
-    const frame = JSON.parse(this.store.read(path));
+    const frame = JSON.parse(this.readText(path));
     // A frame held in memory since its signature was checked needs only
     // decryption. Checking the signature again is the slow part.
     return this.checked.has(path) ? unseal(this.c, frame) : open(this.c, frame);
@@ -401,6 +667,36 @@ export class History {
   // explicit stack for long histories and keep a bounded cache of checkpoints.
   /** @returns {{state:Uint8Array, bytes:Buffer, crlf:boolean}} */
   note(row) {
+    try {
+      return this.build(row);
+    } catch (error) {
+      // A saved state that cannot take a later edit is not trusted again.
+      // The next build replays that note from its history instead.
+      if (!/not loaded/.test(String(error?.message)))
+        for (const id of this.used(row)) {
+          this.anchors.delete(id);
+          this.store.remove("notes/" + id + ".json")?.catch?.(() => {});
+          this.cache.clear();
+        }
+      throw error;
+    }
+  }
+  // Saved note states that rebuilding this row starts from.
+  used(row) {
+    const found = [],
+      stack = parents(row),
+      visited = new Set();
+    while (stack.length) {
+      const id = stack.pop();
+      if (visited.has(id)) continue;
+      visited.add(id);
+      if (this.anchors.has(id)) found.push(id);
+      else if (this.revisions.get(id)?.patch)
+        stack.push(...this.revisions.get(id).parents);
+    }
+    return found;
+  }
+  build(row) {
     if (!this.textBodies(row)) throw Error("Expected text revisions");
     const wanted = parents(row).sort();
     const key = wanted.join(",");
@@ -419,6 +715,7 @@ export class History {
       const rev = this.revisions.get(id);
       if (!rev) throw Error("Missing note ancestor");
       if (this.cache.has(id)) needed.set(id, this.cache.get(id));
+      else if (this.anchors.has(id)) needed.set(id, this.anchors.get(id));
       else if (rev.patch) stack.push(...rev.parents);
     }
     // Archive order is causal. Sorting just the missing ancestors avoids
@@ -426,10 +723,12 @@ export class History {
     const ordered = [...pending].sort(
       (a, b) => this.revisions.get(a).order - this.revisions.get(b).order,
     );
+    let replayed = 0;
     for (const id of ordered) {
       if (needed.has(id)) continue;
       const rev = this.revisions.get(id);
       if (rev.patch) {
+        replayed++;
         const op = this.readFrame(rev.source).ops[rev.index];
         check(op.id === id);
         const state = applyChange(
@@ -453,10 +752,135 @@ export class History {
     }
     const combined = joinNotes(wanted.map((id) => needed.get(id)));
     for (const id of wanted) this.cache.set(id, needed.get(id));
+    if (replayed >= noteEvery)
+      for (const id of wanted) this.keep(id, needed.get(id));
     this.cache.set(key, combined);
     while (this.cache.size > 80)
       this.cache.delete(this.cache.keys().next().value);
     return combined;
+  }
+  // Save this note state on the device, so a later start replays only the
+  // edits made after it. Keep the two newest states of each note.
+  keep(id, note) {
+    const key = "notes/" + id + ".json";
+    if (!this.store.writeCold || this.store.has(key)) return;
+    try {
+      const frame = seal(this.c, "change", {
+        type: "note-state",
+        id,
+        ...packNote(note),
+      });
+      this.store.writeCold(key, JSON.stringify(frame)).catch(() => {});
+    } catch {
+      // Too large to save. The note is rebuilt from history instead.
+      return;
+    }
+    this.anchors.set(id, note);
+    const file = this.revisions.get(id).file;
+    const saved = this.store
+      .list("notes")
+      .map((name) => name.slice(0, 48))
+      .filter((other) => this.revisions.get(other)?.file === file)
+      .sort(
+        (a, b) => this.revisions.get(b).order - this.revisions.get(a).order,
+      );
+    for (const old of saved.slice(2)) {
+      this.anchors.delete(old);
+      this.store.remove("notes/" + old + ".json").catch(() => {});
+    }
+  }
+  // Saved note states on disk, not yet in memory, that would shorten
+  // rebuilding this row.
+  saved(row) {
+    if (!this.store.fetch || !this.textBodies(row)) return [];
+    const found = [],
+      stack = parents(row),
+      visited = new Set();
+    while (stack.length) {
+      const id = stack.pop();
+      if (visited.has(id)) continue;
+      visited.add(id);
+      if (this.cache.has(id) || this.anchors.has(id)) continue;
+      if (this.store.has("notes/" + id + ".json")) found.push(id);
+      else if (this.revisions.get(id)?.patch)
+        stack.push(...this.revisions.get(id).parents);
+    }
+    return found;
+  }
+  // Load those states. Each must reproduce the signed hash of its revision.
+  // A state that fails is removed, and the note is rebuilt from history.
+  async warm(row) {
+    for (const id of this.saved(row)) {
+      const key = "notes/" + id + ".json";
+      let job = this.warming.get(id);
+      if (!job) {
+        job = (async () => {
+          try {
+            const frame = JSON.parse(await this.store.fetch(key));
+            check(frame.device === this.c.device && frame.kind === "change");
+            const record = open(this.c, frame);
+            check(record.type === "note-state" && record.id === id);
+            const note = unpackNote(record);
+            const rev = this.revisions.get(id);
+            check(
+              note.bytes.length === rev.size && digest(note.bytes) === rev.hash,
+            );
+            this.anchors.set(id, note);
+          } catch {
+            await this.store.remove(key).catch(() => {});
+          } finally {
+            this.warming.delete(id);
+          }
+        })();
+        this.warming.set(id, job);
+      }
+      await job;
+    }
+    // Then read the frames a rebuild of this row needs, from the nearest
+    // state in memory.
+    try {
+      const { paths, bodies } = this.unread(row);
+      await this.hydrate(paths);
+      const pieces = [];
+      for (const id of bodies) {
+        const rev = this.revisions.get(id);
+        const op = this.readFrame(rev.source).ops[rev.index];
+        for (const key of op?.data?.parts ?? []) {
+          const part = this.pieces.get(key);
+          if (part && !part.cold) pieces.push(part.path);
+        }
+      }
+      await this.hydrate(pieces);
+      for (const id of bodies) this.whole.add(id);
+    } catch {
+      // A rebuild reports the failure where it happens.
+    }
+  }
+  // Frames that rebuilding this row reads and that are still on disk only.
+  unread(row) {
+    const paths = new Set(),
+      bodies = [];
+    if (!this.digests.size) return { paths, bodies };
+    const stack = this.textBodies(row) ? parents(row) : [row.body],
+      visited = new Set();
+    while (stack.length) {
+      const id = stack.pop();
+      if (visited.has(id)) continue;
+      visited.add(id);
+      if (this.cache.has(id) || this.anchors.has(id)) continue;
+      const rev = this.revisions.get(id);
+      if (!rev) continue;
+      if (this.digests.has(rev.source)) paths.add(rev.source);
+      if (rev.patch) stack.push(...rev.parents);
+      else if (rev.size > inlineLimit && !this.whole.has(id)) bodies.push(id);
+    }
+    return { paths, bodies };
+  }
+  // Whether this row can be rebuilt now without reading from disk.
+  ready(row) {
+    if (this.saved(row).length) return false;
+    const { paths, bodies } = this.unread(row);
+    return !paths.size && !bodies.length;
   }
   content(row, cache = {}) {
     return row.others?.length && this.textBodies(row)
@@ -464,6 +888,7 @@ export class History {
       : this.bytes(row.body, cache);
   }
   async loadContent(row) {
+    await this.warm(row);
     return row.others?.length && this.textBodies(row)
       ? this.note(row).bytes
       : this.loadBytes(row.body);
@@ -471,8 +896,11 @@ export class History {
   /** @returns {Promise<Buffer>} */
   async loadBytes(revision) {
     const rev = this.revisions.get(revision);
-    if (!this.store.fetch || rev.patch || rev.size <= inlineLimit)
+    if (!this.store.fetch || rev.patch || rev.size <= inlineLimit) {
+      await this.warm({ path: rev.path, body: revision });
       return this.bytes(revision);
+    }
+    await this.hydrate([rev.source]);
     const op = this.readFrame(rev.source).ops[rev.index];
     check(op.id === revision && op.data?.parts);
     // Obsidian writes a whole file. Fill a single destination buffer instead
@@ -507,9 +935,7 @@ export class History {
     const result = data.parts
       ? Buffer.concat(
           data.parts.map((key) => {
-            const frame = JSON.parse(
-              this.store.read(this.pieces.get(key).path),
-            );
+            const frame = JSON.parse(this.readText(this.pieces.get(key).path));
             check(frame.id === key);
             return Buffer.from(open(this.c, frame).bytes, "base64");
           }),
