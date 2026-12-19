@@ -28,6 +28,7 @@ export const nameKey = (row) => [row.name, ...(row.aliases ?? [])].join(",");
 const piece = 768 * 1024;
 const inlineLimit = 8192;
 export const batchSize = 96;
+const loadBatch = 24;
 export function saveFrame(store, key, frame) {
   return store.write(key, JSON.stringify(frame));
 }
@@ -83,33 +84,46 @@ export class History {
   static async load(c, store) {
     if (!store.fetch) return new History(c, store);
     const history = new History(c, store, false);
-    for (const name of store.list("history")) {
-      if (!name.endsWith(".json")) continue;
-      check(name === history.filename());
-      const path = "history/" + name,
-        index = "pieces/" + name;
-      if (store.has(index)) {
-        const frame = JSON.parse(await store.fetch(index));
-        check(frame.device === c.device && frame.kind === "change");
-        const record = open(c, frame);
-        check(
-          record.type === "piece-index" &&
-            record.path === path &&
-            validId(record.id) &&
-            !history.seen.has(record.id) &&
-            Number.isSafeInteger(record.size) &&
-            record.size > 0 &&
-            record.size <= piece,
-        );
-        history.pieces.set(record.id, { path, size: record.size, cold: true });
-        history.seen.add(record.id);
-        history.count++;
-      } else {
-        const raw = await store.fetch(path);
+    const names = store.list("history").filter((n) => n.endsWith(".json"));
+    // Storage reads cross the mobile file bridge one call at a time. Start a
+    // bounded batch together, then apply the frames in their saved order.
+    for (let i = 0; i < names.length; i += loadBatch) {
+      const batch = names.slice(i, i + loadBatch).map((name) => {
+        const path = "history/" + name,
+          index = "pieces/" + name;
+        const cold = store.has(index);
+        return { name, path, cold, raw: store.fetch(cold ? index : path) };
+      });
+      // A failed read must not leave the other reads unhandled.
+      await Promise.allSettled(batch.map((b) => b.raw));
+      for (const { name, path, cold, raw: pending } of batch) {
+        check(name === history.filename());
+        const raw = await pending;
         const frame = JSON.parse(raw);
-        history.add(frame, true);
-        if (history.pieces.get(frame.id)?.cold) await store.checkpoint();
-        else store.pin(path, raw);
+        if (cold) {
+          check(frame.device === c.device && frame.kind === "change");
+          const record = open(c, frame);
+          check(
+            record.type === "piece-index" &&
+              record.path === path &&
+              validId(record.id) &&
+              !history.seen.has(record.id) &&
+              Number.isSafeInteger(record.size) &&
+              record.size > 0 &&
+              record.size <= piece,
+          );
+          history.pieces.set(record.id, {
+            path,
+            size: record.size,
+            cold: true,
+          });
+          history.seen.add(record.id);
+          history.count++;
+        } else {
+          history.add(frame, true);
+          if (history.pieces.get(frame.id)?.cold) await store.checkpoint();
+          else store.pin(path, raw);
+        }
       }
     }
     return history;

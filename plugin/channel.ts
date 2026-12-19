@@ -140,7 +140,9 @@ function message(data: unknown): Incoming {
 }
 
 // A local ciphertext outbox survives loss of the process between send and receipt.
-// Lab scale: replay from zero on restart. Never infer deletes from a missing file.
+// A returning device resumes at its saved feed checkpoint when local history
+// holds at least that many frames. Otherwise it replays from zero.
+// Never infer deletes from a missing file.
 export class Channel {
   private socket?: WebSocket;
   private reconnect?: number;
@@ -156,6 +158,7 @@ export class Channel {
   private target = 0;
   private attempt = 0;
   private disposed = false;
+  private started = false;
   private lastCheck = 0;
   private lastResponse = 0;
   private ref = 0;
@@ -192,12 +195,33 @@ export class Channel {
       !this.error
     );
   }
-  constructor(
-    private c: Config,
-    private store: Store,
-    private hooks: Hooks,
-  ) {
-    this.guard = new FeedGuard(c, store);
+  private c: Config;
+  private store: Store;
+  private hooks: Hooks;
+  // `have` is the number of frames already in local history.
+  constructor(c: Config, store: Store, hooks: Hooks, have = 0) {
+    this.c = c;
+    this.store = store;
+    this.hooks = hooks;
+    this.guard = new FeedGuard(c, store, true);
+    if (have < this.guard.size) this.guard.restart();
+    this.cursor = this.guard.cursor;
+  }
+  // The app returned to the foreground. A socket the system dropped while
+  // the app was suspended may still look open, so ask now and allow the
+  // server a short time to answer before reconnecting.
+  wake() {
+    if (!this.started || this.disposed || this.paused || this.error) return;
+    if (!this.socket) {
+      this.attempt = 0;
+      return this.connect();
+    }
+    // A socket that is still connecting keeps its full time to answer.
+    if (!this.online) return;
+    const now = Date.now();
+    this.lastResponse = Math.min(this.lastResponse, now - 14000 + 2500);
+    this.lastCheck = now;
+    this.send({ type: "check" });
   }
   private async queued(path: string, id: string) {
     const raw = this.store.fetch
@@ -360,6 +384,7 @@ export class Channel {
   }
   connect() {
     if (this.disposed || this.paused || this.error || this.socket) return;
+    this.started = true;
     window.clearTimeout(this.reconnect);
     const ws = (this.socket = new WebSocket(
       __COBALT_FIXTURES__ && !this.c.relay
@@ -372,6 +397,7 @@ export class Channel {
       if (ws !== this.socket || this.paused || this.disposed) return;
       try {
         const m = message(e.data);
+        this.lastResponse = Date.now();
         if (!challenged) {
           if (m.type !== "challenge" || !validId(m.nonce)) throw Error();
           challenged = true;
@@ -497,6 +523,15 @@ export class Channel {
           });
           return;
         } else if (m.type !== "receipt" || !this.sent.has(m.id)) throw Error();
+        // The server holds this queued change at or before the resume point,
+        // so the feed will not return it. Replay from zero to confirm it.
+        if (m.type === "receipt" && m.seq <= this.cursor) {
+          this.guard.restart();
+          this.cursor = 0;
+          this.disconnect();
+          this.hooks.state();
+          return this.connect();
+        }
         this.target = Math.max(this.target, m.seq);
         this.catchUp();
         this.hooks.state();

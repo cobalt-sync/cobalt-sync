@@ -6,6 +6,8 @@ import { maxArchiveBytes, SyncLimitError } from "../shared/files.mjs";
 const archiveFull =
   "Sync paused. Notes and sync records reached the 64 MiB memory limit. Back up this vault.";
 
+const loadBatch = 24;
+
 // The editor needs synchronous reads. Bound the in-memory archive and serialize
 // writes through temporary files so a failed write stops later checkpoints.
 export class AdapterStore implements Store {
@@ -32,13 +34,14 @@ export class AdapterStore implements Store {
   static async load(adapter: DataAdapter, home: string) {
     const store = new AdapterStore(adapter, home);
     await store.ensure(home);
+    let planned = 0;
     const visit = async (dir: string) => {
       const { files, folders } = await adapter.list(dir);
       const paths = new Set(files);
-      for (const file of files) {
+      const check = async (file: string) => {
         const temp = file.endsWith(".tmp");
         const dest = temp ? file.slice(0, -4) : file;
-        if (temp && paths.has(dest)) continue;
+        if (temp && paths.has(dest)) return;
         const stat = await adapter.stat(file);
         if (
           !stat ||
@@ -57,24 +60,28 @@ export class AdapterStore implements Store {
             throw new SyncLimitError("Invalid local sync record size.");
           if (!temp) {
             store.sizes.set(key, stat.size);
-            continue;
+            return;
           }
         }
         // Refuse oversized files before reading their contents into memory.
-        if (!lazy && store.bytes + stat.size > maxArchiveBytes)
+        // Files in one batch are checked together, before any is pinned.
+        if (!lazy && (planned += stat.size) > maxArchiveBytes)
           throw new SyncLimitError(archiveFull);
         const text = await adapter.read(file);
         if (temp) {
           try {
             JSON.parse(text);
           } catch {
-            continue;
+            return;
           }
           await adapter.rename(file, dest);
         }
         if (lazy) store.sizes.set(key, stat.size);
         else store.pin(key, text);
-      }
+      };
+      // Each call crosses the mobile file bridge. Run a bounded batch at once.
+      for (let i = 0; i < files.length; i += loadBatch)
+        await Promise.all(files.slice(i, i + loadBatch).map(check));
       for (const folder of folders) await visit(folder);
     };
     await visit(home);
@@ -113,11 +120,13 @@ export class AdapterStore implements Store {
     if (value !== undefined) return value;
     const size = this.sizes.get(key);
     if (size === undefined) throw Error("Missing sync record");
-    const path = this.full(key);
-    const stat = await this.adapter.stat(path);
-    if (!stat || stat.size !== size || size > maxFrame)
+    if (size > maxFrame) throw Error("Invalid sync record size");
+    // The size was recorded at startup or on write. Checking the bytes read
+    // against it saves a second file call per record.
+    const text = await this.adapter.read(this.full(key));
+    if (Buffer.byteLength(text) !== size)
       throw Error("Invalid sync record size");
-    return this.adapter.read(path);
+    return text;
   }
   list(dir: string) {
     const prefix = dir + "/";

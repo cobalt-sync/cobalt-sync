@@ -68,11 +68,23 @@ export async function openStorage(o) {
     blobs: blobs.kind,
     health: { removed, missing },
     head: () => log.head(),
-    /** Frames after `after`, oldest first, each verified. */
-    async since(after, limit = 8) {
+    /**
+     * Frames after `after`, oldest first, each verified. A page holds up to
+     * `limit` frames and about `budget` bytes, and always at least one frame.
+     */
+    async since(after, limit = 64, budget = 8 * 1024 * 1024) {
       const rows = await log.page(after, limit);
+      let count = 0,
+        bytes = 0;
+      while (
+        count < rows.length &&
+        (!count || bytes + rows[count].size <= budget)
+      )
+        bytes += rows[count++].size;
       return Promise.all(
-        rows.map(async (r) => ({ seq: r.seq, frame: await load(r) })),
+        rows
+          .slice(0, count)
+          .map(async (r) => ({ seq: r.seq, frame: await load(r) })),
       );
     },
     /**

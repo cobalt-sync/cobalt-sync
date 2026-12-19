@@ -353,49 +353,54 @@ export default class CobaltSync extends Plugin {
       () => this.draw(),
       (reason) => this.channel?.stop(reason),
     );
-    this.channel = new Channel(c, store, {
-      state: () => this.draw(),
-      saveEpoch: (next) => {
-        this.kit?.close();
-        saveEpoch(this, next);
-        window.setTimeout(() => {
-          if (
-            this.members.some(
-              (m) => m.device === this.c.device && m.role === "owner",
+    this.channel = new Channel(
+      c,
+      store,
+      {
+        state: () => this.draw(),
+        saveEpoch: (next) => {
+          this.kit?.close();
+          saveEpoch(this, next);
+          window.setTimeout(() => {
+            if (
+              this.members.some(
+                (m) => m.device === this.c.device && m.role === "owner",
+              )
             )
-          )
-            new RecoveryKit(this, true, true).open();
-        }, 250);
+              new RecoveryKit(this, true, true).open();
+          }, 250);
+        },
+        members: (list, request) => {
+          this.applyRoster(list, true);
+          this.updateRequest(request);
+        },
+        change: (p, frame) => {
+          if (
+            __COBALT_FIXTURES__ &&
+            fixture &&
+            p.type === "text" &&
+            p.note === c.note
+          ) {
+            this.files.accept(frame);
+            fixture.room.apply(Buffer.from(p.update, "base64"));
+            fixture.saveCheckpoint();
+          } else if (
+            p.type === "files" ||
+            p.type === "piece" ||
+            p.type === "profile"
+          ) {
+            this.files.accept(frame);
+          } else throw Error("Unknown update");
+        },
+        presence: (p, device) =>
+          (p.file ? this.books.get(p.file) : this.room)?.see(
+            device,
+            c.people[device],
+            p,
+          ),
       },
-      members: (list, request) => {
-        this.applyRoster(list, true);
-        this.updateRequest(request);
-      },
-      change: (p, frame) => {
-        if (
-          __COBALT_FIXTURES__ &&
-          fixture &&
-          p.type === "text" &&
-          p.note === c.note
-        ) {
-          this.files.accept(frame);
-          fixture.room.apply(Buffer.from(p.update, "base64"));
-          fixture.saveCheckpoint();
-        } else if (
-          p.type === "files" ||
-          p.type === "piece" ||
-          p.type === "profile"
-        ) {
-          this.files.accept(frame);
-        } else throw Error("Unknown update");
-      },
-      presence: (p, device) =>
-        (p.file ? this.books.get(p.file) : this.room)?.see(
-          device,
-          c.people[device],
-          p,
-        ),
-    });
+      history.count,
+    );
     store.onFailure = (reason) => this.channel.stop(reason);
     await this.channel.restoreOutbox(history.seen);
     try {
@@ -410,6 +415,7 @@ export default class CobaltSync extends Plugin {
     const doc = activeDocument;
     this.registerDomEvent(doc, "visibilitychange", () => {
       if (doc.hidden) this.books.edits.flush();
+      else this.channel.wake();
     });
     this.books.sharing = preferences?.sharing !== false;
     if (this.room) this.room.sharing = this.books.sharing;
@@ -450,7 +456,7 @@ export default class CobaltSync extends Plugin {
       );
       this.registerEvent(this.app.workspace.on("file-open", () => this.draw()));
       const stage = (path: string) => {
-        path=path.normalize("NFC");
+        path = path.normalize("NFC");
         if (!supported(path)) return;
         if (this.books.edits.pending?.op.path === path)
           this.books.edits.flush();
@@ -584,7 +590,10 @@ export default class CobaltSync extends Plugin {
         // index remote notes and their attachments as they arrive.
         budget: 3,
       });
-      this.checkAt = this.files.waitingToApply.size && !this.files.pending ? Date.now() + 2400 : 0;
+      this.checkAt =
+        this.files.waitingToApply.size && !this.files.pending
+          ? Date.now() + 2400
+          : 0;
     } catch {
       this.channel.stop("File sync held · check local storage");
     } finally {
