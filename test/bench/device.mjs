@@ -259,6 +259,13 @@ for (const step of STEPS) {
       row.joinMs = Math.round(await timed(() => joiner.pull()));
       row.joinPinnedPeakMB = mb(joiner.peak);
       row.joinHeapPeakMB = mb(Math.max(0, joiner.heapPeak - h0));
+      // The new device must end with exactly the author's files.
+      await author.pull();
+      const { scan, read } = await import("../../shared/node-disk.mjs");
+      const { digest } = await import("../../shared/files.mjs");
+      const files = (d) => Object.fromEntries(scan(d.dir).map((p) => [p, digest(read(d.dir, p))]));
+      const want = files(author), got = files(joiner);
+      row.joinMismatch = [...new Set([...Object.keys(want), ...Object.keys(got)])].filter((p) => want[p] !== got[p]).length;
     } catch (error) {
       row.joinError = String(error?.message ?? error).slice(0, 120);
     }

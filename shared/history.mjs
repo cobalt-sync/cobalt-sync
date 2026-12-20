@@ -43,6 +43,9 @@ const filename = (n) => String(n).padStart(12, "0") + ".json";
 // Indexed frames kept in memory. Older ones go back to disk only and are
 // read again when needed, so a long session can't fill the memory limit.
 const residentBytes = 16 * 1024 * 1024;
+// While a sync runs, frames it read stay unless this much is in memory.
+// A sync that needs more than this stops with a storage message.
+const holdingBytes = 40 * 1024 * 1024;
 // A digest of a stored frame's exact text. Native hashing where available.
 async function fingerprint(text) {
   const subtle = globalThis.crypto?.subtle;
@@ -296,12 +299,14 @@ export class History {
     this.residentSize += size;
     this.trim(path);
   }
-  // While a sync is running nothing is released; it trims when it ends.
+  // While a sync is running little is released; it trims when it ends.
   holding = 0;
+  residentBytes = residentBytes;
+  holdingBytes = holdingBytes;
   trim(keep) {
-    if (this.holding) return;
+    const limit = this.holding ? this.holdingBytes : this.residentBytes;
     for (const [old, item] of this.resident) {
-      if (this.residentSize <= residentBytes || old === keep) break;
+      if (this.residentSize <= limit || old === keep) break;
       this.resident.delete(old);
       this.residentSize -= item.size;
       if (!this.store.unpin(old)) continue;
@@ -884,7 +889,13 @@ export class History {
     // Then read the frames a rebuild of this row needs, from the nearest
     // state in memory.
     try {
-      const { paths, bodies } = this.unread(row, deep);
+      let { paths, bodies } = this.unread(row, deep);
+      // A long chain with no saved state can need more frames than the
+      // memory budget holds. Replay it from disk instead and save the result.
+      if (paths.size > noteEvery && this.textBodies(row)) {
+        await this.replay(row);
+        ({ paths, bodies } = this.unread(row, deep));
+      }
       await this.hydrate(paths);
       const pieces = [];
       for (const id of bodies) {
@@ -900,6 +911,70 @@ export class History {
     } catch {
       // A rebuild reports the failure where it happens.
     }
+  }
+  // Rebuild this row's heads reading one frame at a time from disk, without
+  // holding the chain in memory. Each head is cached and saved as a note
+  // state, so the synchronous rebuild starts from it.
+  async replay(row) {
+    const wanted = parents(row),
+      needed = new Map(),
+      used = new Map(),
+      pending = new Set(),
+      stack = [...wanted];
+    while (stack.length) {
+      const id = stack.pop();
+      used.set(id, (used.get(id) ?? 0) + 1);
+      if (pending.has(id)) continue;
+      pending.add(id);
+      const rev = this.revisions.get(id);
+      if (!rev) throw Error("Missing note ancestor");
+      if (this.cache.has(id)) needed.set(id, this.cache.get(id));
+      else if (this.anchors.has(id)) needed.set(id, this.anchors.get(id));
+      else if (rev.patch) stack.push(...rev.parents);
+    }
+    const ordered = [...pending].sort(
+      (a, b) => this.revisions.get(a).order - this.revisions.get(b).order,
+    );
+    let last = { path: "", frame: undefined };
+    for (const id of ordered) {
+      if (needed.has(id)) continue;
+      const rev = this.revisions.get(id);
+      if (rev.patch) {
+        if (last.path !== rev.source)
+          last = { path: rev.source, frame: await this.loadFrame(rev.source) };
+        const op = last.frame.ops[rev.index];
+        check(op.id === id);
+        needed.set(
+          id,
+          applyChange(joinNotes(rev.parents.map((p) => needed.get(p))), op),
+        );
+        for (const parent of rev.parents) {
+          const remaining = used.get(parent) - 1;
+          if (!remaining && !wanted.includes(parent)) needed.delete(parent);
+          used.set(parent, remaining);
+        }
+      } else {
+        await this.warm({ path: rev.path, body: id });
+        const bytes = this.bytes(id);
+        check(plain(rev.path, bytes));
+        needed.set(id, initialNote(bytes));
+      }
+    }
+    for (const id of wanted) {
+      this.cache.set(id, needed.get(id));
+      this.keep(id, needed.get(id));
+    }
+    while (this.cache.size > 80)
+      this.cache.delete(this.cache.keys().next().value);
+  }
+  // A frame's payload, read from disk if it is not in memory. Not kept.
+  async loadFrame(path) {
+    const expected = this.digests.get(path);
+    if (expected === undefined) return this.readFrame(path);
+    const raw = await this.store.fetch(path);
+    if ((await fingerprint(raw)) !== expected)
+      throw Error("A local sync record changed on disk");
+    return open(this.c, JSON.parse(raw));
   }
   // Frames that rebuilding this row reads and that are still on disk only.
   unread(row, deep = false) {

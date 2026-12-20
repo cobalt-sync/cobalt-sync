@@ -43,6 +43,7 @@ const DAYS = Number(arg("days", 365));
 const EDITS = Number(arg("edits", 150));
 const SEED = Number(arg("seed", 7));
 const NOTES = Number(arg("notes", 120));
+const JOIN = Number(arg("join", 180));
 const OUT = arg("out", mkdtempSync(join(tmpdir(), "cobalt-year-")));
 mkdirSync(OUT, { recursive: true });
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "cobalt-year-run-")));
@@ -170,16 +171,21 @@ class Device {
       relay.bytes += JSON.stringify(frame).length;
     }
     this.outbox = [];
-    const fresh = relay.frames.slice(this.cursor);
-    for (const frame of fresh) {
-      try {
-        this.files.accept(frame);
-      } catch (error) {
-        if (!(error instanceof SyncLimitError)) throw error;
-        this.held = error.message;
-        return;
+    // As the channel does: one server page of 64 at a time, letting local
+    // writes and indexing settle before the next page.
+    while (this.cursor < relay.frames.length) {
+      for (const frame of relay.frames.slice(this.cursor, this.cursor + 64)) {
+        try {
+          this.files.accept(frame);
+        } catch (error) {
+          if (!(error instanceof SyncLimitError)) throw error;
+          this.held = error.message;
+          return;
+        }
+        this.cursor++;
       }
-      this.cursor++;
+      await this.store.checkpoint();
+      await this.history.indexing?.catch(() => {});
     }
     await this.sync();
     this.sample();
@@ -318,7 +324,7 @@ for (let day = 0; day < DAYS; day++) {
     events.offlineSpells++;
   }
   if (!phone.online && day >= phone.backOn) phone.online = true;
-  if (day === 180) {
+  if (day === JOIN) {
     // A new device joins and downloads the whole feed (no snapshots yet).
     clock = dayStart(day) + 7 * 3600000;
     const began = performance.now();
@@ -386,6 +392,25 @@ for (let day = 0; day < DAYS; day++) {
       .filter((d) => d !== ref && d.online && !d.held)
       .filter((d) => JSON.stringify(d.vault()) !== expected)
       .map((d) => d.name);
+    for (const name of mismatched) {
+      const d = active.find((x) => x.name === name),
+        want = ref.vault(),
+        got = d.vault();
+      const paths = [...new Set([...Object.keys(want), ...Object.keys(got)])].filter(
+        (p) => want[p] !== got[p],
+      );
+      console.log(
+        name,
+        paths.length,
+        "differ;",
+        "held:",
+        JSON.stringify([...d.files.held].map((p) => [p, d.files.problems?.get?.(p)])),
+        "pending:",
+        d.files.pending,
+        "first:",
+        paths.slice(0, 5).join(", "),
+      );
+    }
     await ref.start();
     const row = {
       day: day + 1,
