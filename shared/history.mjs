@@ -294,8 +294,14 @@ export class History {
     this.resident.delete(path);
     this.resident.set(path, { print, size });
     this.residentSize += size;
+    this.trim(path);
+  }
+  // While a sync is running nothing is released; it trims when it ends.
+  holding = 0;
+  trim(keep) {
+    if (this.holding) return;
     for (const [old, item] of this.resident) {
-      if (this.residentSize <= residentBytes || old === path) break;
+      if (this.residentSize <= residentBytes || old === keep) break;
       this.resident.delete(old);
       this.residentSize -= item.size;
       if (!this.store.unpin(old)) continue;

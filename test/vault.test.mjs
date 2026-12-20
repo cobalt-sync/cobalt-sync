@@ -7,6 +7,8 @@ import {
   unlinkSync,
   linkSync,
   symlinkSync,
+  readdirSync,
+  rmSync,
 } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -280,9 +282,8 @@ test("partial transfer never exposes a file, damaged chunks fail before replacem
   await b.pull();
   assert.equal(b.get(name), "replaced");
   for (const f of serverFrames) assert(!JSON.stringify(f).includes("Morning.pdf"));
-  assert(
-    !readFileSync(join(b.home, "projection.json")).includes("Morning.pdf"),
-  );
+  for (const name of readdirSync(join(b.home, "journal")))
+    assert(!readFileSync(join(b.home, "journal", name)).includes("Morning.pdf"));
 });
 
 test("bounded projections resume mid-import, missing mounts never publish removals", async (t) => {
@@ -302,7 +303,7 @@ test("bounded projections resume mid-import, missing mounts never publish remova
   await b.files.sync({ all: true, budget: 3 });
   while (b.files.scanning || b.files.pending) await b.files.sync({ budget: 3 });
   assert.equal(scan(b.dir).length, 60);
-  unlinkSync(join(b.home, "projection.json"));
+  rmSync(join(b.home, "journal"), { recursive: true });
   b.files = b.start();
   await b.push();
   assert.equal(b.files.disk.size, 60);

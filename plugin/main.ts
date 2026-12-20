@@ -556,6 +556,8 @@ export default class CobaltSync extends Plugin {
     this.checkAt = Date.now();
   }
   private reconciling = false;
+  // A sync that keeps finding history still on disk stops after this many tries.
+  private loadRetries = 0;
   private async reconcile() {
     if (this.reconciling) return;
     if (
@@ -605,12 +607,16 @@ export default class CobaltSync extends Plugin {
         // index remote notes and their attachments as they arrive.
         budget: 3,
       });
+      this.loadRetries = 0;
       this.checkAt =
         this.files.waitingToApply.size && !this.files.pending
           ? Date.now() + 2400
           : 0;
     } catch (error) {
-      if (/not loaded/.test(String((error as Error)?.message))) {
+      if (
+        /not loaded/.test(String((error as Error)?.message)) &&
+        ++this.loadRetries <= 20
+      ) {
         // Part of history was still on disk. It is loading now. Retry the
         // same batch shortly. Moves were applied before anything loads.
         for (const path of paths) this.dirty.add(path);

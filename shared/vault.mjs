@@ -75,6 +75,12 @@ export class VaultSync {
   logBytes = 0;
   checkpointBytes = 0;
   rewrite = false;
+  // Each checkpoint has its own name, so a queued write is never skipped
+  // in favour of a later one. Older checkpoints and logs are removed only
+  // once a newer checkpoint is on disk.
+  get state() {
+    return "journal/projection-" + this.generation + ".json";
+  }
   get log() {
     return "journal/projection-" + this.generation + ".log";
   }
@@ -137,7 +143,6 @@ export class VaultSync {
     this.store = store;
     this.io = disk;
     this.history = history;
-    this.state = "projection.json";
     const known = (row) => {
       if (
         !supported(row.path) ||
@@ -148,9 +153,18 @@ export class VaultSync {
         throw Error("Unrecognized revision");
     };
     let saved;
-    if (store.has(this.state)) {
-      const text = store.read(this.state);
-      saved = openLocal(c, this.state, text);
+    const generations = store
+      .list("journal")
+      .map((name) => /^projection-(\d+)\.json$/.exec(name)?.[1])
+      .filter(Boolean)
+      .map(Number);
+    if (generations.length) this.generation = Math.max(...generations);
+    // Versions before beta.10 kept one projection.json and no log.
+    const legacy = !generations.length && store.has("projection.json");
+    const first = legacy ? "projection.json" : this.state;
+    if (store.has(first)) {
+      const text = store.read(first);
+      saved = openLocal(c, first, text);
       if (saved.type !== "projection" || saved.count > this.history.count)
         throw Error("Invalid local projection");
       for (const row of saved.rows) {
@@ -158,12 +172,10 @@ export class VaultSync {
         this.disk.set(row.path, row);
       }
       this.checkpointBytes = text.length;
-      if (Number.isSafeInteger(saved.generation))
-        this.generation = saved.generation;
       if (Array.isArray(saved.marks)) this.marks = new Tracked(saved.marks);
     }
     // The first save writes a checkpoint. A log means nothing without one.
-    if (!saved) this.rewrite = true;
+    if (!saved || legacy) this.rewrite = true;
     // Versions before beta.10 kept marks in their own file and had no log.
     if (!Array.isArray(saved?.marks) && store.has("marks.json")) {
       this.rewrite = true;
@@ -174,16 +186,19 @@ export class VaultSync {
         // Without marks the next scan reads every file, as before.
       }
     }
-    if (saved && store.has(this.log)) {
+    if (saved && !legacy && store.has(this.log)) {
       const text = store.read(this.log);
       this.logBytes = text.length;
+      // A crash can tear the last line. Nothing after it was saved, and
+      // nothing may be appended after it: start a new checkpoint.
+      if (text && !text.endsWith("\n")) this.rewrite = true;
       for (const line of text.split("\n")) {
         if (!line) continue;
         let entry;
         try {
           entry = openLocal(c, this.log, line);
         } catch {
-          // A crash can tear the last line. Nothing after it was saved.
+          this.rewrite = true;
           break;
         }
         if (entry.type !== "projection-change" || entry.count > this.history.count)
@@ -197,9 +212,12 @@ export class VaultSync {
         for (const path of entry.unmark) this.marks.delete(path);
       }
     }
-    // Logs of older checkpoints are left over from a crash mid-rewrite.
-    for (const name of store.list("journal"))
-      if ("journal/" + name !== this.log) void store.remove("journal/" + name);
+    // Older checkpoints and logs are left over from a crash mid-rewrite.
+    if (!legacy)
+      for (const name of store.list("journal")) {
+        const key = "journal/" + name;
+        if (key !== this.log && key !== this.state) void store.remove(key);
+      }
     this.disk.changed.clear();
     this.marks.changed.clear();
     this.send = (payload) => {
@@ -271,24 +289,33 @@ export class VaultSync {
     return this.store.append(this.log, line);
   }
   checkpoint(rows) {
-    const old = this.log;
-    this.generation++;
+    const generation = ++this.generation;
+    // A new set of rows (first sync) makes the old scan marks meaningless.
+    if (rows !== this.disk) this.marks.clear();
     const text = sealLocal(this.c, this.state, {
       type: "projection",
       count: this.history.count,
-      generation: this.generation,
+      generation,
       rows: [...rows.values()],
-      marks: rows === this.disk ? [...this.marks] : [],
+      marks: [...this.marks],
     });
     this.checkpointBytes = text.length;
     this.logBytes = 0;
     this.disk.changed.clear();
     this.marks.changed.clear();
-    const done = this.store.write(this.state, text);
-    if (this.store.has(old)) void this.store.remove(old);
-    if (this.rewrite && this.store.has("marks.json"))
-      void this.store.remove("marks.json");
     this.rewrite = false;
+    const done = this.store.write(this.state, text);
+    // Only once this checkpoint is on disk, remove what it replaces.
+    void done
+      .then(() => {
+        for (const name of this.store.list("journal")) {
+          const n = Number(/^projection-(\d+)\./.exec(name)?.[1]);
+          if (n < generation) void this.store.remove("journal/" + name);
+        }
+        for (const old of ["projection.json", "marks.json"])
+          if (this.store.has(old)) void this.store.remove(old);
+      })
+      .catch(() => {});
     return done;
   }
   hash(row) {
@@ -518,8 +545,18 @@ export class VaultSync {
     return adopted || ops.length > 0;
   }
   /** @param {{all?:boolean, paths?:string[], moves?:[string,string][], deletions?:Version[], busy?:Set<string>, project?:boolean, budget?:number}} [options] */
+  // Frames a sync reads stay in memory until it ends, so its own reads
+  // can't push each other out and make it wait on disk again.
   sync(options) {
-    return this.serial(() => this.syncNow(options));
+    return this.serial(async () => {
+      this.history.holding++;
+      try {
+        return await this.syncNow(options);
+      } finally {
+        this.history.holding--;
+        this.history.trim();
+      }
+    });
   }
   async syncNow({
     all = false,
@@ -550,6 +587,7 @@ export class VaultSync {
     }
     let changed = this.rename(moves, dirty);
     if (all) {
+      this.fullScan = true;
       const found = await this.io.scan();
       // Recover case-only changes missed while Obsidian was closed.
       // Never infer moves between two distinct existing names.
@@ -599,7 +637,19 @@ export class VaultSync {
           }
       }
     }
-    if (await this.capture(dirty, deletion)) changed = true;
+    try {
+      if (await this.capture(dirty, deletion)) changed = true;
+    } catch (error) {
+      // History was still loading. Paths this scan found changed are
+      // checked again on the retry, not only the caller's.
+      if (/not loaded/.test(String(error?.message)))
+        for (const path of dirty)
+          if (!this.backlog.includes(path)) this.backlog.unshift(path);
+      throw error;
+    }
+    // Obsidian's in-memory index is only trusted for the first full scan
+    // of a session. Later scans look at the disk itself.
+    if (this.fullScan && !this.backlog.length) this.quickScan = false;
     // Save as the scan goes, so a closed app keeps most of its work.
     if (!this.backlog.length || this.marked >= 256) this.saveMarks();
     if (changed) this.save();
@@ -613,6 +663,8 @@ export class VaultSync {
   marks = new Tracked();
   // Marks changed since the last save.
   marked = 0;
+  quickScan = true;
+  fullScan = false;
   async unchanged(path) {
     const mark = this.marks.get(path),
       row = this.disk.get(path);
@@ -626,7 +678,7 @@ export class VaultSync {
     )
       return false;
     try {
-      const quick = this.io.quickStat?.(path);
+      const quick = this.quickScan && this.io.quickStat?.(path);
       if (quick && quick.size === mark.size && quick.mtime === mark.mtime)
         return true;
       const stat = await this.io.stat(path);
