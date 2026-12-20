@@ -121,7 +121,8 @@ class Device {
   async pull() {
     while (this.cursor < relay.length) {
       this.files.accept(relay[this.cursor++]);
-      if (this.cursor % 64 === 0) { await this.sync(); this.sample(); }
+      // One server page at a time: the channel waits for storage to settle.
+      if (this.cursor % 64 === 0) { await this.store.settled(); await this.sync(); this.sample(); }
     }
     await this.sync();
     this.sample();
@@ -185,9 +186,9 @@ for (const step of STEPS) {
   while (relay.length < step) {
     const p = hot();
     await author.edit(p, change(p));
-    // The bench disk is synchronous. Let queued storage writes run, as
-    // Obsidian's asynchronous file calls do.
-    await new Promise(setImmediate);
+    // The bench disk is synchronous and the author edits far faster than a
+    // person. Let its queued storage writes finish, as they do between edits.
+    await author.store.settled();
     made++;
     if (made % 200 === 0) { await measured.pull(); }
     if (made % 2000 === 0) console.error(`  ${relay.length} frames, ${Math.round((performance.now() - g0) / 1000)} s`);
