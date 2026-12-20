@@ -893,7 +893,11 @@ export class History {
       // A long chain with no saved state can need more frames than the
       // memory budget holds. Replay it from disk instead and save the result.
       if (paths.size > noteEvery && this.textBodies(row)) {
-        await this.replay(row);
+        try {
+          await this.replay(row);
+        } catch {
+          // The rebuild below reports the failure and clears a bad state.
+        }
         ({ paths, bodies } = this.unread(row, deep));
       }
       await this.hydrate(paths);

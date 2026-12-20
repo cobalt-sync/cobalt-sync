@@ -185,6 +185,9 @@ for (const step of STEPS) {
   while (relay.length < step) {
     const p = hot();
     await author.edit(p, change(p));
+    // The bench disk is synchronous. Let queued storage writes run, as
+    // Obsidian's asynchronous file calls do.
+    await new Promise(setImmediate);
     made++;
     if (made % 200 === 0) { await measured.pull(); }
     if (made % 2000 === 0) console.error(`  ${relay.length} frames, ${Math.round((performance.now() - g0) / 1000)} s`);
