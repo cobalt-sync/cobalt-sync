@@ -116,6 +116,9 @@ export class History {
   /** @type {Map<string,{sequence:number,id:string,pixels:string|null}>} */
   profiles = new Map();
   profileVersion = 0;
+  // Application order of revisions. Never reused, even if old revisions
+  // are later dropped from memory.
+  nextOrder = 0;
   // Indexed frames in memory, oldest first: path to digest and size.
   resident = new Map();
   residentSize = 0;
@@ -566,7 +569,7 @@ export class History {
           at: op.at,
           path: op.path,
           source: path,
-          order: this.revisions.size,
+          order: this.nextOrder++,
           index,
           device: entry.device,
           hash: op.hash,

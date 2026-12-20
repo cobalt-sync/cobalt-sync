@@ -1,7 +1,7 @@
 // A year of heavy use on a simulated clock. An in-memory relay keeps the
 // ordered feed. Each device runs the real sync engine and on-disk store.
 //
-//   node test/sim/year.mjs [--days 365] [--edits 150] [--seed 7] [--out dir]
+//   node test/sim/year.mjs [--days 365] [--edits 150] [--notes 120] [--seed 7] [--out dir]
 //
 // Devices: Mac and Windows (daily sessions), iPhone (short sessions, cold
 // launches, offline spells of up to a week), an iPad that joins mid-year,
@@ -30,7 +30,7 @@ import { id } from "../../shared/wire.mjs";
 import { seal } from "../../shared/box.mjs";
 import { digest, SyncLimitError } from "../../shared/files.mjs";
 import { read, scan, NodeDisk } from "../../shared/node-disk.mjs";
-import { History, parents } from "../../shared/history.mjs";
+import { History } from "../../shared/history.mjs";
 import { VaultSync } from "../../shared/vault.mjs";
 import { AdapterStore } from "../../plugin/adapter-store.ts";
 import { diskAdapter } from "../disk-adapter.mjs";
@@ -42,6 +42,7 @@ const arg = (name, fallback) => {
 const DAYS = Number(arg("days", 365));
 const EDITS = Number(arg("edits", 150));
 const SEED = Number(arg("seed", 7));
+const NOTES = Number(arg("notes", 120));
 const OUT = arg("out", mkdtempSync(join(tmpdir(), "cobalt-year-")));
 mkdirSync(OUT, { recursive: true });
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "cobalt-year-run-")));
@@ -141,7 +142,6 @@ class Device {
     // One store per folder: let the last session's background work finish.
     if (this.files) {
       await this.history.indexing.catch(() => {});
-      await this.history.cleaning;
       await this.store.checkpoint();
     }
     const began = performance.now();
@@ -227,20 +227,6 @@ class Device {
     await this.connect();
     await this.sync({ all: true });
     await this.connect();
-    if (
-      !this.compactOn ||
-      !this.online ||
-      this.held ||
-      this.outbox.length ||
-      this.cursor !== relay.frames.length
-    )
-      return;
-    const pinned = new Set();
-    for (const row of this.files.disk.values())
-      for (const rev of [...parents(row), row.name, ...(row.aliases ?? [])])
-        pinned.add(rev);
-    if (await this.history.compact({ pinned, seq: this.cursor }))
-      this.compactions++;
     await this.store.checkpoint();
   }
   notes() {
@@ -259,7 +245,6 @@ class Device {
       stateMB: +(state.bytes / 1048576).toFixed(2),
       stateFiles: state.count,
       revisions: this.history.revisions.size,
-      base: this.history.base,
       memoryMB: +((this.store.bytes ?? 0) / 1048576).toFixed(2),
       peakMB: +(this.peak / 1048576).toFixed(2),
       compactions: this.compactions,
@@ -276,7 +261,7 @@ for (const d of active) await d.start();
 
 // Starting vault: 120 notes in folders, a few attachments.
 const folders = ["Projects", "Meetings", "Journal", "Areas/Home", "Areas/Work"];
-for (let i = 0; i < 120; i++)
+for (let i = 0; i < NOTES; i++)
   await mac.edit(
     pick(folders) + "/Note " + i + ".md",
     "# Note " + i + "\n\n" + sentence() + "\n",
@@ -290,7 +275,7 @@ for (const d of active) await d.idle();
 
 const log = [];
 const events = { offlineSpells: 0, conflicts: 0, renames: 0, deletes: 0 };
-let created = 120,
+let created = NOTES,
   attachments = 4;
 
 function change(text) {

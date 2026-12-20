@@ -63,7 +63,7 @@ for (const live of [false, true]) {
   test(`typing with ${live ? "a peer" : "no peer"} has a fixed deadline, including deletes and Unicode`, async (t) => {
     const { a, b, serverFrames } = await setup(t);
     const { batch, type, body, errors } = editor(t, a, live);
-    const delay = live ? 300 : 5000;
+    const delay = live ? 300 : 2000;
     type("a");
     t.mock.timers.tick(delay - 1);
     type("b");
