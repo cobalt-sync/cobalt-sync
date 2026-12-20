@@ -36,6 +36,17 @@ test("each save appends only what changed, and a restart restores it", async (t)
   assert.deepEqual(rows(a.files), expected);
 });
 
+test("only a device that never synced is offered first sync", async (t) => {
+  const {
+    devices: [a],
+  } = lab(t);
+  assert.equal(a.files.loaded, false);
+  a.put("One.md", "one");
+  await a.push();
+  a.files = a.start();
+  assert.equal(a.files.loaded, true);
+});
+
 test("a torn last line is ignored, and the next save starts a new checkpoint", async (t) => {
   const {
     devices: [a],
@@ -100,6 +111,8 @@ test("a beta.9 projection and marks file are read, then replaced", async (t) => 
   );
   rmSync(journal(a), { recursive: true });
   a.files = a.start();
+  // An upgraded device has synced before: no first-sync review.
+  assert.equal(a.files.loaded, true);
   assert.deepEqual(rows(a.files), expected);
   a.put("New.md", "new");
   await a.push();

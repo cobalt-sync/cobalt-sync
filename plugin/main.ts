@@ -338,7 +338,7 @@ export default class CobaltSync extends Plugin {
       (payload: unknown) => this.channel.enqueue(payload),
       history,
     );
-    if (!store.has(this.files.state)) {
+    if (!this.files.loaded) {
       this.files.awaitingFirstSync = true;
       this.firstSync = new FirstSync(this, () => {
         this.firstSync = undefined;

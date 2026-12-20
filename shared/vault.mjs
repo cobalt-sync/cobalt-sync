@@ -174,6 +174,8 @@ export class VaultSync {
       this.checkpointBytes = text.length;
       if (Array.isArray(saved.marks)) this.marks = new Tracked(saved.marks);
     }
+    // Whether this device had already synced: no first-sync review needed.
+    this.loaded = !!saved;
     // The first save writes a checkpoint. A log means nothing without one.
     if (!saved || legacy) this.rewrite = true;
     // Versions before beta.10 kept marks in their own file and had no log.
@@ -642,7 +644,7 @@ export class VaultSync {
     } catch (error) {
       // History was still loading. Paths this scan found changed are
       // checked again on the retry, not only the caller's.
-      if (/not loaded/.test(String(error?.message)))
+      if (/not loaded/.test(String(error?.message)) && (all || this.scanning))
         for (const path of dirty)
           if (!this.backlog.includes(path)) this.backlog.unshift(path);
       throw error;
