@@ -829,6 +829,8 @@ export class History {
   // before the caller's synchronous rebuild.
   saved(row, deep = false) {
     if (!this.store.fetch || !this.textBodies(row)) return [];
+    // With every frame in memory, a rebuild never waits on disk.
+    if (!this.digests.size) deep = false;
     const found = [],
       stack = parents(row),
       visited = new Set();
