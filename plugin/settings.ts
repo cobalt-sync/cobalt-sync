@@ -137,7 +137,7 @@ export class Preferences extends PluginSettingTab {
       const setting = new Setting(el)
         .setName("Sync upgrade preview")
         .setDesc(
-          "Compare synced files on this device with the encrypted index. Your current sync service stays active.",
+          "Check files on each device and leave Obsidian open. Checked devices compare encrypted checkpoints for 10 minutes. Beta sync stays active.",
         )
         .addButton((b) => {
           this.checkFiles = b;
@@ -191,8 +191,11 @@ export class Preferences extends PluginSettingTab {
     if (!this.badge?.isConnected || !this.button) return;
     const p = this.host;
     if (__UPGRADE_PREVIEW__ && p.upgrade && this.upgradeStatus?.isConnected) {
-      if (this.upgradeStatus.textContent !== p.upgrade.message)
-        this.upgradeStatus.setText(p.upgrade.message);
+      const status = [p.upgrade.message, p.upgrade.peerStatus]
+        .filter(Boolean)
+        .join(" · ");
+      if (this.upgradeStatus.textContent !== status)
+        this.upgradeStatus.setText(status);
       this.checkFiles?.setDisabled(!p.upgrade.available);
     }
     const key = p.label + p.channel.paused;

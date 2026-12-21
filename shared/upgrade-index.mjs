@@ -2,6 +2,7 @@
 // snapshot or permission to publish, replace files, or retire the old archive.
 import { digest, maxBytes, supported } from "./files.mjs";
 import { openLocal, sealLocal } from "./local.mjs";
+import { hmac } from "./crypto.mjs";
 import { validId } from "./wire.mjs";
 import { IndexedFiles } from "./current-files.mjs";
 
@@ -183,6 +184,19 @@ async function contentDigest(data) {
     : digest(data);
 }
 
+// Profiles and file iteration order can differ between devices. Compare the
+// canonical values, never the device-bound ciphertext or a rounded byte count.
+export function upgradeProfiles(files) {
+  return [...files.history.profiles]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([device, { id, sequence, pixels }]) => [
+      device,
+      id,
+      sequence,
+      pixels,
+    ]);
+}
+
 // Explicit read-only check. A rehearsal may collect verified files into
 // disposable storage only. The whole result is invalid until the last
 // directory, feed and cancellation checks pass. Re-read at real cutover.
@@ -197,7 +211,8 @@ export async function verifyUpgrade(
   const binding = source(files, feed);
   const index = previous(files.c, store);
   check(index?.binding === binding && index.count === files.disk.size);
-  const paths = new Set();
+  const paths = new Set(),
+    leaves = [];
   let bytes = 0,
     i = 0;
   for await (const rows of projected(files, pause)) {
@@ -218,6 +233,9 @@ export async function verifyUpgrade(
         throw new UpgradeIssue(
           "A local file differs from its synced version. Rescan the vault and check again.",
         );
+      leaves.push(
+        hash([row.file, row.path, row.name, row.body, row.digest, row.size]),
+      );
       paths.add(row.path);
       bytes += data.length;
       if (stage) await stage(row, data);
@@ -239,5 +257,18 @@ export async function verifyUpgrade(
     throw new UpgradeIssue("A synced file is missing. Rescan the vault.");
   await pause();
   check(source(files, feed) === binding);
-  return { count: index.count, bytes };
+  const { space, epoch = 0, secret } = files.c;
+  const checkpoint = hmac(
+    Buffer.from(secret, "base64"),
+    JSON.stringify([
+      domain + "checkpoint",
+      space,
+      epoch,
+      feed.size,
+      feed.hash,
+      leaves.sort(),
+      upgradeProfiles(files),
+    ]),
+  ).toString("hex");
+  return { count: index.count, bytes, checkpoint };
 }

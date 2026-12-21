@@ -8,6 +8,7 @@ import {
   writeFileSync,
   rmSync,
 } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { setup } from "../scripts/fixtures.mjs";
@@ -16,24 +17,21 @@ import { setupLink } from "../shared/pairing.mjs";
 import { startSyncServer } from "../server/sync-server.mjs";
 import { fixture } from "./bench/current-fixture.mjs";
 
-// Use the verified, published beta.11 files as the starting point.
-const baseline = ".lab/beta-11";
+if (!existsSync("dist/main.js"))
+  execFileSync(process.execPath, ["scripts/build.mjs"]);
+const baseline = process.env.COBALT_BETA_DIR || ".lab/beta-12";
 const candidate = process.env.COBALT_BRAT_BUILD || "dist";
 const manifest = (dir) => JSON.parse(readFileSync(join(dir, "manifest.json")));
 const beta = manifest(baseline);
 const preview = manifest(candidate);
-assert.equal(beta.version, "0.1.1-beta.11");
+const hasPreview = true;
+assert.equal(beta.version, "0.1.1-beta.12");
 assert.equal(preview.id, beta.id);
 assert.equal(preview.version, manifest(".").version);
 assert.equal(preview.isDesktopOnly, false);
 assert.ok(
-  !readFileSync(join(baseline, "main.js"), "utf8").includes(
-    "cobalt/upgrade/1/",
-  ),
-);
-assert.ok(
-  readFileSync(join(candidate, "main.js"), "utf8").includes(
-    "Sync upgrade preview",
+  !readFileSync(join(candidate, "main.js"), "utf8").includes(
+    "migration-connect",
   ),
 );
 const report = { beta: beta.version, preview: preview.version, checks: [] };
@@ -107,10 +105,22 @@ async function check() {
   }
   assert.ok(button, "Missing upgrade preview control");
   await button.click();
-  await until("Local verification matches all synced files", (s) =>
-    s.preview?.startsWith("Local files matched"),
+  const result = await until(
+    "Local verification matches all synced files",
+    (s) => s.preview?.startsWith("Local files matched"),
+  );
+  const code = result.preview.match(
+    /Checkpoint ([A-F0-9]{4}(?:-[A-F0-9]{4}){3})$/,
+  )?.[1];
+  assert.ok(code, "A full check should show a comparison code");
+  assert.equal(
+    await page.evaluate(
+      () => app.plugins.plugins["cobalt-sync"].upgrade.peerStatus,
+    ),
+    "This is the only active device.",
   );
   await page.evaluate(() => app.setting.close());
+  return code;
 }
 try {
   const image = fixture(18, 2);
@@ -170,7 +180,7 @@ try {
     "Written before the upgrade",
   );
   assert.deepEqual(readFileSync(imagePath), image.bytes);
-  await check();
+  const checkpoint = await check();
   const cached = readFileSync(head);
   await replace(candidate, true);
   const resumed = await until(
@@ -180,7 +190,7 @@ try {
   assert.equal(resumed.device, paused.device);
   assert.equal(resumed.feed, saved.feed);
   assert.deepEqual(readFileSync(head), cached);
-  await check();
+  assert.equal(await check(), checkpoint);
   await page.evaluate(async () => {
     const adapter = app.vault.adapter;
     const write = adapter.write;
@@ -202,7 +212,7 @@ try {
   );
   assert.deepEqual(readFileSync(head), cached);
   await page.evaluate(() => window.restoreIndexWrites());
-  await check();
+  assert.notEqual(await check(), checkpoint);
   assert.notDeepEqual(readFileSync(head), cached);
   const finalIndex = readFileSync(head);
   await replace(baseline);
@@ -213,7 +223,11 @@ try {
   assert.equal(reverted.device, paused.device);
   assert.equal(reverted.space, paused.space);
   assert.equal(reverted.feed, edited.feed);
-  assert.equal(reverted.preview, undefined);
+  if (hasPreview) {
+    await until("Original beta reuses the preview index", (s) =>
+      s.preview?.startsWith("Index saved"),
+    );
+  } else assert.equal(reverted.preview, undefined);
   assert.deepEqual(readFileSync(head), finalIndex);
   assert.equal(
     readFileSync(join(client.root, "Pending.md"), "utf8"),

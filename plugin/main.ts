@@ -38,6 +38,7 @@ import { VaultSync } from "../shared/vault.mjs";
 import { supported } from "../shared/files.mjs";
 import { seedRoom } from "../test/seed-room";
 import { preflight } from "../shared/preflight.mjs";
+import { isComparison } from "../shared/upgrade-presence.mjs";
 import { UpgradePreview } from "./upgrade";
 
 export default class CobaltSync extends Plugin {
@@ -74,6 +75,7 @@ export default class CobaltSync extends Plugin {
   private initial = true;
   firstSync?: FirstSync;
   upgrade?: UpgradePreview;
+  upgradeRoster = "";
   private get issue() {
     if (this.firstSync?.waiting) return "Review files";
     if (!this.files) return "";
@@ -276,6 +278,18 @@ export default class CobaltSync extends Plugin {
   private applyRoster(list: unknown[], live: boolean) {
     const result = applyMembers(this.c, list);
     this.members = result.members as Member[];
+    if (__UPGRADE_PREVIEW__) {
+      const roster =
+        result.untrusted || result.removed
+          ? ""
+          : this.members
+              .filter((m) => !m.removed)
+              .map((m) => m.device)
+              .sort()
+              .join(",");
+      if (this.upgradeRoster !== roster) this.upgrade?.invalidate();
+      this.upgradeRoster = roster;
+    }
     if (live) {
       void this.store.write("members.json", JSON.stringify(list));
       if (result.removed)
@@ -369,7 +383,10 @@ export default class CobaltSync extends Plugin {
       c,
       store,
       {
-        state: () => this.draw(),
+        state: () => {
+          if (this.upgrade && !this.channel?.online) this.upgrade.invalidate();
+          this.draw();
+        },
         mark: (step) => this.mark(step),
         known: (id) => this.files.history.seen.has(id),
         saveEpoch: (next) => {
@@ -406,12 +423,17 @@ export default class CobaltSync extends Plugin {
             this.files.accept(frame);
           } else throw Error("Unknown update");
         },
-        presence: (p, device) =>
+        presence: (p, device) => {
+          if (__UPGRADE_PREVIEW__ && isComparison(p)) {
+            this.upgrade?.receive(device, p);
+            return;
+          }
           (p.file ? this.books.get(p.file) : this.room)?.see(
             device,
             c.people[device],
             p,
-          ),
+          );
+        },
       },
       history.count,
     );

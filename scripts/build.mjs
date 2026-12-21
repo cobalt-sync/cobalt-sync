@@ -46,9 +46,17 @@ const result = await build({
 });
 
 const code = result.outputFiles[0].text;
+if (
+  code.includes("migration-connect") ||
+  Object.keys(result.metafile.inputs).some((name) =>
+    name.startsWith("shared/migration-"),
+  )
+)
+  throw Error("Migration code in a beta plugin");
 for (const marker of [
   "cobalt/upgrade/1/",
   "Sync upgrade preview",
+  "cobalt/upgrade/check/1",
   "Check files",
 ]) {
   if (code.includes(marker) !== preview)
