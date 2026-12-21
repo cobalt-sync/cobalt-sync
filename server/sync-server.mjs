@@ -20,6 +20,8 @@ export async function startSyncServer({
   trustProxy = false,
   tailscaleSetup,
   rehearsal,
+  transition,
+  onActivated,
   log = console,
 }) {
   if (
@@ -29,6 +31,17 @@ export async function startSyncServer({
     throw Error("Invalid roster");
   if (tailscaleSetup && (!trustProxy || !publicUrl?.startsWith("https://")))
     throw Error("Tailscale setup needs an HTTPS proxy");
+  const deployed = !!onActivated && publicUrl?.startsWith("https://");
+  if (
+    transition &&
+    ((!deployed && host !== "127.0.0.1") ||
+      storage ||
+      !dir ||
+      roster ||
+      rehearsal ||
+      (!deployed && (publicUrl || trustProxy)))
+  )
+    throw Error("A transition requires a dedicated local or HTTPS server");
   const owned = !storage;
   storage ??= await openStorage({ dir });
   const vault = await openVault({
@@ -37,6 +50,20 @@ export async function startSyncServer({
     guided: !!tailscaleSetup,
   });
   let shadow;
+  if (transition) {
+    try {
+      const { transitionHandler } = await import("./migration-relay.mjs");
+      shadow = await transitionHandler(
+        dir,
+        transition.owner,
+        transition.token,
+        onActivated,
+      );
+    } catch (e) {
+      await storage.close();
+      throw e;
+    }
+  }
   if (rehearsal) {
     try {
       const { rehearsalHandler } = await import("./migration-relay.mjs");
@@ -50,7 +77,9 @@ export async function startSyncServer({
   let damaged = storage.health.missing > 0;
   const sessions = new Set();
   const hub = {
-    rehearsal: () => shadow?.phase === "waiting",
+    rehearsal: () => !!rehearsal && shadow?.phase === "waiting",
+    transition: () =>
+      shadow?.phase === "waiting" ? transition?.token : undefined,
     broadcast(message, except) {
       if (message.type === "head") shadow?.changed();
       const text = JSON.stringify(message);
@@ -78,6 +107,8 @@ export async function startSyncServer({
   });
 
   const http = createServer(async (req, res) => {
+    if (transition && shadow.phase === "active")
+      return res.writeHead(503).end();
     try {
       const chunks = [];
       let size = 0;
@@ -151,7 +182,9 @@ export async function startSyncServer({
     http.on("upgrade", (req, socket, head) => {
       const origin = req.headers.origin;
       if (origin && !apps.includes(origin)) return socket.destroy();
-      if (req.url === "/v1/rehearsal") return shadow.upgrade(req, socket, head);
+      if (transition && shadow.phase === "active") return socket.destroy();
+      if (req.url === (transition ? "/v1/activate" : "/v1/rehearsal"))
+        return shadow.upgrade(req, socket, head);
       if (!ws.shouldHandle(req)) return socket.destroy();
       ws.handleUpgrade(req, socket, head, (client) =>
         ws.emit("connection", client, req),
@@ -186,6 +219,7 @@ export async function startSyncServer({
       if (binary) return socket.close(1008);
       queue = queue.then(async () => {
         if (socket.readyState !== 1) return;
+        if (transition && shadow.phase === "active") return socket.close(1008);
         await session.handle(raw.toString());
         if (session.device) clearTimeout(deadline);
       });
@@ -197,6 +231,7 @@ export async function startSyncServer({
   );
   return {
     port: http.address().port,
+    ...(transition ? { backupSource: storage } : {}),
     vault,
     close: async () => {
       for (const s of ws.clients) s.terminate();

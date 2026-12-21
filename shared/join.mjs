@@ -1,3 +1,4 @@
+import { recoveryPin } from "./paired-enrollment.mjs";
 import { productName } from "./product.mjs";
 import { randomBytes, generateKeyPair } from "./crypto.mjs";
 import {
@@ -237,7 +238,7 @@ export async function recover({
   const ownerRoot = parseRecoveryKey(key);
   if (!ownerRoot)
     throw Error("That recovery key has a typo. Check each group of four.");
-  const { space } = await recoveryState(server, http, source);
+  const { space, paired } = await recoveryState(server, http, source);
   const secret = vaultSecret(space, ownerRoot);
   const me = identity();
   const person = cleanText(name, 60);
@@ -259,7 +260,7 @@ export async function recover({
     ticket: source?.ticket,
     member,
   });
-  return config({
+  const device = config({
     space,
     secret,
     me,
@@ -269,6 +270,12 @@ export async function recover({
     epoch: restored.epoch,
     history: restored.history,
   });
+  if (paired || restored.paired) {
+    if (!paired || !restored.paired)
+      throw Error("Server changed during recovery");
+    return { ...device, recovered: recoveryPin(device, restored.paired) };
+  }
+  return device;
 }
 
 /**

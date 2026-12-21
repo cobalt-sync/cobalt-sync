@@ -51,7 +51,7 @@ export class AdapterStore implements Store {
         if (temp && paths.has(dest)) return;
         const key = dest.slice(home.length + 1);
         const lazy =
-          /^(?:history|pieces|index)\/\d{12}\.json$|^outbox\/\d{12}-[0-9a-f]{48}\.json$|^notes\/[0-9a-f]{48}\.json$/.test(
+          /^(?:history|pieces|index)\/\d{12}\.json$|^(?:outbox|uploads)\/\d{12}-[0-9a-f]{48}\.json$|^notes\/[0-9a-f]{48}\.json$/.test(
             key,
           );
         // A record read later is size-checked then. Listing it is enough.

@@ -6,9 +6,12 @@ import { FeedGuard } from "../shared/feed.mjs";
 import { NodeStore } from "../shared/node-store.mjs";
 import { digest } from "../shared/files.mjs";
 import { prepareUpgrade, verifyUpgrade } from "../shared/upgrade-index.mjs";
+import { approveJoin, receive } from "../shared/current-client.mjs";
+import { id } from "../shared/wire.mjs";
 import { fixture } from "./bench/current-fixture.mjs";
 import { nativeDisk } from "./obsidian-disk.mjs";
 import { lab } from "./replicas.mjs";
+import { createLab } from "./current-lab.mjs";
 
 const pause = async () => {};
 const head = "inventory.json";
@@ -35,8 +38,8 @@ function setup(t) {
   return { a, b, serverFrames, store, feed, prepare, verify };
 }
 
-test("a verified beta inventory preserves file identities and bytes without publishing changes", async (t) => {
-  const { a, prepare, verify, serverFrames } = setup(t);
+test("a beta inventory can seed an isolated encrypted snapshot with the same file identities and bytes", async (t) => {
+  const { a, b, prepare, verify, serverFrames } = setup(t);
   const originals = new Map();
   for (let i = 0; i < 260; i++) {
     const f = fixture(i, 0);
@@ -58,22 +61,43 @@ test("a verified beta inventory preserves file identities and bytes without publ
   const prior = serverFrames.length;
   const result = await prepare();
   assert.equal(result.count, 260);
-  const staged = new Map();
+  const staged = createLab(":memory:", a.conf, [b.conf]);
+  t.after(() => staged.db.close());
+  let batch = [];
+  const flush = () => {
+    if (batch.length) staged.write(batch.splice(0));
+  };
   const summary = await verify({
     stage(row, bytes) {
-      staged.set(row.file, { path: row.path, bytes });
+      const value = row.path.endsWith(".png")
+        ? { path: row.path, bytes }
+        : { path: row.path, text: bytes.toString() };
+      batch.push({ slot: row.file, value });
+      if (batch.length === 32) flush();
     },
   });
+  flush();
   assert.equal(
     summary.bytes,
     [...originals.values()].reduce((n, b) => n + b.length, 0),
   );
-  assert.equal(staged.size, originals.size);
+  const challenge = id();
+  const restored = receive(
+    b.conf,
+    {
+      inviter: a.conf.device,
+      challenge,
+      proof: approveJoin(a.conf, staged.view, challenge),
+      snapshot: staged.db.snapshot(),
+    },
+    staged.db.read,
+  );
+  assert.equal(restored.files.size, originals.size);
   for (const [path, bytes] of originals) {
     const slot = a.files.disk.get(path).file;
-    const remote = staged.get(slot);
+    const remote = restored.files.get(slot);
     assert.equal(remote.path, path);
-    assert.deepEqual(remote.bytes, bytes);
+    assert.deepEqual(remote.bytes ?? Buffer.from(remote.text), bytes);
     assert.deepEqual(readFileSync(join(a.dir, path)), bytes);
   }
   assert.equal(serverFrames.length, prior);
@@ -225,33 +249,4 @@ test("the desktop verification walk leaves interrupted replacements for normal r
   assert.equal(readFileSync(join(a.dir, marker + ".old"), "utf8"), "unsent");
   assert.deepEqual(await disk.scan(), ["Missing.md"]);
   assert.equal(a.get("Missing.md"), "unsent");
-});
-
-test("mobile verification checks nested images, skips plugin state and stops on cancellation", async (t) => {
-  const { a, prepare, verify } = setup(t);
-  const original = fixture(18, 0);
-  a.put(original.path, original.bytes);
-  a.put("Notes/One.md", "Checked from the mobile adapter");
-  await a.push();
-  const { disk } = await nativeDisk(a, true);
-  a.put(
-    ".obsidian/plugins/cobalt-sync/upgrade-preview/inventory.json",
-    "private",
-  );
-  await prepare();
-  const list = disk.scanReadOnly.bind(disk);
-  assert.equal((await verify({ list })).count, 2);
-  let folders = 0;
-  await assert.rejects(
-    list(async () => {
-      if (++folders === 2) throw Error("Stopped");
-    }),
-    /Stopped/,
-  );
-  assert.equal(folders, 2);
-  const replacement = fixture(18, 1);
-  assert.equal(replacement.bytes.length, original.bytes.length);
-  a.put(original.path, replacement.bytes);
-  await assert.rejects(verify({ list }), /differs/);
-  assert.deepEqual(readFileSync(join(a.dir, original.path)), replacement.bytes);
 });

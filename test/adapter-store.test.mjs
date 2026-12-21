@@ -108,3 +108,33 @@ test("queued data, replacements, UTF-8 and removals share one archive budget", a
   assert(!adapter.data.has("state/excess"));
   assert.equal((await AdapterStore.load(adapter, "state")).read("next"), chunk);
 });
+
+test("a restarted snapshot client recovers only committed large uploads and never prunes beta data", async (t) => {
+  const { snapshotOutbox } = await import("../shared/current-outbox.mjs");
+  const { hash } = await import("../shared/current-wire.mjs");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { diskAdapter } = await import("./disk-adapter.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "cobalt-uploads-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const adapter = diskAdapter(dir);
+  const open = () => AdapterStore.load(adapter, "projection");
+  const original = await open();
+  const body = Buffer.alloc(3 * 1024 * 1024, 101);
+  const first = snapshotOutbox(original);
+  const bodies = await first.stage([body]);
+  const pending = { bodies, entries: [["slot", { version: hash(body) }]] };
+  await original.write("projection.json", "{}");
+  await original.write("outbox/000000000001-" + "a".repeat(48) + ".json", "{}");
+  await first.stage([body]);
+  const restarted = await open();
+  assert.equal(adapter.reads.filter((k) => k.includes("uploads")).length, 0);
+  const again = snapshotOutbox(restarted);
+  await again.recover(pending);
+  assert.equal(restarted.list("uploads").length, 2);
+  assert.deepEqual(await again.load(pending), [body]);
+  await again.recover(undefined);
+  assert.equal(restarted.list("uploads").length, 0);
+  assert.equal(restarted.list("outbox").length, 1);
+});

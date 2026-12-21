@@ -150,7 +150,8 @@ try {
       epoch: 0,
     });
   }
-  const rehearsal = process.argv.includes("--rehearse");
+  const paired = process.argv.includes("--paired");
+  const rehearsal = paired || process.argv.includes("--rehearse");
   if (rehearsal) {
     const port = server.port;
     await server.close();
@@ -231,20 +232,30 @@ try {
       rows.map((x) => x.feed),
       heads,
     );
-    await instances[0].page.evaluate(
-      async (path) =>
-        app.vault.modify(app.vault.getFileByPath(path), "After rehearsal"),
-      note,
-    );
-    await wait(
-      "An edit still reaches every beta client after rehearsal",
-      (r) => r.feed > heads[0] && r.label === "Up to date",
-    );
-    for (const client of clients)
-      assert.equal(
-        readFileSync(join(client.root, note), "utf8"),
-        "After rehearsal",
+    {
+      await instances[0].page.evaluate(
+        async (path) =>
+          app.vault.modify(app.vault.getFileByPath(path), "After rehearsal"),
+        note,
       );
+      await wait(
+        "An edit still reaches every beta client after rehearsal",
+        (r) => r.feed > heads[0] && r.label === "Up to date",
+      );
+      for (const client of clients)
+        assert.equal(
+          readFileSync(join(client.root, note), "utf8"),
+          "After rehearsal",
+        );
+    }
+  }
+  if (paired) {
+    const { exercisePaired } = await import("./paired-obsidian.mjs");
+    const { port } = server;
+    while (instances.length) await instances.pop().app.close();
+    await server.close();
+    server = undefined;
+    await exercisePaired(lab, clients, configs, port, report);
   }
   if (process.argv.includes("--out"))
     writeFileSync(
@@ -253,6 +264,6 @@ try {
     );
 } finally {
   for (const { app } of instances) await app.close();
-  await server.close();
+  await server?.close();
   rmSync(lab.dir, { recursive: true, force: true });
 }

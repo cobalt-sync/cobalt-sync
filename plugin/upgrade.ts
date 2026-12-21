@@ -1,6 +1,6 @@
 import { MarkdownView } from "obsidian";
 import { AdapterStore } from "./adapter-store";
-import { rehearseServer } from "../shared/migration-link.mjs";
+import { activatePaired, rehearseServer } from "../shared/migration-link.mjs";
 import { compareDevices } from "../shared/upgrade-presence.mjs";
 import { idleChecks } from "./current-idle";
 import type { Disk } from "./io";
@@ -35,6 +35,7 @@ export class UpgradePreview {
   private stopped = false;
   private failed = false;
   private rehearsed = false;
+  private fenced = false;
 
   constructor(
     private host: CobaltSync,
@@ -59,6 +60,7 @@ export class UpgradePreview {
     };
   }
   invalidate() {
+    if (this.fenced) return;
     this.comparison = undefined;
     this.generation++;
     this.candidate = "";
@@ -70,6 +72,7 @@ export class UpgradePreview {
     this.invalidate();
   }
   tick() {
+    if (this.fenced) return;
     const key = this.source()?.key ?? "";
     if (this.candidate !== key) {
       this.invalidate();
@@ -116,71 +119,122 @@ export class UpgradePreview {
     // approveSource scans the vault and verifies the entire checkpoint.
     return !this.rehearsed && this.available && this.host.channel.rehearsal;
   }
-  async rehearse() {
+  get canSwitch() {
+    return (
+      !!this.host.channel.transition && !!this.host.c.server && this.available
+    );
+  }
+  rehearse() {
+    return this.transfer(false);
+  }
+  switchVault() {
+    return this.transfer(true);
+  }
+  private async transfer(switching: boolean) {
     const p = this.host;
     const start = this.source(),
       generation = this.generation;
-    if (!start || !this.canRehearse) return;
+    if (!start || !(switching ? this.canSwitch : this.canRehearse)) return;
+    const receipt = p.channel.transition;
+    const adapter = p.app.vault.adapter;
+    const dir = p.manifest.dir!;
+    let created = false;
+    const hold = () => {
+      this.fenced = true;
+      p.channel.stop("Sync held for the snapshot switch");
+    };
     this.candidate = start.key;
     this.comparison = undefined;
     this.busy = true;
-    this.message =
-      "Checking local files. Start the rehearsal on each device and keep Obsidian open…";
+    this.message = switching
+      ? "Checking the snapshot switch on every device…"
+      : "Checking local files. Start the rehearsal on each device and keep Obsidian open…";
     p.tab?.refreshStatus();
     try {
       const index = await AdapterStore.load(
         p.app.vault.adapter,
         p.manifest.dir! + "/upgrade-preview",
       );
+      if (
+        switching &&
+        (!receipt ||
+          !(await adapter.exists(
+            dir + "/migration-" + receipt + "/projection.json",
+          )))
+      )
+        throw Error("Missing local rehearsal");
       const assertIdle = () => {
+        if (this.stopped) throw Error("Plugin unloaded");
+        if (this.fenced) return;
         if (generation !== this.generation || this.source()?.key !== start.key)
           throw Error("Sync changed");
       };
-      const result = await rehearseServer(
-        {
-          files: p.files,
-          disk: this.disk,
-          index,
-          confirmedFeed: () => p.channel.confirmedFeed,
-          assertIdle,
-          checkEditors: () => this.checkEditors(),
-          yieldWork: idleChecks(() => false),
-          onPhase: ({
-            phase,
-            approved,
-            verified,
-            required,
-          }: {
-            phase: string;
-            approved: number;
-            verified: number;
-            required: number;
-          }) => {
-            assertIdle();
-            if (phase === "waiting")
-              this.message = `${approved} of ${required} devices checked. Run rehearsal on each device and keep Obsidian open.`;
-            if (phase === "copying")
-              this.message = "Backing up and checking the server copy…";
-            if (phase === "staging")
-              this.message = "Uploading the encrypted snapshot…";
-            if (phase === "sealed")
-              this.message = `${verified} of ${required} devices verified the snapshot. Keep Obsidian open.`;
-            p.tab?.refreshStatus();
-          },
+      const device = {
+        localReceipt: switching ? receipt : undefined,
+        onFenced: hold,
+        files: p.files,
+        disk: this.disk,
+        index,
+        confirmedFeed: () => p.channel.confirmedFeed,
+        assertIdle,
+        checkEditors: () => this.checkEditors(),
+        yieldWork: idleChecks(() => false),
+        onPhase: ({
+          phase,
+          approved,
+          verified,
+          required,
+        }: {
+          phase: string;
+          approved: number;
+          verified: number;
+          required: number;
+        }) => {
+          assertIdle();
+          if (phase === "waiting")
+            this.message = `${approved} of ${required} devices checked. ${switching ? "Confirm the switch" : "Run rehearsal"} on each device and keep Obsidian open.`;
+          if (phase === "copying")
+            this.message = "Backing up and checking the server copy…";
+          if (phase === "staging")
+            this.message = "Uploading the encrypted snapshot…";
+          if (phase === "sealed")
+            this.message = `${verified} of ${required} devices verified the snapshot. Keep Obsidian open.`;
+          p.tab?.refreshStatus();
         },
-        (token: string) =>
-          AdapterStore.load(
-            p.app.vault.adapter,
-            p.manifest.dir! + "/migration-" + token,
-          ),
-      );
+      };
+      const openJournal = (token: string) =>
+        AdapterStore.load(
+          adapter,
+          dir + (switching ? "/current-" : "/migration-") + token,
+        );
+      if (switching) {
+        const result = await activatePaired(
+          device,
+          receipt,
+          openJournal,
+          async () => {
+            created = true;
+            return AdapterStore.load(adapter, dir + "/writer");
+          },
+        );
+        if (result.phase !== "active") throw Error("Missing activation");
+        this.message =
+          "Snapshot verified. Reopen this vault to start snapshot sync.";
+        return;
+      }
+      const result = await rehearseServer(device, openJournal);
       assertIdle();
       if (result.phase !== "rehearsed") throw Error("Unexpected result");
       this.finished = this.rehearsed = true;
       this.message =
         "Every device verified the server copy. Beta sync is still active.";
     } catch {
-      if (generation === this.generation)
+      if (switching) {
+        if (created && !this.fenced) hold();
+        this.message = this.fenced
+          ? "Switch pending. Keep both archives and reopen this vault to verify the decision."
+          : "Switch stopped before approval. Check all devices and the server.";
+      } else if (generation === this.generation)
         this.message =
           "Rehearsal stopped. Beta sync is still active. Wait for all devices to finish syncing, then retry on each device.";
     } finally {

@@ -74,6 +74,14 @@ export class ObsidianDisk implements Disk {
   get recovered() {
     return this.native?.recovered;
   }
+  async trashVerified(path: string, expected: string, guard: () => void) {
+    const file = this.app.vault.getFileByPath(path);
+    const bytes = await this.read(path);
+    if (!file || file.path !== path || !bytes || digest(bytes) !== expected)
+      throw Error("Changed before moving to trash");
+    guard();
+    await this.app.vault.trash(file, false);
+  }
   async recase(from: string, to: string) {
     if (this.native) return this.native.recase(from, to);
     const parent = from.slice(0, from.lastIndexOf("/") + 1);

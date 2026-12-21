@@ -2,6 +2,8 @@
 // so it can never be interpreted as the next response after reconnect.
 import { check, stamp, maxUpload, maxChanges } from "./current-wire.mjs";
 import { validId } from "./wire.mjs";
+import { acceptAdded } from "./paired-enrollment.mjs";
+import { socketUrl } from "./pairing.mjs";
 
 export function encodeWrite({ packet, bodies }) {
   const parts = [];
@@ -25,6 +27,66 @@ export function decodeWrite(bytes) {
   }
   check(parts.length > 0);
   return { packet: parts[0], bodies: parts.slice(1) };
+}
+
+export function encodePairedWrite(write) {
+  check(
+    write.head instanceof Uint8Array &&
+      write.head.length > 0 &&
+      write.head.length <= 32768,
+  );
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(write.head.length);
+  return Buffer.concat([length, write.head, encodeWrite(write)]);
+}
+export function decodePairedWrite(bytes) {
+  check(bytes.length >= 4);
+  const size = bytes.readUInt32BE(0);
+  check(size > 0 && size <= 32768 && bytes.length > size + 4);
+  return {
+    head: bytes.subarray(4, 4 + size),
+    ...decodeWrite(bytes.subarray(4 + size)),
+  };
+}
+
+export function pairedEndpoint(c) {
+  check(c.server && c.relay === socketUrl(c.server), "Use the paired server");
+  const url = new URL(c.relay);
+  check(
+    url.protocol === "wss:" ||
+      (url.protocol === "ws:" && url.hostname === "127.0.0.1"),
+    "Paired snapshots require HTTPS",
+  );
+  return c.relay;
+}
+
+export function connectPaired(c, changed, disconnected) {
+  check(validId(c.activation?.token));
+  const socket = new WebSocket(pairedEndpoint(c) + "/current");
+  return authenticateCurrent(socket, c, changed, disconnected, true);
+}
+
+export async function recoverDecision(c, token) {
+  check(validId(token));
+  const socket = new WebSocket(pairedEndpoint(c) + "/current");
+  const { request, close } = await requestChannel(
+    socket,
+    c,
+    "paired-connect",
+    () => {},
+    () => {},
+  );
+  try {
+    const { ready } = await request({ decision: token });
+    check(
+      Array.isArray(ready) &&
+        ready.length > 0 &&
+        ready.length <= Object.keys(c.keys).length,
+    );
+    return ready.map((text) => Buffer.from(text, "base64"));
+  } finally {
+    close();
+  }
 }
 
 export async function connectCurrent(c, changed, disconnected) {
@@ -95,11 +157,17 @@ export async function requestChannel(socket, c, role, changed, disconnected) {
   return { close, request };
 }
 
-export async function authenticateCurrent(socket, c, changed, disconnected) {
+export async function authenticateCurrent(
+  socket,
+  c,
+  changed,
+  disconnected,
+  paired = false,
+) {
   const { close, request } = await requestChannel(
     socket,
     c,
-    "connect",
+    paired ? "paired-connect" : "connect",
     changed,
     disconnected,
   );
@@ -107,16 +175,19 @@ export async function authenticateCurrent(socket, c, changed, disconnected) {
     close,
     /** @param {string} challenge @param {string} [knownRoot] */
     async snapshot(challenge, knownRoot) {
-      const { snapshot, unchanged, proof } = await request({
+      const { snapshot, unchanged, proof, added } = await request({
         challenge,
         knownRoot,
       });
+      if (paired && added) acceptAdded(c, added);
       return { snapshot, unchanged, proof: Buffer.from(proof, "base64") };
     },
     read: (items) => request({ items }),
     release: (lease) => request({ release: lease }),
     async publish(write) {
-      return (await request(encodeWrite(write))).sequence;
+      return (
+        await request(paired ? encodePairedWrite(write) : encodeWrite(write))
+      ).sequence;
     },
   };
 }

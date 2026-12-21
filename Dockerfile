@@ -11,7 +11,7 @@ COPY --from=dependencies /app/node_modules ./node_modules
 COPY LICENSE ./shared/LICENSE
 COPY server/ ./server/
 COPY shared/wire.mjs shared/crypto.mjs shared/pairing.mjs shared/product.mjs shared/rotation.mjs shared/scan.mjs shared/recovery.mjs ./shared/
-COPY shared/files.mjs shared/current-socket.mjs shared/current-wire.mjs shared/migration-wire.mjs ./shared/
+COPY shared/paired-enrollment.mjs shared/activation-identity.mjs shared/files.mjs shared/current-pack.mjs shared/current-socket.mjs shared/current-wire.mjs shared/migration-wire.mjs ./shared/
 # `docker exec cobalt-sync cobalt-sync setup|login|status`
 RUN ln -s /app/server/cli.mjs /usr/local/bin/cobalt-sync \
   && mkdir /data && chown node:node /data

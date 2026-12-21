@@ -21,6 +21,7 @@ export class Preferences extends PluginSettingTab {
   private upgradeStatus?: HTMLElement;
   private checkFiles?: ButtonComponent;
   private rehearsal?: ButtonComponent;
+  private transition?: ButtonComponent;
   constructor(private host: CobaltSync) {
     super(host.app, host);
     this.icon = "cloud-check";
@@ -155,6 +156,19 @@ export class Preferences extends PluginSettingTab {
             b.setButtonText("Run rehearsal").onClick(() => preview.rehearse());
           });
       }
+      if (p.channel.transition && p.c.server) {
+        new Setting(el)
+          .setName("Switch to snapshot sync")
+          .setDesc(
+            "Approve on every device to freeze beta and start snapshot sync. Stop editing and keep Obsidian open until all devices confirm.",
+          )
+          .addButton((b) => {
+            this.transition = b;
+            b.setButtonText("Approve switch").onClick(() =>
+              preview.switchVault(),
+            );
+          });
+      }
       this.upgradeStatus = setting.descEl.createDiv({
         attr: { "aria-live": "polite" },
       });
@@ -210,6 +224,7 @@ export class Preferences extends PluginSettingTab {
         this.upgradeStatus.setText(status);
       this.checkFiles?.setDisabled(!p.upgrade.available);
       this.rehearsal?.setDisabled(!p.upgrade.canRehearse);
+      this.transition?.setDisabled(!p.upgrade.canSwitch);
     }
     const key = p.label + p.channel.paused;
     if (key === this.last) return;

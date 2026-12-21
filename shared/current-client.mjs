@@ -14,6 +14,7 @@ import {
   maxUpload,
   publication,
   stamp,
+  verifyHead,
 } from "./current-wire.mjs";
 
 export { IndexedFiles };
@@ -126,6 +127,28 @@ export function inventory(view) {
     a === b ? (x < y ? -1 : x > y ? 1 : 0) : a < b ? -1 : 1,
   );
   return { sequence: view.sequence, names: view.names, rows };
+}
+
+// Fingerprint only metadata. Never duplicate or decrypt attachment bodies
+// just to predict the next root. A stale parent forces a normal refresh.
+export function signSuccessor(c, view, previous, packet) {
+  const { device, ops, names } = publication(c, packet);
+  check(device === c.device && isHash(previous) && validId(c.activation.token));
+  const batch = hash(packet);
+  const files = new Map(view.files);
+  for (const [slot, expected, version] of ops) {
+    check((files.get(slot)?.version ?? null) === expected, "Stale file");
+    if (version === null) files.delete(slot);
+    else files.set(slot, { batch, version, author: device });
+  }
+  const root = commitment(
+    inventory({
+      sequence: view.sequence + 1,
+      names: view.names + Number(names !== null),
+      files,
+    }),
+  );
+  return stamp(c, "paired-head", [c.activation.token, previous, batch, root]);
 }
 
 export function approveJoin(c, verified, challenge) {
@@ -241,6 +264,10 @@ function verifySource(
   { inviter, proof, peers, proofs, challenge, snapshot },
   root = commitment(snapshot),
 ) {
+  if (mode === "paired") {
+    verifyHead(c, proof, root);
+    return () => true;
+  }
   if (mode === "originals" || mode === "author") {
     check(inviter !== c.device, "Cannot approve own join");
     verifyPin(
@@ -335,7 +362,13 @@ export function createReceiver(c, mode, resume) {
       // Only a verified session or an authenticated journal checked with
       // the same author policy may vouch for a prior original signature.
       // A new slot in an otherwise familiar batch still requires the packet.
-      const reuse = mode === "author" && base?.confirmedBy === inviter;
+      const pin =
+        mode === "paired"
+          ? c.activation.token
+          : mode === "author"
+            ? inviter
+            : undefined;
+      const reuse = !!pin && base?.confirmedBy === pin;
       const pending = [],
         required = new Set();
       for (const row of snapshot.rows) {
@@ -366,7 +399,7 @@ export function createReceiver(c, mode, resume) {
         );
       previous = {
         ...next,
-        confirmedBy: mode === "author" ? inviter : undefined,
+        confirmedBy: pin,
       };
       root = nextRoot;
       return { sequence, names, files };

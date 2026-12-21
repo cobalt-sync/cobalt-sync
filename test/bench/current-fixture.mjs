@@ -78,3 +78,23 @@ export function fixture(i, rev) {
   const side = { small: 72, medium: 224, large: 640 }[type];
   return { path: prefix + ".png", bytes: png(side, i, rev) };
 }
+export function size(value) {
+  return value.bytes?.length ?? Buffer.byteLength(value.text);
+}
+
+// Same schedule for both storage engines, independent of batching or timing.
+export function dailyEdits(files, writers, partition, year) {
+  const blocks = files / 20 / writers;
+  let state = 12345 + partition + year * 17;
+  const pick = (n) => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return Math.floor((state / 4294967296) * n);
+  };
+  return () =>
+    Array.from({ length: 20 }, (_, j) => {
+      const group = j < 8 ? 0 : pick(blocks);
+      const offset =
+        j < 8 ? 0 : j === 19 ? 18 + pick(2) : j === 18 ? 17 : pick(17);
+      return (group * writers + partition) * 20 + offset;
+    });
+}

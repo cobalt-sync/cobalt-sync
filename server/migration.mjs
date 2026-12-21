@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { sha256Hex } from "../shared/crypto.mjs";
 import { validId, id } from "../shared/wire.mjs";
-import { publicMember } from "../shared/pairing.mjs";
+import { publicMember, recoveryHash } from "../shared/pairing.mjs";
 import {
   check,
   commitment,
@@ -85,6 +85,14 @@ function describe(db, owner, token, rehearsal = false) {
   };
   migrationRoster(plan);
   return plan;
+}
+export function handoffLocked(dir) {
+  const db = open(join(dir, "events.sqlite"), true);
+  try {
+    return !!locked(db);
+  } finally {
+    db.close();
+  }
 }
 function locked(db) {
   return db
@@ -211,11 +219,17 @@ export function copyForRehearsal(dir, plan, proofs) {
   return copy;
 }
 
-export function checkRehearsal(dir, plan) {
+export function checkRehearsal(dir, plan, { allowNewEdits = false } = {}) {
   check(plan.rehearsal === true, "Expected a rehearsal plan");
   const current = planMigration(dir, plan.owner);
   check(
-    planId({ ...current, token: plan.token, rehearsal: true }) === planId(plan),
+    current.head >= plan.head &&
+      planId({
+        ...current,
+        head: allowNewEdits ? plan.head : current.head,
+        token: plan.token,
+        rehearsal: true,
+      }) === planId(plan),
     "Beta changed during rehearsal",
   );
 }
@@ -279,6 +293,40 @@ function prepare(dir, plan, proofs) {
     beta.close();
   }
   return resumeMigration(dir);
+}
+
+// Copy the frozen beta archive including the writer fence, then take one
+// consistent point-in-time snapshot of the active writer. The caller must
+// independently verify the copy before declaring it ready for restoration.
+export function copyPairedArchive(dir, destination) {
+  const beta = open(join(dir, "events.sqlite"), true);
+  try {
+    check(locked(beta), "Expected a frozen beta archive");
+    const row = beta.prepare("SELECT * FROM cobalt_migration").get();
+    const plan = JSON.parse(row.plan);
+    const source = verifySource(plan, decode(row.proofs));
+    check(!plan.rehearsal && plan.token === row.token, "Wrong activation");
+    const current = open(
+      join(location(dir, plan.token), "current.sqlite"),
+      true,
+    );
+    try {
+      const active = () =>
+        current
+          .prepare("SELECT phase FROM handoff WHERE singleton=1 AND token=?")
+          .get(plan.token)?.phase === "active";
+      check(active(), "Expected the active snapshot writer");
+      backup(dir, destination, beta, plan, source);
+      const folder = location(destination, plan.token);
+      mkdirSync(folder, { mode: 0o700 });
+      current.prepare("VACUUM INTO ?").run(join(folder, "current.sqlite"));
+      check(active() && locked(beta), "Writer changed during backup");
+    } finally {
+      current.close();
+    }
+  } finally {
+    beta.close();
+  }
 }
 
 export function resumeMigration(dir) {
@@ -382,7 +430,7 @@ export function resumeMigration(dir) {
       get phase() {
         return gate.get().phase;
       },
-      activate(ready) {
+      activate(ready, { paired = false } = {}) {
         check(!plan.rehearsal, "Cannot activate a rehearsal");
         tx(control, () => {
           const { snapshot, profiles, seal } = sealed();
@@ -419,10 +467,30 @@ export function resumeMigration(dir) {
             "Beta write fence missing",
           );
           for (let i = 1; i <= snapshot.sequence; i++) batch(i);
+          if (paired)
+            control
+              .prepare("INSERT INTO signed_head VALUES(1,?,?,?)")
+              .run(plan.token, commitment(snapshot), Buffer.alloc(0));
           control
             .prepare("UPDATE handoff SET phase='active',ready=?")
             .run(encode(ready));
         });
+      },
+      checkRecovery(auth) {
+        check(
+          gate.get().phase === "active" && isHash(auth),
+          "Invalid recovery request",
+        );
+        const meta = (key) =>
+          JSON.parse(
+            beta
+              .prepare("SELECT data FROM records WHERE kind='meta' AND id=?")
+              .get(key)?.data ?? "null",
+          );
+        const stored = plan.epoch
+          ? meta("epochs").chain.at(-1).recovery
+          : meta("recovery").hash;
+        check(stored === recoveryHash(auth), "Invalid recovery credential");
       },
       openActive() {
         certificate();
@@ -433,6 +501,10 @@ export function resumeMigration(dir) {
       prepareReturn(frames, approvals) {
         tx(control, () => {
           const { root } = certificate();
+          check(
+            !control.prepare("SELECT 1 FROM paired_members LIMIT 1").get(),
+            "Reconcile recovery devices before rollback",
+          );
           const target = returnTarget(
             plan,
             root,

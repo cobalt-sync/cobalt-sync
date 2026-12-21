@@ -22,83 +22,100 @@ if (!settings.databaseUrl) {
   if (disk.level !== "ok") console.warn("Warning:", disk.reason);
 }
 
-const storage = await openStorage({
-  dir: settings.data,
-  blobs: settings.blobs,
-  databaseUrl: settings.databaseUrl,
-  blobUrl: settings.blobUrl,
-  s3: settings.s3,
-});
-if (storage.health.removed)
-  console.warn(
-    "Removed",
-    storage.health.removed,
-    "unfinished file(s) from an earlier crash",
-  );
-if (storage.health.missing)
-  console.error(
-    storage.health.missing,
-    "stored file piece(s) are missing. Restore the blobs folder from backup.",
-  );
-const stopBackups = storage.backup
-  ? scheduleBackups(storage, {
+if (settings.transition) {
+  const { startTransitionServer } = await import("./transition-host.mjs");
+  const server = await startTransitionServer({
+    ...settings,
+    dir: settings.data,
+    backups: {
       dir: settings.backups,
       hours: settings.backupHours,
       keep: settings.backupKeep,
-    })
-  : () => {};
-if (!storage.backup)
-  console.log("Built-in backups are off: back up PostgreSQL with pg_dump.");
-const server = await startSyncServer({
-  roster: settings.roster && loadRoster(settings.roster),
-  storage,
-  rehearsal: settings.rehearsal,
-  port: settings.port,
-  host: settings.host,
-  publicUrl: settings.publicUrl,
-  trustProxy: settings.trustProxy,
-  tailscaleSetup: settings.tailscaleSetup,
-});
-console.log(`${productName} server listening on port`, server.port);
-
-// Until someone claims this server, keep a fresh setup code in the log.
-async function announce() {
-  const vault = server.vault;
-  if (vault.fixed || vault.claimed) return clearInterval(renew);
-  if (settings.tailscaleSetup) {
-    clearInterval(renew);
-    console.log(
-      "Open",
-      settings.publicUrl,
-      "with the configured Tailscale account to finish setup.",
-    );
-    return;
-  }
-  if (!settings.setupLog) {
-    console.log(
-      `Not set up yet. Run: docker exec ${commandName} ${commandName} setup`,
-    );
-    return;
-  }
-  const { code, expires } = await vault.newSetupCode();
-  console.log(
-    setupMessage({
-      code,
-      expires,
-      publicUrl: settings.publicUrl,
-      port: settings.port,
-    }),
-  );
-}
-const renew = setInterval(
-  () => announce().catch(() => {}),
-  setupMinutes * 60_000,
-);
-renew.unref();
-await announce();
-for (const sig of ["SIGINT", "SIGTERM"])
-  process.once(sig, async () => {
-    stopBackups();
-    await server.close();
-    await storage.close();
+    },
   });
+  console.log(productName, "listening on port", server.port);
+  for (const sig of ["SIGINT", "SIGTERM"])
+    process.once(sig, () => server.close());
+} else await startBeta();
+async function startBeta() {
+  const storage = await openStorage({
+    dir: settings.data,
+    blobs: settings.blobs,
+    databaseUrl: settings.databaseUrl,
+    blobUrl: settings.blobUrl,
+    s3: settings.s3,
+  });
+  if (storage.health.removed)
+    console.warn(
+      "Removed",
+      storage.health.removed,
+      "unfinished file(s) from an earlier crash",
+    );
+  if (storage.health.missing)
+    console.error(
+      storage.health.missing,
+      "stored file piece(s) are missing. Restore the blobs folder from backup.",
+    );
+  const stopBackups = storage.backup
+    ? scheduleBackups(storage, {
+        dir: settings.backups,
+        hours: settings.backupHours,
+        keep: settings.backupKeep,
+      })
+    : () => {};
+  if (!storage.backup)
+    console.log("Built-in backups are off: back up PostgreSQL with pg_dump.");
+  const server = await startSyncServer({
+    roster: settings.roster && loadRoster(settings.roster),
+    storage,
+    rehearsal: settings.rehearsal,
+    port: settings.port,
+    host: settings.host,
+    publicUrl: settings.publicUrl,
+    trustProxy: settings.trustProxy,
+    tailscaleSetup: settings.tailscaleSetup,
+  });
+  console.log(`${productName} server listening on port`, server.port);
+
+  // Until someone claims this server, keep a fresh setup code in the log.
+  async function announce() {
+    const vault = server.vault;
+    if (vault.fixed || vault.claimed) return clearInterval(renew);
+    if (settings.tailscaleSetup) {
+      clearInterval(renew);
+      console.log(
+        "Open",
+        settings.publicUrl,
+        "with the configured Tailscale account to finish setup.",
+      );
+      return;
+    }
+    if (!settings.setupLog) {
+      console.log(
+        `Not set up yet. Run: docker exec ${commandName} ${commandName} setup`,
+      );
+      return;
+    }
+    const { code, expires } = await vault.newSetupCode();
+    console.log(
+      setupMessage({
+        code,
+        expires,
+        publicUrl: settings.publicUrl,
+        port: settings.port,
+      }),
+    );
+  }
+  const renew = setInterval(
+    () => announce().catch(() => {}),
+    setupMinutes * 60_000,
+  );
+  renew.unref();
+  await announce();
+  for (const sig of ["SIGINT", "SIGTERM"])
+    process.once(sig, async () => {
+      stopBackups();
+      await server.close();
+      await storage.close();
+    });
+}

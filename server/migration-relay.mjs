@@ -1,5 +1,6 @@
-// The loopback lab operator may test activation. The beta HTTP listener only
-// gets the isolated, copy-only rehearsal handler. No choice comes from a client.
+// Explicit host configuration selects the route. A copy-only session cannot
+// be upgraded into a writer by any request from the client.
+import { checkReceipt } from "./check-rehearsal.mjs";
 import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,8 +30,13 @@ import { encodeWrite, decodeWrite } from "../shared/current-socket.mjs";
 
 const encode = (bytes) => Buffer.from(bytes).toString("base64");
 const decode = (text) => Buffer.from(text, "base64");
-export async function migrationRelay(dir, owner, { activate = false } = {}) {
-  return operator(dir, owner, activate, false);
+export async function migrationRelay(
+  dir,
+  owner,
+  { activate = false, paired = false } = {},
+) {
+  check(!paired || activate === true);
+  return operator(dir, owner, activate, false, paired);
 }
 export async function rehearsalHandler(dir, owner) {
   // An interruption on a phone must not require a server restart. Never
@@ -75,7 +81,23 @@ export async function rehearsalHandler(dir, owner) {
   };
 }
 
-async function operator(dir, owner, activate, shadow) {
+// A new, separate session. The prior rehearsal only gates access, and
+// fresh approvals and votes from every active device are still required.
+export async function transitionHandler(dir, owner, token, onActivated) {
+  checkReceipt(dir, owner, token, { allowNewEdits: true });
+  return operator(dir, owner, true, false, true, token, onActivated);
+}
+
+async function operator(
+  dir,
+  owner,
+  activate,
+  shadow,
+  paired = false,
+  receipt,
+  onActivated,
+) {
+  const attached = shadow || !!receipt;
   check(!shadow || !activate);
   let plan = planMigration(dir, owner);
   if (shadow) plan.rehearsal = true;
@@ -87,7 +109,7 @@ async function operator(dir, owner, activate, shadow) {
   let state = "waiting",
     migration;
   const server = new WebSocketServer({
-    ...(shadow
+    ...(attached
       ? { noServer: true }
       : { host: "127.0.0.1", port: 0, path: "/migration" }),
     maxPayload: maxUpload + 65536,
@@ -113,7 +135,7 @@ async function operator(dir, owner, activate, shadow) {
     timer = setTimeout(abort, 10 * 60 * 1000);
     timer.unref();
   }
-  if (!shadow) startTimer();
+  if (!attached) startTimer();
   function startCopy() {
     state = "copying";
     worker = new Worker(new URL("./rehearsal-worker.mjs", import.meta.url), {
@@ -144,8 +166,9 @@ async function operator(dir, owner, activate, shadow) {
     if (shadow) checkRehearsal(dir, plan);
     const votes = [...ready.values()];
     if (activate === true) {
-      migration.activate(votes);
+      migration.activate(votes, { paired });
       state = "active";
+      onActivated?.();
     } else {
       const { snapshot, profiles, seal } = migration.transfer.download();
       const source = verifySource(plan, [...approvals.values()]);
@@ -193,6 +216,12 @@ async function operator(dir, owner, activate, shadow) {
             JSON.stringify(auth.data) === JSON.stringify([nonce]) &&
             !peers.has(auth.device),
         );
+        if (receipt && !timer) {
+          checkReceipt(dir, owner, receipt, { allowNewEdits: true });
+          plan.head = planMigration(dir, owner).head;
+          checkRehearsal(dir, { ...plan, rehearsal: true });
+          startTimer();
+        }
         if (shadow && !timer) {
           // The relay may have been enabled long before the first device
           // connected. Refresh the feed position, keeping the pinned roster.
@@ -215,7 +244,7 @@ async function operator(dir, owner, activate, shadow) {
       switch (msg.op) {
         case "plan":
           check(state === "waiting");
-          return plan;
+          return paired ? { ...plan, paired: true, receipt } : plan;
         case "approve": {
           const proof = decode(msg.proof);
           check(
@@ -299,10 +328,10 @@ async function operator(dir, owner, activate, shadow) {
     });
     socket.send(JSON.stringify({ nonce }));
   });
-  if (!shadow) await once(server, "listening");
+  if (!attached) await once(server, "listening");
   return {
-    port: shadow ? undefined : server.address().port,
-    upgrade: shadow
+    port: attached ? undefined : server.address().port,
+    upgrade: attached
       ? (req, socket, head) => {
           if (state !== "waiting" || server.clients.size >= 64)
             return socket.destroy();
@@ -312,7 +341,7 @@ async function operator(dir, owner, activate, shadow) {
         }
       : undefined,
     changed: () => {
-      if (shadow && timer) abort();
+      if ((receipt || shadow) && timer) abort();
     },
     get phase() {
       return state;

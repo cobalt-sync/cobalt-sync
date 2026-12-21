@@ -37,7 +37,8 @@ import { installHistoryPane } from "./timeline";
 import { VaultSync } from "../shared/vault.mjs";
 import { supported } from "../shared/files.mjs";
 import { seedRoom } from "../test/seed-room";
-import { preflight } from "../shared/preflight.mjs";
+import { checkProviders } from "./boot";
+import { installRecovered, resumePaired, SnapshotSettings } from "./paired";
 import { isComparison } from "../shared/upgrade-presence.mjs";
 import { UpgradePreview } from "./upgrade";
 
@@ -160,7 +161,15 @@ export default class CobaltSync extends Plugin {
   setUp = false;
   private setupStatus?: HTMLElement;
 
+  private paired?: Awaited<ReturnType<typeof resumePaired>>;
   async onload() {
+    if (__UPGRADE_PREVIEW__) {
+      this.paired = await resumePaired(this);
+      if (this.paired) {
+        this.addSettingTab(new SnapshotSettings(this, () => this.paired));
+        return;
+      }
+    }
     this.tab = new Preferences(this);
     this.addSettingTab(this.tab);
     // QR codes and links open obsidian://cobalt-sync?server=…&setup|invite=…
@@ -252,6 +261,17 @@ export default class CobaltSync extends Plugin {
   }
   private async finishConnect(config: Joined, first = false) {
     if (this.setUp) throw Error("This vault is already connected.");
+    if (__UPGRADE_PREVIEW__ && config.recovered) {
+      this.paired = await installRecovered(this, config);
+      this.setUp = true;
+      this.setupStatus?.remove();
+      this.tab?.hide();
+      this.settingsWindow?.close();
+      new Notice(
+        "Restoring the snapshot. Reopen the vault to refresh settings.",
+      );
+      return;
+    }
     saveDevice(this, config);
     const booted = await boot(this);
     if (typeof booted === "string") throw Error(booted);
@@ -304,24 +324,7 @@ export default class CobaltSync extends Plugin {
     const { c, store, disk, root } = booted;
     this.c = c;
     this.store = store;
-    // The built-in Sync plugin can be enabled without a remote vault.
-    const check = async () => {
-      try {
-        const community: unknown = JSON.parse(
-          await this.app.vault.adapter.read(
-            this.app.vault.configDir + "/community-plugins.json",
-          ),
-        );
-        return preflight({
-          community,
-          root,
-          isolated: true,
-          coreEnabled: undefined,
-        }).reason;
-      } catch {
-        return "Could not verify enabled plugins";
-      }
-    };
+    const check = () => checkProviders(this, root);
     const conflict = await check();
     if (conflict) {
       this.blockedReason = conflict;
@@ -664,6 +667,7 @@ export default class CobaltSync extends Plugin {
     }
   }
   onunload() {
+    if (this.paired) return;
     this.loaded = false;
     this.upgrade?.stop();
     this.tab?.hide();
@@ -707,6 +711,7 @@ export default class CobaltSync extends Plugin {
     }
   }
   get label() {
+    if (this.paired) return this.paired.label;
     const ch = this.channel;
     if (ch.error || this.issue) return ch.error || this.issue;
     if (ch.rotating) return "Updating vault key";

@@ -86,3 +86,46 @@ export function commitment(snapshot) {
   );
   return hash(json([snapshot.sequence, snapshot.names, snapshot.rows]));
 }
+
+// A paired device already pinned a unanimous activation root. Each subsequent
+// writer signs the complete successor inventory and the publication that
+// produced it. The relay can store this proof without any device secrets.
+export function inspectHead(c, proof, token) {
+  const { device, data } = inspect(c, "paired-head", proof);
+  check(
+    validId(token) &&
+      Array.isArray(data) &&
+      data.length === 4 &&
+      data[0] === token &&
+      data.slice(1).every(isHash),
+    "Wrong snapshot generation",
+  );
+  const [, previous, request, root] = data;
+  return { device, previous, request, root };
+}
+
+export function verifyHead(c, proof, root) {
+  const { token, initial } = c.activation;
+  check(
+    validId(token) &&
+      isHash(initial) &&
+      isHash(root) &&
+      proof instanceof Uint8Array,
+  );
+  if (proof.length === 0) check(root === initial, "Missing signed inventory");
+  else
+    check(inspectHead(c, proof, token).root === root, "Unconfirmed inventory");
+}
+
+export function unanimous(roster, role, proofs, expected) {
+  const missing = new Set(Object.keys(roster.keys));
+  for (const proof of proofs) {
+    const { device, data } = inspect(roster, role, proof);
+    check(missing.delete(device), "Duplicate device approval");
+    check(
+      JSON.stringify(data) === JSON.stringify(expected),
+      "Devices disagree on the migration checkpoint",
+    );
+  }
+  check(!missing.size, "Waiting for every active device");
+}

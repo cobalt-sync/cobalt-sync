@@ -19,20 +19,20 @@ import { fixture } from "./bench/current-fixture.mjs";
 
 if (!existsSync("dist/main.js"))
   execFileSync(process.execPath, ["scripts/build.mjs"]);
-const baseline = process.env.COBALT_BETA_DIR || ".lab/beta-13";
-const candidate = process.env.COBALT_BRAT_BUILD || "dist";
+const baseline = process.env.COBALT_BETA_DIR || "dist";
 const beta = JSON.parse(readFileSync(join(baseline, "manifest.json")));
-const hasPreview = readFileSync(join(baseline, "main.js"), "utf8").includes(
-  "cobalt/upgrade/1/",
-);
-const preview = JSON.parse(readFileSync(join(candidate, "manifest.json")));
+const baselineCode = readFileSync(join(baseline, "main.js"), "utf8");
+const hasPreview = baselineCode.includes("cobalt/upgrade/1/");
+const preview = JSON.parse(readFileSync(".lab/upgrade-preview/manifest.json"));
 assert.equal(preview.id, beta.id);
-assert.equal(preview.version, "0.1.1-beta.14");
-assert.ok(
-  !readFileSync(join(baseline, "main.js"), "utf8").includes(
-    "migration-connect",
-  ),
-);
+assert.equal(preview.version, beta.version + ".preview.2");
+// Beta.14 may rehearse but cannot sign a writer change.
+if (beta.version === "0.1.1-beta.14") {
+  assert(baselineCode.includes("Run rehearsal"));
+  assert(baselineCode.includes("migration-connect"));
+} else assert(!baselineCode.includes("migration-connect"));
+for (const marker of ["migration-ready", "Approve switch", "/activate"])
+  assert(!baselineCode.includes(marker));
 const report = { beta: beta.version, preview: preview.version, checks: [] };
 const lab = setup(1);
 let server = await startSyncServer({ dir: lab.serverDir });
@@ -149,7 +149,7 @@ try {
     app.plugins.plugins["cobalt-sync"].store.checkpoint(),
   );
   assert.ok(!existsSync(head));
-  await replace(candidate);
+  await replace(".lab/upgrade-preview");
   const upgraded = await until(
     "Preview retains the pause setting and pending upload",
     (s) =>
@@ -176,7 +176,7 @@ try {
   assert.deepEqual(readFileSync(imagePath), image.bytes);
   const checkpoint = await check();
   const cached = readFileSync(head);
-  await replace(candidate, true);
+  await replace(".lab/upgrade-preview", true);
   const resumed = await until(
     "Phone layout reopens the same index and account",
     (s) => current(s) && s.preview?.startsWith("Index saved"),

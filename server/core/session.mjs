@@ -20,7 +20,7 @@ export class Session {
    * @param {object} o
    * @param {ReturnType<typeof import("./vault.mjs").openVault> extends Promise<infer V> ? V : never} o.vault
    * @param {object} o.storage
-   * @param {{ broadcast(message: object, except?: Session): void, damaged(): void, rehearsal?: () => boolean }} o.hub
+   * @param {{ broadcast(message: object, except?: Session): void, damaged(): void, rehearsal?: () => boolean, transition?: () => string | undefined }} o.hub
    * @param {(text: string) => void} o.send
    * @param {(code: number) => void} o.close
    */
@@ -86,6 +86,9 @@ export class Session {
       this.send({
         ...vault.membership(),
         ...(this.hub.rehearsal?.() ? { rehearsal: true } : {}),
+        ...(this.hub.transition?.()
+          ? { transition: this.hub.transition() }
+          : {}),
       });
     this.send({ type: "head", seq: await this.storage.head() });
     await vault.seen(device);

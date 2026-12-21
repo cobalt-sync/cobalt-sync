@@ -84,6 +84,7 @@ type Incoming =
   | {
       type: "members";
       rehearsal?: boolean;
+      transition?: string;
       members: Member[];
       request?: string;
       rotations?: unknown[];
@@ -185,6 +186,7 @@ export class Channel {
     return this.filenames.size;
   }
   rehearsal = false;
+  transition?: string;
   get confirmedFeed() {
     if (
       !this.current ||
@@ -454,6 +456,7 @@ export class Channel {
             Object.assign(this.c, next);
           }
           this.rehearsal = m.rehearsal === true;
+          this.transition = validId(m.transition) ? m.transition : undefined;
           this.hooks.members(m.members, m.request);
           if (
             m.pending &&

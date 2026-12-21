@@ -1,0 +1,1084 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { clients } from "../scripts/fixtures.mjs";
+import { attestAuthor, prepareBatch } from "../shared/current-client.mjs";
+import { currentReplica } from "../shared/current-replica.mjs";
+import { hash } from "../shared/current-wire.mjs";
+import { id } from "../shared/wire.mjs";
+import {
+  connectCurrent,
+  encodeWrite,
+  decodeWrite,
+} from "../shared/current-socket.mjs";
+import { currentRelay } from "../server/current-relay.mjs";
+import { createLab } from "./current-lab.mjs";
+import { fixture } from "./bench/current-fixture.mjs";
+
+function lab(t, n = 20) {
+  const {
+    devices: [owner, phone, other],
+    roster,
+  } = clients(3);
+  const l = createLab(":memory:", owner, [phone], n);
+  t.after(() => l.db.close());
+  const files = new Map(),
+    records = new Map();
+  const store = {
+    has: (k) => records.has(k),
+    read: (k) => records.get(k),
+    async write(k, value) {
+      records.set(k, value);
+    },
+    async remove(k) {
+      records.delete(k);
+    },
+  };
+  const disk = {
+    scan: async () => [...files.keys()],
+    read: async (k) => files.get(k),
+    async replace(k, expected, bytes, before) {
+      assert.equal(files.has(k) ? hash(files.get(k)) : undefined, expected);
+      before();
+      files.set(k, Buffer.from(bytes));
+    },
+  };
+  const create = (options = {}) =>
+    currentReplica(l.config(), { store, disk, remote: l.remote, ...options });
+  const edit = (i, rev) =>
+    l.write([{ slot: l.slots[i], value: fixture(i, rev) }]);
+  return {
+    ...l,
+    owner,
+    other,
+    files,
+    records,
+    store,
+    disk,
+    create,
+    edit,
+    roster,
+  };
+}
+const name = (i) => fixture(i, 0).path;
+test("restart authenticates unchanged disk files and fetches just the changed version", async (t) => {
+  const l = lab(t);
+  const first = await (await l.create()).sync();
+  assert.equal(first.writes, 20);
+  assert.equal(l.stats.bodies, 20);
+  l.edit(18, 7);
+  const next = await (await l.create()).sync();
+  assert.equal(next.writes, 1);
+  assert.equal(l.stats.bodies, 21);
+  assert.ok(l.files.get(name(18)).equals(fixture(18, 7).bytes));
+  assert.equal((await (await l.create()).sync()).writes, 0);
+  assert.equal(l.stats.bodies, 21);
+  assert.equal(l.db.stats().holds, 0);
+  const raw = l.store.read("projection.json");
+  assert.ok(!raw.includes(name(0)));
+  const journal = JSON.parse(raw);
+  journal.box = (journal.box[0] === "a" ? "b" : "a") + journal.box.slice(1);
+  await l.store.write("projection.json", JSON.stringify(journal));
+  await assert.rejects(l.create());
+});
+test("lost write acknowledgement survives restart and a newer local edit", async (t) => {
+  const l = lab(t, 1);
+  let first;
+  const replica = await l.create({
+    remote: {
+      ...l.remote,
+      publish(write) {
+        first = encodeWrite(write);
+        l.remote.publish(write);
+        throw Error("Lost reply");
+      },
+    },
+  });
+  await replica.sync();
+  l.files.set(name(0), Buffer.from("First edit"));
+  await assert.rejects(replica.sync(), /Lost reply/);
+  assert.equal(l.view.sequence, 2);
+  assert.equal(l.view.files.get(l.slots[0]).text, "First edit");
+  l.files.set(name(0), Buffer.from("Second edit"));
+  const sent = [];
+  const reopened = await l.create({
+    remote: {
+      ...l.remote,
+      publish(write) {
+        sent.push(encodeWrite(write));
+        return l.remote.publish(write);
+      },
+    },
+  });
+  await reopened.sync();
+  assert.deepEqual(sent[0], first);
+  assert.equal(l.view.sequence, 3);
+  assert.equal(l.view.files.get(l.slots[0]).text, "Second edit");
+  assert.equal(l.db.history(l.slots[0]).length, 3);
+});
+test("a competing save, disappearing file and untracked preexisting note stay on their own devices", async (t) => {
+  const l = lab(t, 3);
+  const replica = await l.create();
+  l.files.set("Local.md", Buffer.from("private draft"));
+  assert.deepEqual((await replica.sync()).review, ["Local.md"]);
+  l.files.set(name(0), Buffer.from("unsent"));
+  l.files.delete(name(1));
+  l.edit(0, 9);
+  const reopened = await l.create();
+  const { review } = await reopened.sync();
+  assert.deepEqual(new Set(review), new Set([name(0), name(1), "Local.md"]));
+  assert.equal(l.view.files.size, 3);
+  assert.equal(l.view.files.get(l.slots[0]).text, fixture(0, 9).text);
+  assert.equal(l.files.get(name(0)).toString(), "unsent");
+  assert.ok(!l.files.has(name(1)));
+  assert.equal((await reopened.sync(new Set())).review.length, 3);
+});
+test("a changed editor at the final write boundary blocks replacement", async (t) => {
+  const l = lab(t, 1);
+  await (await l.create()).sync();
+  l.edit(0, 2);
+  let calls = 0;
+  const replica = await l.create({
+    guard() {
+      if (++calls === 2) throw Error("Draft opened");
+    },
+  });
+  await assert.rejects(replica.sync(), /Draft opened/);
+  assert.equal(l.files.get(name(0)).toString(), fixture(0, 0).text);
+  assert.equal((await replica.sync()).writes, 1);
+  assert.equal(l.files.get(name(0)).toString(), fixture(0, 2).text);
+});
+test("a partial bulk install drains all writes before retrying", async (t) => {
+  const l = lab(t, 16);
+  const replace = l.disk.replace;
+  let active = 0,
+    peak = 0,
+    index = 0;
+  l.disk.replace = async (...args) => {
+    peak = Math.max(peak, ++active);
+    try {
+      await Promise.resolve();
+      if (++index === 2) throw Error("Disk full");
+      await delay(5);
+      await replace(...args);
+    } finally {
+      active--;
+    }
+  };
+  const replica = await l.create();
+  await assert.rejects(replica.sync(), /Disk full/);
+  assert.equal(peak, 8);
+  assert.equal(active, 0);
+  assert.equal(l.records.size, 0);
+  const next = await replica.sync();
+  assert.equal(next.writes, 9);
+  assert.equal(l.files.size, 16);
+  assert.equal(l.stats.bodies, 16);
+});
+test("a persist failure prevents publication and a stalled download releases its lease", async (t) => {
+  const l = lab(t, 1);
+  await (await l.create()).sync();
+  l.files.set(name(0), Buffer.from("waiting"));
+  const replica = await l.create({
+    store: {
+      ...l.store,
+      write() {
+        throw Error("Full");
+      },
+    },
+  });
+  await assert.rejects(replica.sync(), /Full/);
+  assert.equal(l.view.sequence, 1);
+  l.edit(0, 10);
+  await assert.rejects(
+    (
+      await l.create({
+        remote: {
+          ...l.remote,
+          read() {
+            throw Error("Disconnected");
+          },
+        },
+      })
+    ).sync(),
+    /Disconnected/,
+  );
+  assert.equal(l.db.stats().holds, 0);
+  assert.equal(l.files.get(name(0)).toString(), "waiting");
+});
+test("a signed rollback is rejected after a restart, before any page or disk operation", async (t) => {
+  const l = lab(t, 1);
+  const first = await (await l.create()).sync();
+  assert.equal(first.sequence, 1);
+  const rollback = await l.create({
+    remote: {
+      snapshot: (challenge) => ({
+        snapshot: { sequence: 0, names: 0, rows: [] },
+        proof: attestAuthor(
+          l.owner,
+          { sequence: 0, names: 0, files: new Map() },
+          challenge,
+        ),
+      }),
+      release: () => {},
+      read: () => assert.fail("stale download"),
+    },
+  });
+  await assert.rejects(rollback.sync(), /rollback/);
+});
+test("the actual socket rejects a foreign credential and supports a binary multi-file transaction", async (t) => {
+  const l = lab(t, 2);
+  const server = await currentRelay(l.roster, l.remote);
+  const connect = (c) =>
+    connectCurrent(
+      { ...c, port: server.port },
+      () => {},
+      () => {},
+    );
+  let link;
+  try {
+    await assert.rejects(connect(clients(1).devices[0]), /closed/);
+    link = await connect(l.config());
+    const replica = await l.create({ remote: link });
+    await replica.sync();
+    l.files.set("New.md", Buffer.from("test"));
+    l.files.set("New.png", Buffer.from([0, 255, 1]));
+    assert.equal((await replica.sync()).published, 2);
+    assert.equal(l.view.files.size, 4);
+    assert.equal(l.db.stats().holds, 0);
+    const bad = Buffer.from([0, 0, 0, 9, 1]);
+    assert.throws(() => decodeWrite(bad));
+  } finally {
+    link?.close();
+    await server.close();
+  }
+});
+
+test("priority restart reads one note and a compulsory audit finds offline changes", async (t) => {
+  const l = lab(t);
+  const first = await l.create({ subtle: null });
+  assert.equal((await first.start()).checking, false);
+  const original = l.store.read("projection.json");
+  const compared = [],
+    stableReads = [];
+  let scans = 0;
+  const remote = {
+    ...l.remote,
+    snapshot(challenge, root) {
+      const reply = l.remote.snapshot(challenge, root);
+      if (root) {
+        assert.equal(reply.unchanged, true);
+        assert.equal(reply.snapshot, undefined);
+      }
+      return reply;
+    },
+  };
+  const replica = await l.create({
+    remote,
+    disk: {
+      ...l.disk,
+      scan() {
+        scans++;
+        return l.disk.scan();
+      },
+      async matches(path, digest) {
+        compared.push(path);
+        const bytes = l.files.get(path);
+        return !!bytes && hash(bytes) === digest;
+      },
+      async read(path) {
+        stableReads.push(path);
+        return l.disk.read(path);
+      },
+    },
+  });
+  const photo = fixture(18, 1);
+  assert.equal(photo.bytes.length, l.files.get(photo.path).length);
+  l.files.set(photo.path, photo.bytes);
+  l.files.set("Offline.md", Buffer.from("new"));
+  l.files.delete(name(3));
+  const result = await replica.start(new Set([name(0)]));
+  assert.equal(result.checking, true);
+  assert.equal(result.published, 0);
+  assert.equal(scans, 0);
+  assert.deepEqual(compared, [name(0)]);
+  assert.deepEqual(stableReads, []);
+  assert.equal(l.store.read("projection.json"), original);
+  const done = await replica.audit();
+  assert.equal(done.checking, false);
+  assert.equal(scans, 1);
+  assert.equal(compared.length, 21);
+  assert.deepEqual(
+    new Set(stableReads),
+    new Set([name(3), photo.path, "Offline.md"]),
+  );
+  assert.deepEqual(done.review, [name(3)]);
+  assert.equal(done.published, 2);
+  assert.ok(l.view.files.get(l.slots[18]).bytes.equals(photo.bytes));
+  const again = await l.create({ subtle: null });
+  const held = await again.start();
+  assert.equal(held.checking, false);
+  assert.deepEqual(held.review, [name(3)]);
+});
+
+test("a fresh confirmation is required before inspecting any local files", async (t) => {
+  const l = lab(t, 3);
+  await (await l.create()).sync();
+  let previous;
+  const stopped = await l.create({
+    remote: {
+      ...l.remote,
+      snapshot(challenge, root) {
+        if (!previous) previous = l.remote.snapshot(challenge, root);
+        return previous;
+      },
+    },
+  });
+  assert.equal((await stopped.start()).checking, true);
+  l.disk.scan = l.disk.read = () => assert.fail("unexpected disk operation");
+  await assert.rejects(stopped.sync(), /Unexpected inventory/);
+  l.edit(1, 7);
+  const falseMatch = await l.create({
+    remote: {
+      snapshot: (challenge) => ({
+        unchanged: true,
+        proof: attestAuthor(l.owner, l.view, challenge),
+      }),
+    },
+  });
+  await assert.rejects(falseMatch.start(), /Unexpected inventory/);
+});
+
+test("remote changes take priority and hidden local conflicts survive a restart", async (t) => {
+  const l = lab(t);
+  await (await l.create()).sync();
+  l.edit(18, 12);
+  l.edit(2, 1);
+  l.files.set(name(2), Buffer.from("offline draft"));
+  const reads = [];
+  const r = await l.create({
+    disk: {
+      ...l.disk,
+      read: async (path) => {
+        reads.push(path);
+        return l.disk.read(path);
+      },
+    },
+  });
+  const first = await r.start(new Set([name(0)]));
+  assert.deepEqual(new Set(reads), new Set([name(0), name(2), name(18)]));
+  assert.equal(first.writes, 1);
+  assert.equal(l.stats.bodies, 22);
+  assert.deepEqual(first.review, [name(2)]);
+  assert.ok(l.files.get(name(18)).equals(fixture(18, 12).bytes));
+  assert.equal(l.files.get(name(2)).toString(), "offline draft");
+  assert.deepEqual((await r.sync()).review, [name(2)]);
+});
+
+test("a concurrent remote publication cannot be hidden by confirming a partial journal", async (t) => {
+  const l = lab(t, 2);
+  await (await l.create()).sync();
+  l.files.set(name(0), Buffer.from("local"));
+  const r = await l.create({
+    remote: {
+      ...l.remote,
+      publish(write) {
+        const seq = l.remote.publish(write);
+        l.edit(1, 77);
+        return seq;
+      },
+    },
+  });
+  const result = await r.start(new Set([name(0)]));
+  assert.equal(result.published, 1);
+  assert.equal(result.more, true);
+  const after = await l.create();
+  assert.equal((await after.start()).writes, 1);
+  assert.equal(l.files.get(name(1)).toString(), fixture(1, 77).text);
+  const original = l.store.read("projection.json");
+  await after.sync();
+  assert.equal(l.store.read("projection.json"), original);
+});
+
+test("a confirmed save needs no rescan and a later dirty edit is delivered", async (t) => {
+  const l = lab(t, 3);
+  const replica = await l.create();
+  await replica.sync();
+  l.disk.scan = () => assert.fail("unnecessary rescan");
+  const reads = [];
+  l.disk.read = async (path) => {
+    reads.push(path);
+    return l.files.get(path);
+  };
+  for (const value of ["first", "second"]) {
+    l.files.set(name(0), Buffer.from(value));
+    const saved = await replica.sync(new Set([name(0)]));
+    assert.equal(saved.more, false);
+    assert.equal(saved.published, 1);
+    assert.equal(l.view.files.get(l.slots[0]).text, value);
+  }
+  assert.deepEqual(reads, [name(0), name(0)]);
+});
+
+test("a live save and incoming edit interrupt the audit without skipping any path", async (t) => {
+  const l = lab(t, 32);
+  await (await l.create()).sync();
+  const seen = new Set();
+  let trigger, deliveredAt, writtenAt;
+  const r = await l.create({
+    remote: {
+      ...l.remote,
+      publish(write) {
+        deliveredAt = seen.size;
+        return l.remote.publish(write);
+      },
+    },
+    disk: {
+      ...l.disk,
+      async matches(path, digest) {
+        seen.add(path);
+        const same = hash(l.files.get(path)) === digest;
+        if (seen.size === 8) {
+          l.files.set(name(1), Buffer.from("typed during audit"));
+          trigger = new Set([name(1)]);
+        }
+        if (seen.size === 16) {
+          l.edit(2, 7);
+          trigger = new Set();
+        }
+        return same;
+      },
+      async replace(...args) {
+        writtenAt = seen.size;
+        return l.disk.replace(...args);
+      },
+    },
+  });
+  await r.start();
+  const checking = r.audit(() => {
+    const result = trigger;
+    trigger = undefined;
+    return result;
+  });
+  await assert.rejects(r.sync(), /already running/);
+  const result = await checking;
+  assert.equal(result.published, 1);
+  assert.equal(result.writes, 1);
+  assert.equal(deliveredAt, 8);
+  assert.equal(writtenAt, 16);
+  assert.equal(seen.size, 32);
+  assert.equal(l.view.files.get(l.slots[1]).text, "typed during audit");
+  assert.equal(l.files.get(name(2)).toString(), fixture(2, 7).text);
+  assert.equal((await (await l.create()).sync()).published, 0);
+});
+test("an audit rechecks a mismatch against the newest remote head and local bytes", async (t) => {
+  const l = lab(t, 10);
+  await (await l.create()).sync();
+  const r = await l.create();
+  await r.start();
+  l.files.set(name(1), Buffer.from("draft"));
+  l.files.set(name(0), Buffer.from("first"));
+  l.disk.scan = async () => {
+    l.files.set(name(0), Buffer.from("final"));
+    l.edit(1, 9);
+    return [...l.files.keys()];
+  };
+  const result = await r.audit();
+  assert.equal(result.published, 1);
+  assert.deepEqual(result.review, [name(1)]);
+  assert.equal(l.files.get(name(1)).toString(), "draft");
+  assert.equal(l.view.files.get(l.slots[1]).text, fixture(1, 9).text);
+  assert.equal(l.view.files.get(l.slots[0]).text, "final");
+});
+test("a failed audit drains all reads and a retry checks even unreported paths", async (t) => {
+  const l = lab(t, 16);
+  await (await l.create()).sync();
+  const r = await l.create();
+  await r.start();
+  let active = 0,
+    reads = 0;
+  l.disk.matches = async () => {
+    active++;
+    try {
+      if (++reads === 3) throw Error("file unavailable");
+      await delay(3);
+      return true;
+    } finally {
+      active--;
+    }
+  };
+  await assert.rejects(r.audit(), /file unavailable/);
+  assert.equal(active, 0);
+  assert.equal(reads, 8);
+  delete l.disk.matches;
+  l.files.set(name(9), Buffer.from("after interrupted check"));
+  assert.equal((await r.sync(new Set())).published, 1);
+});
+test("an interrupted upload survives a split journal restart without rewriting the baseline", async (t) => {
+  const l = lab(t, 270);
+  const client = await l.create({
+    remote: {
+      ...l.remote,
+      publish(write) {
+        l.remote.publish(write);
+        throw Error("no receipt");
+      },
+    },
+  });
+  await client.sync();
+  const base = l.records.get("projection-0.json");
+  assert.ok(base);
+  l.files.set(name(1), Buffer.from("queued note"));
+  await assert.rejects(client.sync(new Set([name(1)])), /no receipt/);
+  assert.equal(l.records.get("projection-0.json"), base);
+  assert.ok(l.records.get("projection.json").length < base.length / 4);
+  const restarted = await l.create();
+  await restarted.start();
+  assert.equal(l.db.history(l.slots[1]).length, 2);
+  assert.equal(l.view.files.get(l.slots[1]).text, "queued note");
+  assert.equal(l.records.get("projection-0.json"), base);
+});
+
+test("a one-file update reuses already verified publications across sessions", async (t) => {
+  const l = lab(t, 129);
+  const publish = (index, counter) =>
+    l.remote.publish(
+      prepareBatch(l.other, counter, l.view, [
+        { slot: l.slots[index], value: fixture(index, counter) },
+      ]),
+    );
+  for (let i = 0; i < 128; i++) publish(i, i + 1);
+  const initial = await l.create();
+  await initial.sync();
+  assert.equal(l.stats.objects - l.stats.bodies, 128);
+  const before = l.stats.objects;
+  l.edit(128, 5);
+  const again = await l.create();
+  assert.equal((await again.start()).writes, 1);
+  assert.equal(l.stats.objects - before, 1);
+  await again.audit();
+  publish(3, 129);
+  const read = l.remote.read;
+  l.remote.read = (items) => {
+    assert.equal(items.filter(([kind]) => kind === "batch").length, 1);
+    const page = read(items);
+    page[4] ^= 1;
+    return page;
+  };
+  await assert.rejects(again.sync(new Set()), /Damaged/);
+  assert.equal(l.files.get(name(3)).toString(), fixture(3, 4).text);
+  l.remote.read = read;
+  const mark = l.stats.objects;
+  assert.equal((await again.sync()).writes, 1);
+  assert.equal(l.stats.objects - mark, 2);
+  assert.equal(l.files.get(name(3)).toString(), fixture(3, 129).text);
+});
+
+test("a paged restart authenticates before any page read and falls back safely on new or edited paths", async (t) => {
+  const l = lab(t, 600);
+  await (await l.create()).sync();
+  const pages = [];
+  const store = {
+    ...l.store,
+    async fetch(key) {
+      pages.push(key);
+      return l.store.read(key);
+    },
+  };
+  const active = new Set([name(0)]);
+  const stale = await l.create({
+    store,
+    remote: {
+      snapshot: (_, root) => l.remote.snapshot(id(), root),
+    },
+  });
+  await assert.rejects(stale.start(active), /Unexpected inventory/);
+  assert.equal(pages.length, 0);
+  const r = await l.create({ store });
+  const result = await r.start(active);
+  assert.equal(result.files, 600);
+  assert.equal(result.checking, true);
+  assert.equal(pages.length, 1);
+  assert.equal(l.stats.bodies, 600);
+  l.files.set(name(0), Buffer.from("typed offline"));
+  l.files.set("New note.md", Buffer.from("new"));
+  const edited = await (
+    await l.create({ store })
+  ).start(new Set([name(0), "New note.md"]));
+  assert.equal(edited.published, 2);
+  assert.equal(l.view.files.get(l.slots[0]).text, "typed offline");
+  assert.equal(l.view.files.size, 601);
+  assert.equal((await (await l.create()).sync()).published, 0);
+  l.edit(42, 3);
+  assert.equal((await (await l.create({ store })).start(active)).writes, 1);
+  assert.equal(l.files.get(name(42)).toString(), fixture(42, 3).text);
+});
+
+test("index hints move edits ahead of the scan without hiding a same-size offline PNG replacement", async (t) => {
+  const l = lab(t, 40);
+  let changed = false;
+  l.disk.quickStat = (path) => ({
+    size: l.files.get(path)?.length,
+    mtime: changed && path === name(39) ? 2 : 1,
+  });
+  await (await l.create()).sync();
+  for (const i of [18, 39]) {
+    const png = fixture(i, 1).bytes;
+    assert.equal(l.files.get(name(i)).length, png.length);
+    l.files.set(name(i), png);
+  }
+  changed = true;
+  const seen = [];
+  const atPublish = [];
+  let yields = 0;
+  const replica = await l.create({
+    yieldWork: async () => {
+      yields++;
+    },
+    disk: {
+      ...l.disk,
+      async matches(path, digest) {
+        seen.push(path);
+        return hash(l.files.get(path)) === digest;
+      },
+    },
+    remote: {
+      ...l.remote,
+      publish(write) {
+        atPublish.push(seen.length);
+        return l.remote.publish(write);
+      },
+    },
+  });
+  await replica.start();
+  const result = await replica.audit();
+  assert.equal(result.published, 2);
+  assert.equal(seen[0], name(39));
+  assert.equal(new Set(seen).size, 40);
+  assert.deepEqual(atPublish, [1, 40]);
+  assert.ok(yields >= 6);
+  for (const i of [18, 39])
+    assert.ok(l.view.files.get(l.slots[i]).bytes.equals(fixture(i, 1).bytes));
+});
+
+function traceSweep(l) {
+  const reads = [];
+  const scans = [];
+  l.disk.matches = async (path, digest) => {
+    reads.push(path);
+    const bytes = l.files.get(path);
+    return !!bytes && hash(bytes) === digest;
+  };
+  const scan = l.disk.scan;
+  l.disk.scan = async (...args) => {
+    scans.push(reads.length);
+    return scan(...args);
+  };
+  return { reads, scans };
+}
+
+test("a rotating sweep resumes three times from encrypted checkpoints with no omissions or repeats", async (t) => {
+  const l = lab(t, 941);
+  await (await l.create()).sync();
+  const { reads, scans } = traceSweep(l);
+  for (const left of [641, 341, 41, 0]) {
+    const replica = await l.create();
+    assert.ok((await replica.start()).checking);
+    const result = await replica.sweep();
+    assert.equal(result.checking, left !== 0);
+    assert.equal(result.remaining ?? 0, left);
+    assert.equal(reads.length, 941 - left);
+    assert.equal(scans.length, left ? 0 : 1);
+    const text = l.store.read("projection.json");
+    assert.ok(!text.includes("sweep") && !text.includes("bits"));
+  }
+  assert.deepEqual(new Set(reads), new Set(l.files.keys()));
+  assert.equal(l.stats.bodies, 941);
+  const next = await l.create();
+  await next.start();
+  assert.equal((await next.sweep()).remaining, 641);
+  reads.length = 0;
+  assert.equal((await next.audit()).checking, false);
+  assert.equal(new Set(reads).size, 941);
+  const after = await l.create();
+  await after.start();
+  assert.equal((await after.sweep()).remaining, 641);
+});
+
+test("a failed checkpoint cannot advance durable coverage and a manual recovery verifies all files", async (t) => {
+  const l = lab(t, 640);
+  await (await l.create()).sync();
+  const { reads } = traceSweep(l);
+  let fail = false;
+  const r = await l.create({
+    store: {
+      ...l.store,
+      async write(k, v) {
+        if (fail) throw Error("disk full");
+        return l.store.write(k, v);
+      },
+    },
+  });
+  await r.start();
+  await r.sweep();
+  const saved = l.store.read("projection.json");
+  fail = true;
+  await assert.rejects(r.sweep(), /disk full/);
+  assert.equal(l.store.read("projection.json"), saved);
+  reads.splice(300);
+  const retry = await l.create();
+  await retry.start();
+  assert.equal((await retry.sweep()).remaining, 40);
+  assert.equal((await retry.sweep()).checking, false);
+  assert.equal(reads.length, 640);
+  assert.equal(new Set(reads).size, 640);
+});
+
+test("an interrupted sweep requeues local and remote versions while keeping unrelated coverage", async (t) => {
+  const l = lab(t, 680);
+  await (await l.create()).sync();
+  const { reads, scans } = traceSweep(l);
+  const r = await l.create();
+  await r.start();
+  await r.sweep();
+  const [local, incoming] = reads.filter((path) => path.endsWith(".md"));
+  const i = l.slots.findIndex((_, i) => name(i) === incoming);
+  l.files.set(local, Buffer.from("replaced"));
+  l.files.set("Added.md", Buffer.from("added"));
+  assert.equal((await r.sync(new Set([local, "Added.md"]))).published, 2);
+  l.edit(i, 7);
+  assert.equal((await r.sync(new Set())).writes, 1);
+  assert.equal(scans.length, 0);
+  const first = new Set(reads);
+  reads.length = 0;
+  const resumed = await l.create();
+  await resumed.start();
+  assert.equal((await resumed.sweep()).remaining, 83);
+  assert.equal((await resumed.sweep()).checking, false);
+  assert.equal(reads.length, 383);
+  assert.deepEqual(
+    new Set(reads.filter((p) => first.has(p))),
+    new Set([local, incoming]),
+  );
+  assert.ok(reads.includes("Added.md"));
+  assert.deepEqual(new Set([...first, ...reads]), new Set(l.files.keys()));
+});
+
+test("a hidden edit escalates across a crash, including earlier files with unchanged metadata", async (t) => {
+  const l = lab(t, 600);
+  await (await l.create()).sync();
+  const { reads } = traceSweep(l);
+  const r = await l.create();
+  await r.start();
+  await r.sweep();
+  const prior = new Set(reads);
+  const notes = Array.from(l.files.keys()).filter((p) => p.endsWith(".md"));
+  const early = notes.find((p) => prior.has(p)),
+    late = notes.find((p) => !prior.has(p));
+  for (const p of [early, late]) {
+    const bytes = Buffer.from(l.files.get(p));
+    bytes[0] = 65;
+    l.files.set(p, bytes);
+  }
+  const matches = l.disk.matches;
+  let count = 0;
+  l.disk.matches = (...args) => {
+    if (++count > 300) throw Error("power loss");
+    return matches(...args);
+  };
+  await assert.rejects(r.sweep(), /power loss/);
+  l.disk.matches = matches;
+  reads.length = 0;
+  const resumed = await l.create();
+  await resumed.start();
+  const done = await resumed.sweep();
+  assert.equal(done.checking, false);
+  assert.equal(done.published, 1);
+  assert.equal(new Set(reads).size, 600);
+  for (const p of [early, late]) {
+    const slot = l.view.files.slotFor(p);
+    assert.equal(l.view.files.get(slot).text, l.files.get(p).toString());
+  }
+});
+
+test("a resume checks changed hints and newly indexed names ahead of random work", async (t) => {
+  const l = lab(t, 650);
+  l.disk.quickStat = (path) => ({ size: l.files.get(path)?.length, mtime: 1 });
+  l.disk.indexedPaths = () => new Set(l.files.keys());
+  await (await l.create()).sync();
+  const { reads } = traceSweep(l);
+  const first = await l.create();
+  await first.start();
+  await first.sweep();
+  const visited = reads.find((p) => p.endsWith(".md"));
+  reads.length = 0;
+  l.files.set(visited, Buffer.from("different length"));
+  l.files.set("New offline.md", Buffer.from("created"));
+  let publishedAt;
+  const r = await l.create({
+    remote: {
+      ...l.remote,
+      publish(w) {
+        publishedAt = reads.length;
+        return l.remote.publish(w);
+      },
+    },
+  });
+  await r.start();
+  const partial = await r.sweep();
+  assert.equal(partial.published, 2);
+  assert.equal(partial.checking, true);
+  assert.equal(publishedAt, 1);
+  assert.equal(reads[0], visited);
+  assert.equal((await r.sweep()).checking, false);
+  assert.equal(
+    l.view.files.get(l.view.files.slotFor(visited)).text,
+    "different length",
+  );
+  assert.ok(l.view.files.slotFor("New offline.md"));
+});
+
+test("a live edit confirmed in the same read group does not cause a full sweep", async (t) => {
+  const l = lab(t, 680);
+  await (await l.create()).sync();
+  let edited,
+    dirty,
+    compared = 0,
+    publishedAt;
+  const r = await l.create({
+    disk: {
+      ...l.disk,
+      async matches(path, digest) {
+        compared++;
+        if (!edited && path.endsWith(".md")) {
+          edited = path;
+          l.files.set(path, Buffer.from("live edit"));
+          dirty = new Set([path]);
+        }
+        return hash(l.files.get(path)) === digest;
+      },
+    },
+    remote: {
+      ...l.remote,
+      publish(write) {
+        publishedAt = compared;
+        return l.remote.publish(write);
+      },
+    },
+  });
+  await r.start();
+  const stage = await r.sweep(() => {
+    const result = dirty;
+    dirty = undefined;
+    return result;
+  });
+  assert.equal(stage.published, 1);
+  assert.ok(stage.checking);
+  assert.equal(compared, 300);
+  assert.ok(publishedAt < 300);
+  const next = await r.sweep();
+  assert.equal(next.remaining, 81);
+  assert.equal((await r.sweep()).checking, false);
+  assert.equal(compared, 681);
+  assert.equal(
+    l.view.files.get(l.view.files.slotFor(edited)).text,
+    "live edit",
+  );
+});
+
+test("budgeted sweeps prioritize recent files and keep taking older files across restarts", async (t) => {
+  const l = lab(t, 32);
+  const recent = new Set(Array.from({ length: 24 }, (_, i) => name(i)));
+  const stamp = Date.now();
+  l.disk.quickStat = (path) => ({
+    size: l.files.get(path)?.length,
+    mtime: recent.has(path) ? stamp : 1,
+  });
+  await (await l.create()).sync();
+  const { reads, scans } = traceSweep(l);
+  // All files, including a large PNG, are larger than this tiny budget.
+  // A fresh process each time has to use the durable cursor to stay fair.
+  const sweepBudget = { recentMs: 86400000, maxBytes: 1 };
+  for (let i = 0; i < 32; i++) {
+    const r = await l.create({ sweepBudget });
+    await r.start();
+    const result = await r.sweep();
+    assert.equal(reads.length, i + 1);
+    assert.equal(recent.has(reads[i]), i % 4 !== 3);
+    assert.equal(result.remaining ?? 0, 31 - i);
+  }
+  assert.deepEqual(new Set(reads), new Set(l.files.keys()));
+  assert.deepEqual(scans, [32]);
+});
+
+test("an elapsed idle budget stops between read groups, and an explicit audit still checks every file", async (t) => {
+  const l = lab(t, 40);
+  await (await l.create()).sync();
+  const { reads, scans } = traceSweep(l);
+  const r = await l.create({
+    sweepBudget: { maxMs: 100, reserveMs: 25, now: () => reads.length * 10 },
+  });
+  await r.start();
+  assert.equal((await r.sweep()).remaining, 32);
+  assert.equal((await r.sweep()).remaining, 24);
+  assert.equal(new Set(reads).size, 16);
+  assert.equal((await r.audit()).checking, false);
+  assert.deepEqual(new Set(reads.slice(16)), new Set(l.files.keys()));
+  assert.deepEqual(scans, [56]);
+});
+
+test("byte-limited groups drain every file once and let stat discrepancies jump the queue", async (t) => {
+  const l = lab(t, 100);
+  l.disk.quickStat = (path) => ({ size: l.files.get(path)?.length, mtime: 1 });
+  await (await l.create()).sync();
+  const { reads, scans } = traceSweep(l);
+  l.files.set(name(3), Buffer.from("offline change"));
+  const maxBytes = 6000;
+  const r = await l.create({ sweepBudget: { maxBytes } });
+  await r.start();
+  let previous = 1;
+  for (let i = 0; i < 100; i++) {
+    const result = await r.sweep();
+    if (!i) {
+      assert.equal(reads[0], name(3));
+      assert.equal(result.published, 1);
+    }
+    const group = reads.slice(previous);
+    const bytes = group.reduce((n, p) => n + l.files.get(p).length, 0);
+    assert.ok(group.length === 1 || bytes <= maxBytes);
+    previous = reads.length;
+    if (!result.checking) break;
+  }
+  assert.equal(scans.length, 1);
+  assert.equal(new Set(reads).size, 100);
+  // The hinted replacement is a new installed version and gets its own turn.
+  assert.equal(reads.filter((p) => p !== name(3)).length, 99);
+});
+
+test("a 30 MiB edited attachment travels alone, retries exactly after restart and releases its encrypted pieces", async (t) => {
+  const l = lab(t, 1);
+  let sent;
+  const r = await l.create({
+    remote: {
+      ...l.remote,
+      publish(write) {
+        sent = hash(encodeWrite(write));
+        l.remote.publish(write);
+        throw Error("Reply lost");
+      },
+    },
+  });
+  await r.sync();
+  const body = Buffer.alloc(30 * 1024 * 1024, 77);
+  l.files.set("Media/large.pdf", body);
+  await assert.rejects(r.sync(), /Reply lost/);
+  const keys = [...l.records.keys()].filter((k) => k.startsWith("uploads/"));
+  assert(keys.length > 1);
+  assert(l.records.get("projection.json").length < 16384);
+  for (const k of keys) assert(l.records.get(k).length <= 2 * 1024 * 1024);
+  const chunk = l.records.get(keys[0]);
+  l.records.set(keys[0], (chunk[0] === "a" ? "b" : "a") + chunk.slice(1));
+  const lost = await l.create();
+  await assert.rejects(lost.sync(), /Damaged pending/);
+  l.records.set(keys[0], chunk);
+  const again = await l.create({
+    remote: {
+      ...l.remote,
+      publish(write) {
+        assert.equal(hash(encodeWrite(write)), sent);
+        return l.remote.publish(write);
+      },
+    },
+  });
+  const result = await again.sync();
+  assert.deepEqual(result.review, []);
+  assert.equal(l.view.sequence, 2);
+  assert(keys.every((k) => !l.records.has(k)));
+  assert.equal(
+    hash(
+      [...l.view.files.values()].find((f) => f.path === "Media/large.pdf")
+        .bytes,
+    ),
+    hash(body),
+  );
+  const changed = Buffer.from(body);
+  changed[500]++;
+  l.files.set("Media/large.pdf", changed);
+  l.files.set("Next.md", Buffer.from("next"));
+  const reader = await l.create();
+  const big = await reader.sync();
+  assert.equal(big.more, true);
+  assert.equal(big.published, 1);
+  assert.equal((await reader.sync()).published, 1);
+  assert.equal(l.view.sequence, 4);
+  assert.equal(
+    hash(
+      [...l.view.files.values()].find((f) => f.path === "Media/large.pdf")
+        .bytes,
+    ),
+    hash(changed),
+  );
+});
+
+test("confirmed moves and deletions keep their slot across offline restarts and never infer deletion from absence", async (t) => {
+  const l = lab(t, 3);
+  const create = () => l.create({ actions: true });
+  const client = await create();
+  await client.sync();
+  const moved = "Folder/moved.md";
+  const old = await client.capture(name(0));
+  l.files.set(moved, l.files.get(name(0)));
+  l.files.delete(name(0));
+  await client.record(old, moved);
+  assert(!l.store.read("actions.json").includes(moved));
+  const next = await create();
+  assert.equal((await next.sync()).published, 1);
+  assert.equal(l.view.files.get(l.slots[0]).path, moved);
+  const removed = await next.capture(moved);
+  l.files.delete(moved);
+  l.files.delete(name(1));
+  await next.record(removed, null);
+  const result = await (await create()).sync();
+  assert.equal(result.published, 1);
+  assert.deepEqual(result.review, [name(1)]);
+  assert(!l.view.files.has(l.slots[0]));
+  assert(l.view.files.has(l.slots[1]));
+  assert.deepEqual((await (await create()).sync()).review, [name(1)]);
+});
+test("incoming moves verify the copy before trashing the original and remote deletion preserves local edits", async (t) => {
+  const l = lab(t, 3);
+  const trash = new Map();
+  l.disk.trashVerified = async (path, expected, guard) => {
+    guard();
+    assert.equal(hash(l.files.get(path)), expected);
+    trash.set(path, l.files.get(path));
+    l.files.delete(path);
+  };
+  const r = await l.create({ actions: true });
+  await r.sync();
+  const path = "Moved.md";
+  l.write([
+    { slot: l.slots[0], value: { path, text: "updated and moved" } },
+    { slot: l.slots[1], value: null },
+    { slot: l.slots[2], value: null },
+  ]);
+  l.files.set(name(2), Buffer.from("offline draft"));
+  assert.deepEqual((await r.sync()).review, [name(2)]);
+  assert.equal(l.files.get(path).toString(), "updated and moved");
+  assert.equal(l.files.get(name(2)).toString(), "offline draft");
+  assert(trash.has(name(0)) && trash.has(name(1)) && !trash.has(name(2)));
+  assert.deepEqual((await r.sync()).review, [name(2)]);
+});
+test("a stale confirmation cannot remove a newer remote revision", async (t) => {
+  const l = lab(t, 1);
+  const r = await l.create({ actions: true });
+  await r.sync();
+  const row = await r.capture(name(0));
+  l.edit(0, 8);
+  l.files.delete(name(0));
+  await r.record(row, null);
+  const q = await r.sync();
+  assert.deepEqual(q.review, [name(0)]);
+  assert.equal(q.published, 0);
+  assert(l.view.files.has(l.slots[0]));
+});

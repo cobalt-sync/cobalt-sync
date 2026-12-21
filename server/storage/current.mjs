@@ -1,5 +1,6 @@
 // Isolated alpha SQLite storage. No filesystem, network or key access beyond
 // this database and the caller's fixed public roster. All times are server ms.
+import { memberShape, publicMember } from "../../shared/pairing.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { id, validId } from "../../shared/wire.mjs";
 import {
@@ -8,6 +9,7 @@ import {
   count,
   hash,
   inspect,
+  inspectHead,
   maxUpload,
   publication,
 } from "../../shared/current-wire.mjs";
@@ -38,6 +40,13 @@ CREATE TABLE IF NOT EXISTS receipts (
 );
 CREATE TABLE IF NOT EXISTS holds (token TEXT PRIMARY KEY, seq INTEGER, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS expiry ON holds(expires);
+CREATE TABLE IF NOT EXISTS paired_members (
+  device TEXT PRIMARY KEY, member TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS signed_head (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  token TEXT NOT NULL, root TEXT NOT NULL, proof BLOB NOT NULL
+);
 `;
 
 export function openCurrent(
@@ -112,7 +121,34 @@ export function openCurrent(
       throw error;
     }
   }
+  const enrolled = [];
+  if (gate && !importToken) {
+    try {
+      for (const row of db.prepare("SELECT * FROM paired_members").iterate()) {
+        const m = JSON.parse(row.member);
+        check(
+          m.device === row.device &&
+            !roster.keys[m.device] &&
+            memberShape(m) &&
+            !m.removed &&
+            m.role === "owner",
+          "Invalid recovery device",
+        );
+        roster.keys[m.device] = m.key;
+        enrolled.push(m);
+      }
+    } catch (e) {
+      db.close();
+      throw e;
+    }
+  }
   const state = db.prepare("SELECT * FROM alpha");
+  const signed = db.prepare(
+    "SELECT token,root,proof FROM signed_head WHERE singleton=1",
+  );
+  const updateSigned = db.prepare(
+    "UPDATE signed_head SET root=?,proof=? WHERE singleton=1",
+  );
   const inventory = db.prepare(
     "SELECT batch,slot,digest,author FROM current ORDER BY batch,slot",
   );
@@ -177,7 +213,19 @@ export function openCurrent(
           );
       }
       const last = prior.get(device);
+      const head = gate ? signed.get() : undefined;
+      check(
+        !!head === (write.head !== undefined),
+        "Unexpected snapshot publication mode",
+      );
+      const nextHead = head && inspectHead(roster, write.head, head.token);
+      if (nextHead)
+        check(
+          nextHead.device === device && nextHead.request === request,
+          "Wrong publication proof",
+        );
       if (last?.request === request) return last.seq;
+      if (nextHead && nextHead.previous !== head.root) return false;
       check((last?.counter ?? 0) + 1 === counter, "Counter reused or skipped");
       const meta = state.get();
       if (names !== null && names !== meta.names) return false;
@@ -198,6 +246,13 @@ export function openCurrent(
         }
       }
       tick.run(seq, Number(names !== null));
+      if (nextHead) {
+        check(
+          commitment(view()) === nextHead.root,
+          "Wrong successor inventory",
+        );
+        check(updateSigned.run(nextHead.root, write.head).changes === 1);
+      }
       receipt.run(device, counter, request, seq);
       return seq;
     });
@@ -225,6 +280,22 @@ export function openCurrent(
       },
       ttl === 0 ? "BEGIN" : "BEGIN IMMEDIATE",
     );
+  }
+  function pairedSnapshot(knownRoot, ttl) {
+    return transaction(() => {
+      const current = gate?.get(),
+        head = signed.get();
+      check(
+        current?.phase === "active" && head && current.token === head.token,
+        "No active signed snapshot",
+      );
+      const proof = Buffer.from(head.proof);
+      if (knownRoot === head.root) return { unchanged: true, proof };
+      const snapshot = view();
+      check(commitment(snapshot) === head.root, "Damaged signed inventory");
+      snapshot.lease = hold(snapshot.sequence, ttl);
+      return { snapshot, proof };
+    });
   }
 
   // Both active devices must approve this exact inventory and recovery
@@ -310,8 +381,34 @@ export function openCurrent(
 
   return {
     close: () => db.close(),
+    enrollments: () => enrolled.map((m) => ({ ...m })),
+    enroll(member) {
+      check(
+        gate &&
+          !importToken &&
+          memberShape(member) &&
+          !member.removed &&
+          member.role === "owner" &&
+          enrolled.length < 32 &&
+          !roster.keys[member.device] &&
+          !Object.values(roster.keys).includes(member.key),
+        "Invalid new owner",
+      );
+      const m = publicMember({ ...member, added: Date.now(), seen: undefined });
+      transaction(() => {
+        check(gate.get().phase === "active" && signed.get(), "Inactive writer");
+        db.prepare("INSERT INTO paired_members VALUES(?,?)").run(
+          m.device,
+          JSON.stringify(m),
+        );
+      });
+      roster.keys[m.device] = m.key;
+      enrolled.push(m);
+      return m;
+    },
     publish,
     snapshot,
+    pairedSnapshot,
     confirm,
     collect,
     holdHistory: (ttl) => transaction(() => hold(null, ttl)),

@@ -2,6 +2,7 @@
 // commitments, encrypted profiles and ordinary current-state publications.
 import { encrypt, decrypt, hkdf, randomBytes } from "./crypto.mjs";
 import { trustedAtEpoch } from "./pairing.mjs";
+import { readWriter, stageWriter } from "./paired-state.mjs";
 import { journal } from "./current-journal.mjs";
 import {
   applyPublication,
@@ -15,6 +16,7 @@ import {
   hash,
   json,
   maxChanges,
+  inspect,
   publication,
   stamp,
 } from "./current-wire.mjs";
@@ -28,10 +30,10 @@ import {
   planId,
   verifySeal,
   verifySource,
+  unanimous,
 } from "./migration-wire.mjs";
 
 function validate(device, plan) {
-  check(plan.rehearsal === true, "Expected a separate copy");
   const c = device.files.c;
   const roster = migrationRoster(plan);
   check(
@@ -214,7 +216,14 @@ async function readImport(device, plan, snapshot, remote) {
 
 // Seed the normal journal in a fresh directory for this attempt. The
 // existing vault files, beta state, credentials and pending drafts stay put.
-export async function verifySnapshot(device, plan, proofs, remote, store) {
+export async function verifySnapshot(
+  device,
+  plan,
+  proofs,
+  remote,
+  store,
+  { rehearsal = false } = {},
+) {
   const c = validate(device, plan),
     source = verifySource(plan, proofs);
   const { snapshot, profiles, seal } = await remote.download();
@@ -268,6 +277,51 @@ export async function verifySnapshot(device, plan, proofs, remote, store) {
   device.assertIdle();
   return {
     view,
-    proof: stamp(c, "migration-rehearsal", target),
+    proof: stamp(
+      c,
+      rehearsal ? "migration-rehearsal" : "migration-ready",
+      target,
+    ),
   };
+}
+
+// Before the first current sync a client verifies the complete certificate
+// against its own installation. Future writes use the normal replica journal.
+export async function confirmActivation(device, plan, proofs, remote, store) {
+  const c = validate(device, plan),
+    source = verifySource(plan, proofs);
+  const { root, profiles, seal, ready } = await remote.certificate();
+  const target = verifySeal(plan, source, root, profiles, seal);
+  unanimous(migrationRoster(plan), "migration-ready", ready, target);
+  const state = await journal(c, store).load();
+  check(
+    state.root === root &&
+      commitment(inventory({ ...state, files: new Map(state.rows) })) === root,
+    "Missing staged journal",
+  );
+  profileBytes(c, source, device.files, profiles);
+  device.assertIdle();
+  return { ...c, keys: migrationRoster(plan).keys };
+}
+
+export async function prepareWriter(c, routing, projection, plan, proof) {
+  check(
+    !plan.rehearsal &&
+      !readWriter(c, routing) &&
+      routing !== projection &&
+      plan.space === c.space &&
+      plan.epoch === (c.epoch ?? 0),
+    "Unexpected writer transition",
+  );
+  const roster = migrationRoster(plan);
+  const { device, data } = inspect(roster, "migration-ready", proof);
+  check(
+    device === c.device &&
+      Array.isArray(data) &&
+      data.length === 5 &&
+      data[0] === planId(plan) &&
+      plan.members.every((m) => c.keys[m.device] === m.key),
+    "Not this device's verified snapshot",
+  );
+  return stageWriter(c, routing, projection, plan, roster, data);
 }

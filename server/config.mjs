@@ -55,6 +55,9 @@ export function config(env = process.env) {
   if (blobUrl && !blobUrl.startsWith("s3://"))
     throw Error("BLOB_URL must start with s3://");
   const owner = env.COBALT_REHEARSAL_OWNER;
+  const token = env.COBALT_TRANSITION_RECEIPT;
+  if (token && (!owner || !/^[a-f0-9]{48}$/.test(token)))
+    throw Error("A transition requires an owner and a rehearsal receipt");
   if (
     owner &&
     (!/^[a-f0-9]{48}$/.test(owner) ||
@@ -76,7 +79,11 @@ export function config(env = process.env) {
   if (s3 && (!s3.accessKeyId || !s3.secretAccessKey))
     throw Error("BLOB_URL needs S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY");
   return {
-    ...(owner ? { rehearsal: { dir: data, owner } } : {}),
+    ...(token
+      ? { transition: { owner, token } }
+      : owner
+        ? { rehearsal: { dir: data, owner } }
+        : {}),
     databaseUrl,
     blobUrl,
     s3,

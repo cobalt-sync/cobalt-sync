@@ -1,3 +1,4 @@
+import { preflight } from "../shared/preflight.mjs";
 import { productId, productName } from "../shared/product.mjs";
 import { FileSystemAdapter, normalizePath, type Plugin } from "obsidian";
 import type { Config } from "./channel";
@@ -26,7 +27,7 @@ function secretId(plugin: Plugin) {
 }
 
 /** Read this vault's device keys, moving any older plaintext copy into SecretStorage. */
-function loadDevice(plugin: Plugin): string | null {
+export function loadDevice(plugin: Plugin): string | null {
   const secrets = plugin.app.secretStorage;
   const id = secretId(plugin);
   const saved = secrets.getSecret(id);
@@ -100,4 +101,22 @@ export async function boot(plugin: Plugin): Promise<Booted | string> {
     disk: new ObsidianDisk(plugin.app, plugin.app.vault.configDir),
     root: desktop ? adapter.getBasePath() : "",
   };
+}
+
+export async function checkProviders(plugin: Plugin, root: string) {
+  try {
+    const community: unknown = JSON.parse(
+      await plugin.app.vault.adapter.read(
+        plugin.app.vault.configDir + "/community-plugins.json",
+      ),
+    );
+    return preflight({
+      community,
+      root,
+      isolated: true,
+      coreEnabled: undefined,
+    }).reason;
+  } catch {
+    return "Could not verify enabled plugins";
+  }
 }
