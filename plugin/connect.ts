@@ -374,30 +374,242 @@ export class ConnectModal extends Modal {
 
 export type RecoveryChoice = { server: string; method: "kit" | "passkey" };
 
-/** Dashboard links identify the vault. Recovery material stays in the plugin. */
-export class RestoreModal extends Modal {
-  private closed = false;
-  private deadline?: number;
-  private expired = false;
-  private prompt?: AbortController;
-  private wraps: { credential: string; box: string }[] = [];
-  private server = "";
-  private source?: Link | Omit<ReturnType<typeof readRecoveryText>, "key">;
+/** Kit recovery is the only restore flow shipped by the snapshot plugin. */
+export class KitModal extends Modal {
+  protected closed = false;
+  protected prompt?: AbortController;
+  protected server = "";
+  protected source?: Link | Omit<ReturnType<typeof readRecoveryText>, "key">;
   constructor(
     app: App,
-    private done: (config: Joined) => Promise<void>,
-    private link?: RestoreLink,
-    private choice?: RecoveryChoice,
+    protected done: (config: Joined) => Promise<void>,
     private preflight?: () => Promise<void>,
   ) {
     super(app);
   }
-  async onOpen() {
+  onOpen(): void | Promise<void> {
+    this.styleModal();
+    this.file();
+  }
+  protected styleModal() {
     this.modalEl.addClass(
       "cobalt-sync-ui",
       "cobalt-sync-connect",
       "cobalt-sync-restore",
     );
+  }
+  protected post = (route: string, body: unknown) =>
+    http(this.server, route, body);
+  protected screen(title: string, description: string) {
+    this.titleEl.setText(title);
+    const el = this.contentEl;
+    el.empty();
+    if (this.server)
+      el.createDiv({ cls: "cs-unlock-origin", text: destination(this.server) });
+    el.createEl("p", { cls: "cs-unlock-lede", text: description });
+  }
+  protected button(
+    text: string,
+    fn: () => void,
+    secondary = false,
+    icon?: string,
+  ) {
+    const b = this.contentEl.createEl("button", {
+      text,
+      cls: secondary ? "cs-unlock-alt" : "mod-cta cs-unlock-next",
+    });
+    if (icon) {
+      const glyph = b.createSpan({ attr: { "aria-hidden": "true" } });
+      setIcon(glyph, icon);
+      b.prepend(glyph);
+    }
+    b.onclick = fn;
+    return b;
+  }
+  protected problem(text: string) {
+    this.contentEl.querySelector("[role=alert]")?.remove();
+    this.contentEl.createEl("p", {
+      cls: "cobalt-sync-connect-error",
+      attr: { role: "alert" },
+      text,
+    });
+  }
+  protected resetSource() {
+    this.source = undefined;
+    this.server = "";
+  }
+  protected file() {
+    this.resetSource();
+    this.screen(
+      "Restore your vault",
+      "Choose the text file you saved with your recovery key.",
+    );
+    this.picker();
+  }
+  protected picker() {
+    const picker = this.contentEl.createEl("input", {
+      attr: { type: "file", accept: ".txt,text/plain" },
+    });
+    picker.hidden = true;
+    this.button(
+      "Choose recovery kit",
+      () => picker.click(),
+      false,
+      "file-text",
+    );
+    this.button("Enter key instead", () => this.manual(), true);
+    picker.onchange = async () => {
+      const file = picker.files?.[0];
+      picker.value = "";
+      if (!file) return;
+      try {
+        if (file.size > 4096)
+          throw Error("Choose the original recovery text file.");
+        const parsed = readRecoveryText(await file.text());
+        if (!picker.isConnected || this.closed) return;
+        this.acceptKit(parsed);
+        if (!this.server) return this.manual(parsed.key);
+        this.ready(parsed.key);
+      } catch (e) {
+        this.problem((e as Error).message);
+      }
+    };
+  }
+  protected acceptKit(parsed: ReturnType<typeof readRecoveryText>) {
+    this.source = parsed;
+    this.server = parsed.server ?? "";
+  }
+  private field(name: string, type: string, placeholder: string) {
+    const input = this.contentEl.createEl("input", {
+      cls: "cs-unlock-input",
+      attr: {
+        type,
+        placeholder,
+        "aria-label": name,
+        autocomplete: "off",
+        autocapitalize: "off",
+      },
+    });
+    input.spellcheck = false;
+    return input;
+  }
+  private manual(key = "") {
+    this.resetSource();
+    this.screen(
+      "Enter recovery key",
+      "You’ll find it in your latest recovery kit.",
+    );
+
+    const address = this.server
+      ? null
+      : this.field("Server address", "url", "https://notes.example.com");
+    const input = this.field("Recovery key", "password", "Recovery key");
+    input.value = key;
+    const next = this.button("Continue", () => {
+      if (address) this.server = serverAddress(address.value);
+      if (!serverAllowed(this.server))
+        return this.problem("Check your server address.");
+      if (!parseRecoveryKey(input.value))
+        return this.problem("Check your recovery key and try again.");
+      this.ready(input.value);
+    });
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") next.click();
+    };
+    this.button("Choose a file instead", () => this.file(), true);
+    (address ?? input).focus();
+  }
+  protected ready(key: string) {
+    const files = vaultFiles(this.app);
+    this.screen(
+      "Start syncing?",
+      files
+        ? "This will also share the " +
+            count(files) +
+            " in this vault. Use an empty vault to keep existing files private."
+        : "Sync this vault and its existing files with the server above.",
+    );
+    this.button("Start syncing", () => void this.finish(key));
+    this.button("Cancel", () => this.close(), true);
+  }
+  protected async finish(key: string) {
+    if (this.closed) return;
+    this.screen("Connecting…", "Getting your notes ready.");
+    try {
+      await this.preflight?.();
+      if (this.closed) return;
+      const config = await recover({
+        server: this.server,
+        key,
+        name: "Owner",
+        label: deviceLabel(),
+        autoLabel: true,
+        source: this.source,
+        http: async (route: string, body: Record<string, unknown>) => {
+          if (route !== "/v1/recover" || !this.preflight)
+            return this.post(route, body);
+          const origin = new URL(this.server).origin;
+          if (
+            new URL(origin).protocol !== "https:" &&
+            new URL(origin).hostname !== "127.0.0.1"
+          )
+            throw Error("Use the HTTPS server address.");
+          const start = await this.post(route, { ...body, origin });
+          if (start.status !== 202 || this.closed) return start;
+          const pending = fields(fields(start.json).pending);
+          const url = verificationUrl(origin, pending.link);
+          this.titleEl.setText("Verify recovery");
+          this.prompt = new AbortController();
+          return confirmBrowser(
+            this.contentEl,
+            url,
+            this.prompt.signal,
+            async () => {
+              const result = await this.post(route, {
+                ...body,
+                origin,
+                wait: pending.wait,
+              });
+              return result.status === 202 ? undefined : result;
+            },
+          );
+        },
+      });
+      if (this.closed) return;
+      await this.done(config);
+      this.close();
+      new Notice("Connected.");
+    } catch (e) {
+      if (this.closed) return;
+      this.screen("Couldn’t connect", (e as Error).message);
+      this.button("Try again", () => void this.finish(key));
+      this.button("Use another kit", () => this.file(), true);
+    }
+  }
+  onClose() {
+    this.closed = true;
+    this.prompt?.abort();
+    this.contentEl.empty();
+  }
+}
+
+// Earlier dashboard links and local recovery passkeys belong only to the
+// historical desktop fixtures. Keeping them in this subclass lets the build
+// discard their code, including the previous device-request protocol.
+export class RestoreModal extends KitModal {
+  private deadline?: number;
+  private expired = false;
+  private wraps: { credential: string; box: string }[] = [];
+  constructor(
+    app: App,
+    done: (config: Joined) => Promise<void>,
+    private link?: RestoreLink,
+    private choice?: RecoveryChoice,
+  ) {
+    super(app, done);
+  }
+  async onOpen() {
+    this.styleModal();
     this.server = this.link?.server ?? this.choice?.server ?? "";
     this.source = this.link;
     if (!this.link)
@@ -535,42 +747,6 @@ export class RestoreModal extends Modal {
     this.screen("This code expired", "Create a new code on your dashboard.");
     this.button("Close", () => this.close());
   }
-  private post = (route: string, body: unknown) =>
-    http(this.server, route, body);
-  private screen(title: string, description: string) {
-    this.titleEl.setText(title);
-    const el = this.contentEl;
-    el.empty();
-    if (this.server)
-      el.createDiv({ cls: "cs-unlock-origin", text: destination(this.server) });
-    el.createEl("p", { cls: "cs-unlock-lede", text: description });
-  }
-  private button(
-    text: string,
-    fn: () => void,
-    secondary = false,
-    icon?: string,
-  ) {
-    const b = this.contentEl.createEl("button", {
-      text,
-      cls: secondary ? "cs-unlock-alt" : "mod-cta cs-unlock-next",
-    });
-    if (icon) {
-      const glyph = b.createSpan({ attr: { "aria-hidden": "true" } });
-      setIcon(glyph, icon);
-      b.prepend(glyph);
-    }
-    b.onclick = fn;
-    return b;
-  }
-  private problem(text: string) {
-    this.contentEl.querySelector("[role=alert]")?.remove();
-    this.contentEl.createEl("p", {
-      cls: "cobalt-sync-connect-error",
-      attr: { role: "alert" },
-      text,
-    });
-  }
   private passkey() {
     this.screen(
       "Add this device",
@@ -646,7 +822,7 @@ export class RestoreModal extends Modal {
         const record = wraps.find((r) => r.credential === credential);
         const key = unlockRoot(source, record, secret);
         this.source = link ?? source;
-        await this.ready(key);
+        this.ready(key);
       } finally {
         secret.fill(0);
       }
@@ -656,179 +832,48 @@ export class RestoreModal extends Modal {
       this.problem((e as Error).message);
     }
   }
-  private file() {
+  protected resetSource() {
     this.source = this.link;
     this.server = this.link?.server ?? this.choice?.server ?? "";
+  }
+  protected file() {
+    this.resetSource();
     this.screen(
       this.link ? "Add this device" : "Restore your vault",
       this.link
         ? "Your sign-in passkey can’t unlock notes. To unlock your notes, use your recovery kit or pair from another device in Obsidian."
         : "Choose the text file you saved with your recovery key.",
     );
-    const picker = this.contentEl.createEl("input", {
-      attr: { type: "file", accept: ".txt,text/plain" },
-    });
-    picker.hidden = true;
-    this.button(
-      "Choose recovery kit",
-      () => picker.click(),
-      false,
-      "file-text",
-    );
-    this.button("Enter key instead", () => this.manual(), true);
+    this.picker();
     if (this.wraps.length || this.choice?.method === "passkey")
       this.button("Back to recovery passkey", () => this.passkey(), true);
-    picker.onchange = async () => {
-      const file = picker.files?.[0];
-      picker.value = "";
-      if (!file) return;
-      try {
-        if (file.size > 4096)
-          throw Error("Choose the original recovery text file.");
-        const parsed = readRecoveryText(await file.text());
-        if (!picker.isConnected || this.closed) return;
-        const link = this.link;
-        if (
-          link &&
-          parsed.server &&
-          (parsed.server !== link.server ||
-            parsed.space !== link.space ||
-            parsed.epoch !== link.epoch)
-        )
-          throw Error("Choose the latest kit for this vault.");
-        if (
-          this.choice &&
-          parsed.server &&
-          this.choice.server !== parsed.server
-        )
-          throw Error("This kit belongs to another server.");
-        this.source = link ?? parsed;
-        this.server =
-          link?.server ?? this.choice?.server ?? parsed.server ?? "";
-        if (!this.server) return this.manual(parsed.key);
-        await this.ready(parsed.key);
-      } catch (e) {
-        this.problem((e as Error).message);
-      }
-    };
   }
-  private field(name: string, type: string, placeholder: string) {
-    const input = this.contentEl.createEl("input", {
-      cls: "cs-unlock-input",
-      attr: {
-        type,
-        placeholder,
-        "aria-label": name,
-        autocomplete: "off",
-        autocapitalize: "off",
-      },
-    });
-    input.spellcheck = false;
-    return input;
+  protected acceptKit(parsed: ReturnType<typeof readRecoveryText>) {
+    const link = this.link;
+    if (
+      link &&
+      parsed.server &&
+      (parsed.server !== link.server ||
+        parsed.space !== link.space ||
+        parsed.epoch !== link.epoch)
+    )
+      throw Error("Choose the latest kit for this vault.");
+    if (this.choice && parsed.server && this.choice.server !== parsed.server)
+      throw Error("This kit belongs to another server.");
+    this.source = link ?? parsed;
+    this.server = link?.server ?? this.choice?.server ?? parsed.server ?? "";
   }
-  private manual(key = "") {
-    this.source = this.link;
-    this.server = this.link?.server ?? this.choice?.server ?? "";
-    this.screen(
-      "Enter recovery key",
-      "You’ll find it in your latest recovery kit.",
-    );
-
-    const address = this.server
-      ? null
-      : this.field("Server address", "url", "https://notes.example.com");
-    const input = this.field("Recovery key", "password", "Recovery key");
-    input.value = key;
-    const next = this.button("Continue", () => {
-      if (address) this.server = serverAddress(address.value);
-      if (!serverAllowed(this.server))
-        return this.problem("Check your server address.");
-      if (!parseRecoveryKey(input.value))
-        return this.problem("Check your recovery key and try again.");
-      void this.ready(input.value);
-    });
-    input.onkeydown = (e) => {
-      if (e.key === "Enter") next.click();
-    };
-    this.button("Choose a file instead", () => this.file(), true);
-    (address ?? input).focus();
-  }
-  private async ready(key: string) {
-    const files = vaultFiles(this.app);
-    this.screen(
-      "Start syncing?",
-      files
-        ? "This will also share the " +
-            count(files) +
-            " in this vault. Use an empty vault to keep existing files private."
-        : "Sync this vault and its existing files with the server above.",
-    );
-    this.button("Start syncing", () => void this.finish(key));
-    this.button("Cancel", () => this.close(), true);
-  }
-  private async finish(key: string) {
+  protected async finish(key: string) {
     if (this.closed || this.expired) return;
     if (this.link && Date.now() >= Number(this.link.until))
       return this.expire();
     window.clearTimeout(this.deadline);
-    this.screen("Connecting…", "Getting your notes ready.");
-    try {
-      await this.preflight?.();
-      if (this.closed) return;
-      const config = await recover({
-        server: this.server,
-        key,
-        name: "Owner",
-        label: deviceLabel(),
-        autoLabel: true,
-        source: this.source,
-        http: async (route: string, body: Record<string, unknown>) => {
-          if (route !== "/v1/recover" || !this.preflight)
-            return this.post(route, body);
-          const origin = new URL(this.server).origin;
-          if (
-            new URL(origin).protocol !== "https:" &&
-            new URL(origin).hostname !== "127.0.0.1"
-          )
-            throw Error("Use the HTTPS server address.");
-          const start = await this.post(route, { ...body, origin });
-          if (start.status !== 202 || this.closed) return start;
-          const pending = fields(fields(start.json).pending);
-          const url = verificationUrl(origin, pending.link);
-          this.titleEl.setText("Verify recovery");
-          this.prompt = new AbortController();
-          return confirmBrowser(
-            this.contentEl,
-            url,
-            this.prompt.signal,
-            async () => {
-              const result = await this.post(route, {
-                ...body,
-                origin,
-                wait: pending.wait,
-              });
-              return result.status === 202 ? undefined : result;
-            },
-          );
-        },
-      });
-      if (this.closed) return;
-      await this.done(config);
-      this.close();
-      new Notice("Connected.");
-    } catch (e) {
-      if (this.closed || this.expired) return;
-      this.screen("Couldn’t connect", (e as Error).message);
-      this.button("Try again", () => void this.finish(key));
-      this.button("Use another kit", () => this.file(), true);
-    }
+    await super.finish(key);
   }
   onClose() {
-    this.closed = true;
     this.cancelRequest?.();
     window.clearTimeout(this.deadline);
-    this.prompt?.abort();
-    this.contentEl.empty();
+    super.onClose();
   }
 }
 

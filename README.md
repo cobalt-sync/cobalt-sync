@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Pick up where you left off in Obsidian.</strong><br>
-  Sync notes and attachments across devices. Edit the same note together.<br>
+  Sync notes and attachments across devices from the latest signed snapshot.<br>
   End-to-end encrypted on your own server.
 </p>
 
@@ -18,7 +18,7 @@
 
 ### Get started
 
-Already connected? Update the server and plugin to the matching snapshot release. **Settings → Cobalt Sync → Open dashboard** gives an owner a one-time browser link. Your existing devices keep their identities. On mobile, tap **Open in browser**.
+Already connected? Keep your existing snapshot vault. The beta 19 plugin works with the beta 18 snapshot server. **Settings → Cobalt Sync → Open dashboard** gives an owner a one-time browser link. Your existing devices keep their identities. On mobile, tap **Open in browser**.
 
 1. **Install the plugin.** Enable the plugin files from the [matching release](https://github.com/cobalt-sync/cobalt-sync/releases) in a local Obsidian vault with other sync services turned off.
 2. **For a new server only**, follow [Snapshot server setup](docs/SNAPSHOT-ACCESS.md). Choose **Set up a new server** in Cobalt Sync settings and save a recovery kit outside your vault.
@@ -40,7 +40,7 @@ Your devices encrypt notes and attachments before upload. The server sees device
 
 ### Licenses
 
-The plugin and shared code are licensed under [Apache 2.0](LICENSE). The self-hosted server, including its CLI, is licensed under [GNU AGPLv3](server/LICENSE). Third-party components retain their own licenses. The plugin bundle includes its dependency notices.
+The plugin and shared code are licensed under [Apache 2.0](LICENSE). The self-hosted server, is licensed under [GNU AGPLv3](server/LICENSE). Third-party components retain their own licenses. The plugin bundle includes its dependency notices.
 
 ---
 

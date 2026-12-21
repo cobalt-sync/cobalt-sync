@@ -16,13 +16,13 @@ type Swap = { leaf: string; expected: string };
 // Desktop only. Keep the exact on-disk spelling for native operations,
 // while the archive and Obsidian events use composed vault-relative keys.
 export class NativeVault {
-  private readonly fs = (require("fs") as typeof import("fs")).promises;
-  private readonly path = require("path") as typeof import("path");
   private readonly root: Promise<string>;
   readonly recovered = new Set<string>();
   constructor(
     base: string,
     private skip: string,
+    private readonly fs: typeof import("fs").promises,
+    private readonly path: typeof import("path"),
   ) {
     this.root = this.fs.realpath(base);
   }

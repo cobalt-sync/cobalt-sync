@@ -8,7 +8,7 @@ import {
   vaultSecret,
 } from "./pairing.mjs";
 import { matchCode, approveScan } from "./scan.mjs";
-import { invite, preview, join } from "./join.mjs";
+import { invite, preview, acceptInvitation } from "./join.mjs";
 
 /** @returns {{device:string,name:string,label:string,role:string,self:boolean}[]} */
 export function checkMembers(c, { members, token, blocked = [] }) {
@@ -157,13 +157,18 @@ export function receiveDevice(link, http, label) {
     check(!busy && !complete, "Pairing already in progress.");
     busy = true;
     try {
-      const { waiting, grant } = await preview(link, post);
+      const approved = await preview(link, post);
+      const { waiting, grant } = approved;
       if (waiting) return { waiting };
       check(
         grant?.kind === "device" && grant.role === "owner" && grant.name,
         "Invalid owner invitation",
       );
-      const config = await join(link, { label, autoLabel: true, http: post });
+      const config = await acceptInvitation(link, approved, {
+        label,
+        autoLabel: true,
+        http: post,
+      });
       check(config.recovered, "Missing signed snapshot");
       complete = true;
       return { config };

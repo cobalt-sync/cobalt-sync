@@ -1,5 +1,7 @@
 # Testing merge safety
 
+> For the snapshot release, see [setup and access](docs/SNAPSHOT-ACCESS.md) and [server operation](SELF-HOSTING.md). The following material includes the earlier engine and experimental tools.
+
 For a two-computer drill, stress workloads and pass criteria, use the [reliability matrix](RELIABILITY.md).
 
 Use **synthetic data only**. Run `npm ci` on a fresh checkout with Node 22.20 or later. The Node suites create temporary directories and dispose of them. Desktop tests require Obsidian and create isolated profiles under `.lab/` that contain test keys. Never upload those profiles, app logs, databases or crash images from a real vault.

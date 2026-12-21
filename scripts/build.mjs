@@ -51,6 +51,12 @@ const code = result.outputFiles[0].text;
 for (const marker of [
   "cobalt/upgrade/1/",
   "Sync upgrade preview",
+  "upgrade-preview",
+  "/v1/claim",
+  "/v1/device-request",
+  "/v1/auth",
+  "ConnectModal",
+  "Use recovery passkey",
   "cobalt/upgrade/check/1",
   "Check files",
   "Run rehearsal",
@@ -70,9 +76,15 @@ for (const marker of [
   // Inspect only emitted code. Type imports and tree-shaken modules are fine.
   const legacy =
     /^(?:plugin\/(?:channel|main|upgrade)\.ts|shared\/(?:(?:migration|upgrade)-[^/]+|feed|history|vault)\.mjs)$/;
-  for (const output of Object.values(result.metafile.outputs))
+  for (const output of [
+    ...Object.values(result.metafile.outputs),
+    ...Object.values(worker.metafile.outputs),
+  ])
     for (const [path, input] of Object.entries(output.inputs))
-      if (input.bytesInOutput && legacy.test(path))
+      if (
+        input.bytesInOutput &&
+        (legacy.test(path) || /^(?:server|scripts|test)\//.test(path))
+      )
         throw Error("Legacy sync code in snapshot build: " + path);
   if (code.includes("refresh-snapshot") || code.includes("Check current files"))
     throw Error("Unexpected check command in snapshot build");
@@ -127,4 +139,10 @@ const licenses = notices
 await mkdir(out, { recursive: true });
 await writeFile(join(out, "main.js"), code + "\n/*!\n" + licenses + "\n*/\n");
 await copyFile("manifest.json", join(out, "manifest.json"));
-await copyFile("plugin/styles.css", join(out, "styles.css"));
+const styles = await readFile("plugin/styles.css", "utf8");
+for (const [, name] of styles.matchAll(
+  /\.((?:cobalt-sync-|cs-unlock-)[a-z-]+)/g,
+)) {
+  if (!code.includes(name)) throw Error("Unused plugin style: " + name);
+}
+await writeFile(join(out, "styles.css"), styles);

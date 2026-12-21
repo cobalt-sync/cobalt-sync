@@ -14,9 +14,6 @@ services:
       - "127.0.0.1:${COBALT_SYNC_PORT:-8787}:8787"
     environment:
       COBALT_SETUP: "${COBALT_SETUP:-0}"
-      PUBLIC_URL: ${PUBLIC_URL:-}
-      TRUST_PROXY: ${TRUST_PROXY:-0}
-      SETUP_LOG: ${SETUP_LOG:-1}
       BACKUP_HOURS: ${COBALT_SYNC_BACKUP_HOURS:-24}
       BACKUP_KEEP: ${COBALT_SYNC_BACKUP_KEEP:-7}
     volumes:

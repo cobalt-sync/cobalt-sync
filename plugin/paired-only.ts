@@ -6,7 +6,7 @@ import {
 import { SnapshotSetup, SnapshotOwner } from "./snapshot-owner";
 import { productId } from "../shared/product.mjs";
 import { Plugin, Notice, type Modal } from "obsidian";
-import { RestoreModal, type Joined } from "./connect";
+import { KitModal, type Joined } from "./connect";
 import {
   checkNewVault,
   detectDevice,
@@ -39,7 +39,7 @@ export default class PairedPlugin extends Plugin {
       next.open();
     };
     const refresh = () => {
-      if (!unloaded && tab.containerEl.isConnected) tab.display();
+      if (!unloaded && tab.containerEl.isConnected) tab.renderSettings();
     };
     const finish = async (config: Joined) => {
       if (unloaded || this.session !== null)
@@ -48,11 +48,7 @@ export default class PairedPlugin extends Plugin {
       refresh();
     };
     const restore = () =>
-      show(
-        new RestoreModal(this.app, finish, undefined, undefined, () =>
-          checkNewVault(this),
-        ),
-      );
+      show(new KitModal(this.app, finish, () => checkNewVault(this)));
     const setup = () =>
       show(new SnapshotSetup(this, () => checkNewVault(this), finish));
     const owner = (purpose: "dashboard" | "kit") =>

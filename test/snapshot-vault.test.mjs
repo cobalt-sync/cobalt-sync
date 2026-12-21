@@ -164,10 +164,12 @@ test("a fourth device joins only after approval, reads existing files, and syncs
   const invitation = await owner.create();
   assert.equal(await invitation.poll(), "waiting");
   const link = deviceLink(invitation.link);
+  const scanCalls = [];
   let final;
   const recv = receiveDevice(
     link,
     async (path, data) => {
+      scanCalls.push(path);
       if (path.endsWith("/join")) final = data;
       return post(path, data);
     },
@@ -183,7 +185,9 @@ test("a fourth device joins only after approval, reads existing files, and syncs
     receiveDevice(deviceLink(invitation.link), post, "Other")(),
   );
   assert.equal(await invitation.approve(waiting), true);
+  scanCalls.length = 0;
   const { config } = await recv();
+  assert.deepEqual(scanCalls, ["/v1/devices/scan", "/v1/devices/join"]);
   assert.equal(await invitation.poll(), "finished");
   assert.equal((await owner.list()).members.length, 4);
   assert.equal((await post("/v1/devices/join", final)).status, 403);

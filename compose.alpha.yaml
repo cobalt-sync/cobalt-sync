@@ -1,16 +1,16 @@
 # Standalone for a fresh private test. Existing servers must keep their own volume.
 services:
   cobalt-sync:
-    image: ${COBALT_SYNC_IMAGE:-ghcr.io/cobalt-sync/cobalt-sync:pq-alpha}
+    image: ${COBALT_SYNC_IMAGE:-ghcr.io/cobalt-sync/cobalt-sync:snapshot-alpha}
     pull_policy: always
     ports:
       - "127.0.0.1:${COBALT_SYNC_PORT:-8787}:8787"
     environment:
-      PUBLIC_URL: ${PUBLIC_URL:-}
-      TRUST_PROXY: ${TRUST_PROXY:-0}
-      SETUP_LOG: ${SETUP_LOG:-1}
+      COBALT_SETUP: "${COBALT_SETUP:-0}"
+      BACKUP_HOURS: "${COBALT_SYNC_BACKUP_HOURS:-24}"
+      BACKUP_KEEP: "${COBALT_SYNC_BACKUP_KEEP:-7}"
     volumes:
-      - pq-alpha-data:/data
+      - snapshot-alpha-data:/data
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -20,4 +20,4 @@ services:
     pids_limit: 80
     mem_limit: 384m
 volumes:
-  pq-alpha-data:
+  snapshot-alpha-data:

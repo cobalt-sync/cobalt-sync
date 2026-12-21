@@ -2,13 +2,13 @@
 
 ## Private alpha
 
-The [workflow](.github/workflows/alpha.yml) runs for plugin, shared code, server and build changes on `develop` in the private repository. It stops publishing when the repository becomes public. It checks the plugin and tests, packages just the three plugin files, starts both Linux images, verifies health and CLI across restarts, then publishes to GitHub Container Registry. It checks the remote manifest for amd64 and arm64 and verifies private visibility.
+The [workflow](.github/workflows/alpha.yml) runs for plugin, shared code, server and build changes on `develop` in the private repository. It stops publishing when the repository becomes public. It checks the plugin and tests, packages just the three plugin files, starts both Linux images, verifies setup, enrollment, restart and backup on each image, then publishes to GitHub Container Registry. It checks the remote manifest for amd64 and arm64 and verifies private visibility.
 
-Use the [private install guide](SELF-HOSTING.md#private-alpha-builds) to pair a specific plugin artifact with its matching image. Record the commit and image digest when testing. The `pq-alpha` tag moves. The earlier `alpha` tag is reserved for classical vaults. Keep the two installations separate. Keep a copy of the plugin and checksum before workflow artifacts expire. Release assets should be versioned separately when ready.
+Use the [private install guide](SELF-HOSTING.md#private-alpha-builds) to pair a specific plugin artifact with its matching image. Record the commit and image digest when testing. The `snapshot-alpha` tag moves. The earlier `alpha` and `pq-alpha` tags are reserved for their original engines. Keep the two installations separate. Keep a copy of the plugin and checksum before workflow artifacts expire. Release assets should be versioned separately when ready.
 
 ## Private plugin updates with BRAT
 
-Use this in the existing iPhone vault. Keep the Mac recovery build separate. The universal plugin has no experimental desktop recovery passkey helper.
+Use the universal plugin on desktop and mobile. Keep your recovery kit outside the vault.
 
 1. In **Settings → Community plugins**, install and enable **BRAT**. Leave Cobalt Sync installed.
 2. [Create a fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new?name=Cobalt%20BRAT%20iPhone&target_name=cobalt-sync&expires_in=90&contents=read). Set the owner to **cobalt-sync**. Choose **Only select repositories**, select only **cobalt-sync/cobalt-sync**, and grant **Contents → Read-only**. GitHub includes read-only metadata. This grants access to the private source as well as the release files. Keep the token private.
@@ -30,9 +30,9 @@ This creates a private draft using the tested plugin files and sets the beta ver
 Use a disposable vault on a trusted network. Start from empty storage. Never point this test at your working vault.
 
 - Install the plugin from the ZIP. Claim the server, save the recovery kit offline, add a sign-in method and pair a second device.
-- Edit a shared note, rename its folder and attach a photo. Disconnect one device, edit both and reconnect. Compare files and inspect history. Check that deleting a file needs confirmation.
+- Edit a shared note, rename its folder and attach a photo. Disconnect one device, edit both and reconnect. Compare file hashes and verify the current snapshot. Check that deleting a file needs confirmation.
 - Restart both apps and the server. Use a fresh profile to recover, then remove it and save the new kit. Verify the removed device stays disconnected. Test recovery again with the new kit.
-- Back up the database **and** file pieces. Restore both on an isolated host. Verify note and attachment contents and check the device list before permitting connections. Old backups can reintroduce removed devices.
+- Back up the snapshot database and verify the copied inventory. Restore both on an isolated host. Verify note and attachment contents and check the device list before permitting connections. Old backups can reintroduce removed devices.
 - Repeat on a physical phone across lock, background, Wi-Fi loss and restart. Run on macOS and Windows. Record versions and test failures without any secrets.
 
 Before using personal data, resolve every unexplained mismatch and review the [security and release gates](SECURITY-DESIGN.md#7-gates-before-any-public-release). Plan a two-week trial with disposable data and an independent review. Keep an offline backup even after these checks.

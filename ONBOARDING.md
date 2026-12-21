@@ -1,5 +1,7 @@
 # Onboarding and plugin compatibility
 
+> For the snapshot release, see [setup and access](docs/SNAPSHOT-ACCESS.md) and [server operation](SELF-HOSTING.md). The following material includes the earlier engine and experimental tools.
+
 These are proposed flows. See [the setup guide](SELF-HOSTING.md) for the current release.
 
 [Product plan](PLAN.md) · [Key exchange](SECURITY-DESIGN.md) · [Live image test](evidence/image-embed.png)

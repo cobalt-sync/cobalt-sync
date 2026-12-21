@@ -66,6 +66,9 @@ export class SnapshotSettings extends PluginSettingTab {
     this.icon = "cloud-check";
   }
   display() {
+    this.renderSettings();
+  }
+  renderSettings() {
     const el = this.containerEl;
     el.empty();
     el.addClass("cobalt-sync-ui", "cobalt-sync-settings");
@@ -211,12 +214,7 @@ export function resumePaired(plugin: Plugin, device: Device | undefined) {
   const dir = plugin.manifest.dir!;
   const location = dir + "/writer";
   const session = new SnapshotSession(plugin, connectPaired, true);
-  let stopped = false;
-  const controller = new AbortController();
-  plugin.register(() => {
-    stopped = true;
-    controller.abort();
-  });
+  const { signal } = session;
   async function resume(identity: Device | undefined) {
     try {
       if (!identity) throw Error("Missing device");
@@ -230,16 +228,16 @@ export function resumePaired(plugin: Plugin, device: Device | undefined) {
       if (
         c.seed !== undefined ||
         c.note !== undefined ||
-        !(await verifyDevice(c, controller.signal))
+        !(await verifyDevice(c, signal))
       )
         throw Error("Invalid device");
-      if (stopped) return;
+      if (signal.aborted) return;
       pairedEndpoint(c);
       const conflict = await checkProviders(
         plugin,
         adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "",
       );
-      if (stopped) return;
+      if (signal.aborted) return;
       if (conflict) {
         session.set("Sync held · " + conflict);
         return;
@@ -247,12 +245,14 @@ export function resumePaired(plugin: Plugin, device: Device | undefined) {
       if (!(await adapter.exists(location)) && !c.recovered)
         throw Error("Missing decision");
       const routing = await AdapterStore.load(adapter, location);
+      if (signal.aborted) return;
       let route = readWriter(c, routing) as Route | undefined;
       if (!route && c.recovered && /^[0-9a-f]{48}$/.test(c.recovered.token)) {
         const fresh = await AdapterStore.load(
           adapter,
           dir + "/current-" + c.recovered.token,
         );
+        if (signal.aborted) return;
         route = (await restoreWriter(c, routing, fresh)) as Route;
       }
       if (!route) throw Error("Missing decision");
@@ -260,10 +260,11 @@ export function resumePaired(plugin: Plugin, device: Device | undefined) {
       if (!(await adapter.exists(home))) throw Error("Missing snapshot");
       const projection = await AdapterStore.load(adapter, home);
       if (!projection.has("projection.json")) throw Error("Missing snapshot");
-      if (!stopped)
+      if (!signal.aborted)
         await session.initialize(pairedConfig(c, route) as Config, projection);
     } catch {
-      if (!stopped) session.set("Sync paused · could not verify snapshot");
+      if (!signal.aborted)
+        session.set("Sync paused · could not verify snapshot");
     }
   }
   void resume(device);

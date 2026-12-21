@@ -14,6 +14,10 @@ on:
       - "server/**"
       - "scripts/build.mjs"
       - "scripts/smoke-image.sh"
+      - "scripts/smoke-owner.mjs"
+      - "scripts/check-runtime.mjs"
+      - "scripts/check-unraid.sh"
+      - "templates/cobalt-sync.xml"
   workflow_dispatch:
 
 permissions:
@@ -61,6 +65,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22.20.0"
+      - run: npm ci --omit=dev --ignore-scripts
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
         with:
           platforms: arm64
@@ -71,6 +79,7 @@ jobs:
             docker buildx build --platform linux/$arch --load -t cobalt-test:$arch .
             bash scripts/smoke-image.sh cobalt-test:$arch
           done
+          bash scripts/check-unraid.sh cobalt-test:amd64
       - name: Push the private image and verify its index
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -80,8 +89,8 @@ jobs:
           docker buildx build --platform linux/amd64,linux/arm64 \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            -t "$IMAGE:sha-$GITHUB_SHA" -t "$IMAGE:pq-alpha" --push .
+            -t "$IMAGE:sha-$GITHUB_SHA" -t "$IMAGE:snapshot-alpha" --push .
           docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" --raw | \
             jq -e '([.manifests[].platform.architecture] | contains(["amd64","arm64"]))'
           gh api /orgs/cobalt-sync/packages/container/cobalt-sync --jq .visibility | grep -x private
-          echo "Published \`$IMAGE:sha-$GITHUB_SHA\` and \`$IMAGE:pq-alpha\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published \`$IMAGE:sha-$GITHUB_SHA\` and \`$IMAGE:snapshot-alpha\`" >> "$GITHUB_STEP_SUMMARY"

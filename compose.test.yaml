@@ -1,3 +1,4 @@
+# Historical test fixture for the earlier engine. Incompatible with the snapshot image.
 # Test harness only: a fixed roster of test devices instead of
 # setup and invite links, on a loopback port, with a per-run container name.
 services:

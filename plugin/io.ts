@@ -67,7 +67,12 @@ export class ObsidianDisk implements Disk {
       getBasePath?: () => string;
     };
     if (Platform.isDesktop && adapter.getBasePath) {
-      this.native = new NativeVault(adapter.getBasePath(), skip);
+      this.native = new NativeVault(
+        adapter.getBasePath(),
+        skip,
+        (require("fs") as typeof import("fs")).promises,
+        require("path") as typeof import("path"),
+      );
     }
   }
   readonly native?: NativeVault;
@@ -80,6 +85,8 @@ export class ObsidianDisk implements Disk {
     if (!file || file.path !== path || !bytes || digest(bytes) !== expected)
       throw Error("Changed before moving to trash");
     guard();
+    // A deletion received from a peer must stay recoverable in local trash
+    // even if this device has permanent deletion selected for user actions.
     await this.app.vault.trash(file, false);
   }
   async recase(from: string, to: string) {

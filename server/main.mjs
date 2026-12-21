@@ -1,3 +1,4 @@
+import { scheduleBackups } from "./snapshot-schedule.mjs";
 import { Worker } from "node:worker_threads";
 import { join } from "node:path";
 import { startPairedServer } from "./paired-host.mjs";
@@ -30,14 +31,11 @@ if (!server.ready())
   console.log(
     "Waiting for first device. Read setup-code.txt in the data directory.",
   );
-let stopBackups = () => {},
-  stopped = false;
-const log = console;
-if (backups?.hours && backups.keep) {
-  let busy = false;
-  const save = () => {
-    if (busy || stopped || !server.ready()) return;
-    busy = true;
+let stopped = false;
+let busy = false;
+const stopBackups = scheduleBackups(backups, server.ready, () => {
+  if (busy || stopped) return;
+  try {
     const worker = new Worker(
       new URL("./snapshot-backup-worker.mjs", import.meta.url),
       {
@@ -48,19 +46,18 @@ if (backups?.hours && backups.keep) {
         },
       },
     );
-    worker.once("message", () => log.info("Snapshot backup verified"));
-    worker.once("error", (e) => log.error("Snapshot backup failed", e.message));
+    busy = true;
+    worker.once("message", () => console.info("Snapshot backup verified"));
+    worker.once("error", (e) =>
+      console.error("Snapshot backup failed", e.message),
+    );
     worker.once("exit", () => {
       busy = false;
     });
-  };
-  const first = setTimeout(save, 60000);
-  const interval = setInterval(save, backups.hours * 3600000);
-  stopBackups = () => {
-    clearTimeout(first);
-    clearInterval(interval);
-  };
-}
+  } catch (error) {
+    console.error("Could not start snapshot backup", error.message);
+  }
+});
 for (const signal of ["SIGINT", "SIGTERM"])
   process.once(signal, async () => {
     if (stopped) return;

@@ -8,15 +8,13 @@ HDS Studios LLC publishes **Cobalt Sync** under the **Cobalt** brand. The plugin
 
 [Private alpha builds, trial checklist and Unraid submission](ALPHA.md)
 
-## Current deployment
+## Snapshot deployment
 
-The [Compose file](compose.yaml) builds [the local image](Dockerfile) as `cobalt-sync:local` with a pinned Node 24 base and production dependencies. It uses a read-only root and writable storage at `/data`. Normal installations pair through a setup link. The published port defaults to loopback. Only the [test overlay](compose.test.yaml) mounts a fixed public roster. See [Self-hosting](SELF-HOSTING.md) for setup and backup instructions.
+Use the [current server guide](SELF-HOSTING.md), [restore procedure](RECOVERY.md) and [private release checklist](ALPHA.md). The production entry points are `server/main.mjs` and `plugin/paired-only.ts`. The [Docker context check](scripts/check-runtime.mjs) validates the server and backup worker against their dependency list.
 
-## Database choice
+## Earlier design notes
 
-SQLite is the default. The [server](server/sync-server.mjs) keeps events in SQLite and larger encrypted pieces in local files under a persistent Docker volume. Keep this volume on local storage. Preserve the data directory when upgrading.
-
-PostgreSQL and S3-compatible storage are available as [optional backends](SELF-HOSTING.md#bring-your-own-database-or-object-storage). Use one server instance per vault. Multiple simultaneous server instances still need cross-process notifications.
+The remaining sections describe the previous deployment model and long-term proposals. Use the guides above for current installations.
 
 ## Intended install
 

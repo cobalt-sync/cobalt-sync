@@ -1,4 +1,3 @@
-import { retireCaches } from "../shared/obsolete-caches.mjs";
 import { MarkdownView, Notice, type Plugin, TFile } from "obsidian";
 import { watchDeletions } from "./deletions";
 import { currentReplica } from "../shared/current-replica.mjs";
@@ -51,8 +50,13 @@ export class SnapshotSession {
   private busy = false;
   private pending = false;
   private remoteChanged = false;
-  private stopped = false;
-  private checkedCaches = false;
+  private readonly lifetime = new AbortController();
+  get signal() {
+    return this.lifetime.signal;
+  }
+  private get stopped() {
+    return this.signal.aborted;
+  }
   private lastInput = 0;
   private timer?: number;
   private link?: Link;
@@ -146,19 +150,6 @@ export class SnapshotSession {
       if (result.more || this.checking) this.pending = true;
       if (!this.pending)
         this.set(this.review.length ? "Review files" : "Up to date");
-      if (
-        this.paired &&
-        !this.pending &&
-        !this.review.length &&
-        !this.checkedCaches
-      ) {
-        this.checkedCaches = true;
-        void retireCaches(this.app.vault.adapter, this.host.manifest.dir).catch(
-          () => {
-            // Read-only storage can retry on a later launch.
-          },
-        );
-      }
     } catch (error) {
       if (!this.stopped) {
         // Retry a broken background pass from its last durable checkpoint.
@@ -257,7 +248,7 @@ export class SnapshotSession {
         watchDeletions(
           this.app.fileManager,
           (file) =>
-            file instanceof TFile && supported(file.path)
+            !this.stopped && file instanceof TFile && supported(file.path)
               ? { path: file.path, row: capture(file.path) }
               : undefined,
           (entry) => record(entry.row, null),
@@ -265,6 +256,7 @@ export class SnapshotSession {
       );
     this.host.registerEvent(
       vault.on("rename", (file, oldPath) => {
+        if (this.stopped) return;
         if (
           this.paired &&
           file instanceof TFile &&
@@ -301,7 +293,8 @@ export class SnapshotSession {
     this.schedule(undefined, 0);
   }
   stop() {
-    this.stopped = true;
+    if (this.stopped) return;
+    this.lifetime.abort();
     window.clearTimeout(this.timer);
     this.link?.close();
   }

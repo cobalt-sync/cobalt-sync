@@ -1,5 +1,7 @@
 # Security design · identity, encryption and recovery
 
+> For the snapshot release, see [setup and access](docs/SNAPSHOT-ACCESS.md) and [server operation](SELF-HOSTING.md). The following material includes the earlier engine and experimental tools.
+
 [Product plan](PLAN.md) · [Release gates](RELEASE.md)
 
 **Status** — Section 0 describes what is built and tested today. Sections 1–7 are the fuller design it is working toward. No external security assessment has been performed.

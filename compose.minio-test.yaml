@@ -1,3 +1,4 @@
+# Historical test fixture for the earlier engine. Incompatible with the snapshot image.
 # Optional test overlay for a locally built MinIO image. Never used by the
 # regular server or the default external (RustFS) suite.
 services:

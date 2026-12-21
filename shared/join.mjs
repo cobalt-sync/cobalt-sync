@@ -153,9 +153,9 @@ export async function join(
   if (typeof link === "string") link = parseLink(link);
   const p = await preview(link, http, code);
   if (p.waiting) throw Error("Approve the matching code on your other device.");
-  const me = p.pair ? scanner(link, generateKeyPair).me : identity();
-  label = cleanText(label, 60) || "Device";
   if (p.kind === "setup") {
+    const me = identity();
+    label = cleanText(label, 60) || "Device";
     const { space, secret, ownerRoot, member, recovery } = firstOwner(
       me,
       name,
@@ -164,6 +164,18 @@ export async function join(
     await call(http, "/v1/claim", { code: p.code, space, member, recovery });
     return config({ space, secret, ownerRoot, me, member, server: p.server });
   }
+  return acceptInvitation(link, p, { name, label, http, autoLabel });
+}
+
+// Finish the grant already checked by the scan poll. Preserve its identity
+// and avoid another round trip to ask for the same grant.
+export async function acceptInvitation(
+  link,
+  p,
+  { name = "", label, http, autoLabel = false },
+) {
+  const me = p.pair ? scanner(link, generateKeyPair).me : identity();
+  label = cleanText(label, 60) || "Device";
   const { grant } = p;
   if (
     grant.role === "owner" &&

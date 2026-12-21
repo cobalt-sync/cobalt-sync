@@ -45,6 +45,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           npx playwright install --with-deps chromium --only-shell
+          npm run test:release
           node --test test/guided.mjs
           node test/passkey-prf.mjs
       - name: Verify self-hosted image and Unraid template

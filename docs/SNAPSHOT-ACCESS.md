@@ -1,6 +1,6 @@
 # Snapshot setup, security and recovery
 
-Already syncing? Keep your existing server and devices. Update the plugin and server together. Reopen your vault to load the new settings. You can find **Open dashboard** in Cobalt Sync settings and in the command palette. The public dashboard page only explains how to sign in.
+Already syncing? Keep your existing server and devices. Beta 19 of the plugin also works with the beta 18 snapshot server. Reopen your vault to load the new settings. You can find **Open dashboard** in Cobalt Sync settings and in the command palette. The public dashboard page only explains how to sign in.
 
 ## First device on a new server
 
@@ -31,4 +31,4 @@ Sign-in methods and device blocks are stored in the vault database. Protect serv
 
 ## Local verification
 
-Run `npm run build`, `npm test` and `node --test test/snapshot-settings.bundle.mjs`. With Playwright Chromium installed, `node --test test/snapshot-dashboard.browser.mjs` exercises sign-in, passkeys, authenticator setup, recovery and removal using a temporary local vault and a virtual authenticator.
+Run `npm run build`, `npm test` and, with Playwright Chromium installed, `npm run test:release`. The release suite exercises startup, settings, sign-in, passkeys, authenticator setup, recovery and removal using a temporary local vault and a virtual authenticator.
