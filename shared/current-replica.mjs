@@ -586,6 +586,8 @@ export async function currentReplica(
       if (!supported(path) || seen.has(fold(path))) continue;
       const content = await disk.read(path);
       if (!content) continue;
+      // A disk that ignores case may offer one file under two spellings.
+      seen.add(fold(path));
       // Files already on disk at first contact have no trusted ancestor.
       if (
         !copies.has(path) &&

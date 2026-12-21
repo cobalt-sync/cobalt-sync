@@ -14,6 +14,7 @@ import {
 } from "../shared/current-socket.mjs";
 import { currentRelay } from "./lab-relay.mjs";
 import { createLab } from "./current-lab.mjs";
+import { ObsidianDisk } from "./obsidian-disk.mjs";
 import { fixture } from "./bench/current-fixture.mjs";
 
 function lab(t, n = 20) {
@@ -1370,4 +1371,75 @@ test("a reused copy survives its own deletion on another device", async (t) => {
   assert.deepEqual(result.review, []);
   assert.equal(l.files.get(copy).toString(), "same");
   assert(l.view.files.slotFor(copy));
+});
+
+test("names differing only by case never stop sync on a disk that keeps the old spelling", async (t) => {
+  for (const [text, edited] of [
+    ["same", false],
+    ["same", true],
+    ["changed", false],
+    ["changed", true],
+  ]) {
+    const l = lab(t, 1);
+    // The first spelling stays on disk. Obsidian's index is case sensitive.
+    const saved = new Map();
+    const find = (path) => saved.get(path.toUpperCase());
+    const entry = (path) => [...saved.values()].find((f) => f.path === path);
+    const app = {
+      vault: {
+        adapter: {
+          stat: async (path) => {
+            const f = find(path);
+            return f ? { type: "file", size: f.bytes.length, mtime: 1 } : null;
+          },
+          readBinary: async (path) => find(path).bytes,
+        },
+        getFileByPath: (path) => entry(path) ?? null,
+        getFiles: () => [...saved.values()],
+        trash: async (f) => saved.delete(f.path.toUpperCase()),
+      },
+    };
+    const real = new ObsidianDisk(app, ".obsidian");
+    const put = (path, value) =>
+      saved.set(path.toUpperCase(), {
+        path: find(path)?.path ?? path,
+        bytes: Buffer.from(value),
+      });
+    const disk = {
+      scan: async () => [...saved.values()].map((f) => f.path),
+      read: async (path) => {
+        const f = find(path);
+        return f && Buffer.from(f.bytes);
+      },
+      async replace(path, expected, bytes, before) {
+        const f = find(path);
+        assert.equal(f && hash(f.bytes), expected);
+        before();
+        put(path, bytes);
+      },
+      trashVerified: (...args) => real.trashVerified(...args),
+    };
+    const r = await l.create({ actions: true, disk });
+    const first = id(),
+      second = id();
+    l.write([{ slot: first, value: { path: "Todo.md", text: "same" } }]);
+    await r.sync();
+    l.write([{ slot: first, value: null }]);
+    l.write([{ slot: second, value: { path: "TODO.md", text } }]);
+    await r.sync();
+    await r.sync();
+    assert.equal(find("TODO.md").bytes.toString(), text);
+    if (edited) put("TODO.md", "mine");
+    l.write([{ slot: second, value: null }]);
+    await r.sync();
+    l.write([{ slot: id(), value: { path: "Later.md", text: "later" } }]);
+    const last = await r.sync();
+    assert.deepEqual(last.review, []);
+    assert(find("Later.md"));
+    assert.equal(
+      find("TODO.md")?.bytes.toString(),
+      edited ? "mine" : undefined,
+    );
+    assert(![...saved.values()].some((f) => f.path.includes("conflict")));
+  }
 });

@@ -80,9 +80,13 @@ export class ObsidianDisk implements Disk {
     return this.native?.recovered;
   }
   async trashVerified(path: string, expected: string, guard: () => void) {
-    const file = this.app.vault.getFileByPath(path);
-    const bytes = await this.read(path);
-    if (!file || file.path !== path || !bytes || digest(bytes) !== expected)
+    // A disk that ignores case can keep an older spelling of this name.
+    // Always check the bytes of the exact file being moved.
+    const file =
+      this.app.vault.getFileByPath(path) ??
+      this.app.vault.getFiles().find((f) => fold(f.path) === fold(path));
+    const bytes = file && (await this.read(file.path));
+    if (!file || !bytes || digest(bytes) !== expected)
       throw Error("Changed before moving to trash");
     guard();
     // A deletion received from a peer must stay recoverable in local trash
