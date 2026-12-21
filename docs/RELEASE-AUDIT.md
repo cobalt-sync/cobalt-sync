@@ -2,7 +2,7 @@
 
 ## Scope
 
-The review covered the repository, the installed plugin files and both Linux image architectures. Automated checks parsed 211 JavaScript and TypeScript files plus five inline scripts, checked import targets, and examined JSON, YAML, shell, Swift, XML, SVG, CSS and local documentation links. Manual review focused on startup, pairing, filesystem access, backup scheduling, packaging and deployment configuration. This is a release audit. Independent security review and physical device testing remain separate work.
+The review covered the repository, the installed plugin files and both Linux image architectures. Automated checks parsed 212 JavaScript and TypeScript files plus five inline scripts, checked import targets, and examined JSON, YAML, shell, Swift, XML, SVG, CSS and local documentation links. Manual review focused on startup, pairing, filesystem access, backup scheduling, packaging and deployment configuration. This is a release audit. Independent security review and physical device testing remain separate work.
 
 ## Findings and changes
 
@@ -19,6 +19,18 @@ The review covered the repository, the installed plugin files and both Linux ima
 - All 363 standard tests passed on Node 22 and Node 26. All four packaged release tests passed. Five additional transfer and guided tests passed, including 253 synthetic files. The site passed nine viewport sizes.
 - A disposable device ran the published beta 18 plugin, then beta 19 against a local copy of the beta 18 server code. It retained the device record and local snapshot and reached **Up to date**. A separate photo test decoded a synthetic invitation and confirmed that the QR decoder stayed unloaded until use.
 - Linux ARM64 and AMD64 passed setup, device enrollment, restart with setup disabled, and backup verification. The Unraid template ran under UID 99 and GID 100 with the application filesystem read-only and Linux capabilities dropped. AMD64 ran under emulation. These were isolated tests, with no changes to the live server or personal vault.
+
+## Backup growth experiment
+
+Run `node test/bench/snapshot-backups.mjs` to reproduce the [isolated storage test](../test/bench/snapshot-backups.mjs). Five local runs kept 45 notes and five 512 KiB synthetic image files. Every fifth edit replaced image bytes. Each copy opened with its original signed snapshot root.
+
+| Edits | Server check for an unchanged root | Verified copy | Database copy |
+| ---: | ---: | ---: | ---: |
+| 0 | 5.54 µs | 32 ms | 2.96 MB |
+| 100 | 4.75 µs | 149 ms | 14.32 MB |
+| 500 | 5.33 µs | 612 ms | 59.73 MB |
+
+These are medians from one Mac. The unchanged check measures the local database call with a known snapshot root. It excludes network traffic, Obsidian startup and device verification. Changed snapshots and writes still process the current inventory, so more live files can add work.
 
 ## Remaining work
 

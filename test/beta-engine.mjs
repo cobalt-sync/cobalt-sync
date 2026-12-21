@@ -1,6 +1,9 @@
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { relative } from "node:path";
+// The published 0.1.1-beta.6 commit. Pin its object ID so a moved tag cannot change the fixture.
+const beta6 = "e82558b561b2d2b3711297ee7a4f769a96b093ec";
+
 // Build both sync engines independently, including every shared module.
 export async function engine(old) {
   const bundle = await build({
@@ -38,7 +41,7 @@ export async function engine(old) {
                     return {
                       contents: execFileSync("git", [
                         "show",
-                        "cb1b83c:" + name,
+                        beta6 + ":" + name,
                       ]),
                       loader: path.endsWith(".ts") ? "ts" : "js",
                     };

@@ -6,6 +6,8 @@ For a two-computer drill, stress workloads and pass criteria, use the [reliabili
 
 Use **synthetic data only**. Run `npm ci` on a fresh checkout with Node 22.20 or later. The Node suites create temporary directories and dispose of them. Desktop tests require Obsidian and create isolated profiles under `.lab/` that contain test keys. Never upload those profiles, app logs, databases or crash images from a real vault.
 
+The [beta compatibility test](test/beta-engine.mjs) builds the published beta 6 source from Git. Run the full suite from a complete checkout. For a shallow clone, first run `git fetch --unshallow`.
+
 Check the [workflow runs](https://github.com/cobalt-sync/cobalt-sync/actions/workflows/conflicts.yml) for the commit under test. The screenshots in this repository illustrate selected local runs.
 
 ## First sync
