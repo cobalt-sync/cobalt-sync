@@ -64,7 +64,11 @@ export function setup(count = 2) {
     dir,
     roster,
     serverDir,
-    prepare(port, { fixtures = false, desktopRecovery = [] } = {}) {
+    prepare(
+      port,
+      { fixtures = false, desktopRecovery = [], current = false } = {},
+    ) {
+      const pluginId = current ? productId + "-current" : productId;
       return devices.map((d, i) => {
         const home = join(dir, "client-" + i);
         const profile = join(home, "profile");
@@ -74,16 +78,18 @@ export function setup(count = 2) {
         mkdirSync(profile, { recursive: true });
         mkdirSync(join(root, "Media"), { recursive: true });
         const obs = join(root, ".obsidian");
-        const plugin = join(obs, "plugins", productId);
+        const plugin = join(obs, "plugins", pluginId);
         mkdirSync(plugin, { recursive: true });
         for (const file of ["main.js", "styles.css", "manifest.json"])
           copyFileSync(
             resolve(
-              fixtures
-                ? ".lab/plugin"
-                : desktopRecovery.includes(i)
-                  ? ".lab/desktop-recovery"
-                  : "dist",
+              current
+                ? ".lab/current"
+                : fixtures
+                  ? ".lab/plugin"
+                  : desktopRecovery.includes(i)
+                    ? ".lab/desktop-recovery"
+                    : "dist",
               file,
             ),
             join(plugin, file),
@@ -103,7 +109,10 @@ export function setup(count = 2) {
           author: "Test fixture",
           isDesktopOnly: true,
         });
-        save(join(obs, "community-plugins.json"), [productId, "field-study"]);
+        save(
+          join(obs, "community-plugins.json"),
+          current ? [pluginId] : [productId, "field-study"],
+        );
         save(join(obs, "app.json"), {
           livePreview: true,
           showInlineTitle: true,
@@ -115,7 +124,7 @@ export function setup(count = 2) {
           theme: "moonstone",
           accentColor: "#7159c7",
         });
-        writeFileSync(join(root, note), initial, { flag: "wx" });
+        if (!current) writeFileSync(join(root, note), initial, { flag: "wx" });
         save(config, { ...d, root, note, port });
         if (fixtures)
           save(join(plugin, "device.json"), { ...d, root, note, port });

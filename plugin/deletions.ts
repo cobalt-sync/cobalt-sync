@@ -1,12 +1,11 @@
 import type { FileManager, TAbstractFile } from "obsidian";
-import type { Version } from "../shared/history.mjs";
 
 // Vault's delete event also fires for external changes and remote sync.
 // Only Obsidian's own single-file deletion prompt supplies a decision.
-export function watchDeletions(
+export function watchDeletions<T extends { path: string }>(
   manager: Pick<FileManager, "promptForDeletion">,
-  snapshot: (file: TAbstractFile) => Version | undefined,
-  confirmed: (row: Version) => void,
+  snapshot: (file: TAbstractFile) => T | undefined,
+  confirmed: (row: T) => void,
 ) {
   const original = manager.promptForDeletion;
   const own = Object.hasOwn(manager, "promptForDeletion");

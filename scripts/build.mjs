@@ -3,13 +3,7 @@ import { productId, productName } from "../shared/product.mjs";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-const fixtures = process.argv.includes("--fixtures");
-const desktopRecovery = process.argv.includes("--desktop-recovery");
-const out = fixtures
-  ? ".lab/plugin"
-  : desktopRecovery
-    ? ".lab/desktop-recovery"
-    : "dist";
+const out = "dist";
 const manifest = JSON.parse(await readFile("manifest.json", "utf8"));
 const pkg = JSON.parse(await readFile("package.json", "utf8"));
 if (manifest.id !== productId || manifest.name !== productName)
@@ -24,25 +18,66 @@ if (
     "Use the same release or beta version in package.json and manifest.json.",
   );
 
-const result = await build({
-  entryPoints: ["plugin/main.ts"],
+const browser = {
   bundle: true,
-  format: "cjs",
   platform: "browser",
   target: "es2022",
   inject: ["plugin/buffer-shim.ts"],
-  external: ["obsidian", "electron", "@codemirror/*", "fs", "path", "node:*"],
-  define: {
-    __COBALT_FIXTURES__: String(fixtures),
-    __DESKTOP_RECOVERY__: String(desktopRecovery),
-  },
-  minifySyntax: true, // Drop the disabled fixture branches without renaming symbols.
   metafile: true,
   write: false,
+};
+// Obsidian installs only main.js, styles.css and the manifest. Keep the
+// verifier self-contained so no worker code has to be fetched at runtime.
+const worker = await build({
+  ...browser,
+  entryPoints: ["plugin/key-worker.ts"],
+  format: "iife",
+  minify: true,
+});
+const result = await build({
+  ...browser,
+  entryPoints: ["plugin/paired-only.ts"],
+  format: "cjs",
+  external: ["obsidian", "electron", "@codemirror/*", "fs", "path", "node:*"],
+  define: {
+    __COBALT_FIXTURES__: "false",
+    __DESKTOP_RECOVERY__: "false",
+    __KEY_WORKER__: JSON.stringify(worker.outputFiles[0].text),
+  },
+  minifySyntax: true, // Drop the disabled fixture branches without renaming symbols.
 });
 
 const code = result.outputFiles[0].text;
-if (!fixtures && !desktopRecovery) {
+for (const marker of [
+  "cobalt/upgrade/1/",
+  "Sync upgrade preview",
+  "cobalt/upgrade/check/1",
+  "Check files",
+  "Run rehearsal",
+  "rehearsal",
+  "migration-source",
+  "migration-export",
+  "migration-connect",
+  "migration-return",
+  "recoverDecision",
+  "Waiting for signed activation",
+  "Approve switch",
+  "/activate",
+]) {
+  if (code.includes(marker)) throw Error("Unexpected upgrade code in " + out);
+}
+{
+  // Inspect only emitted code. Type imports and tree-shaken modules are fine.
+  const legacy =
+    /^(?:plugin\/(?:channel|main|upgrade)\.ts|shared\/(?:(?:migration|upgrade)-[^/]+|feed|history|vault)\.mjs)$/;
+  for (const output of Object.values(result.metafile.outputs))
+    for (const [path, input] of Object.entries(output.inputs))
+      if (input.bytesInOutput && legacy.test(path))
+        throw Error("Legacy sync code in snapshot build: " + path);
+  if (code.includes("refresh-snapshot") || code.includes("Check current files"))
+    throw Error("Unexpected check command in snapshot build");
+}
+{
   for (const output of Object.values(result.metafile.outputs)) {
     for (const { path, kind } of output.imports) {
       if (
@@ -57,7 +92,6 @@ if (!fixtures && !desktopRecovery) {
   }
 }
 if (
-  !fixtures &&
   /COBALT_SYNC_(FIXTURE|MOBILE_IO)|device\.json|checkpoint\.json|Field notes\.md|shared\/node-(disk|store)\.mjs/.test(
     code,
   )
@@ -66,7 +100,10 @@ if (
 
 // Obsidian only installs three files. Keep notices with the code they cover.
 const packages = new Set();
-for (const path of Object.keys(result.metafile.inputs)) {
+for (const path of Object.keys({
+  ...result.metafile.inputs,
+  ...worker.metafile.inputs,
+})) {
   const folder = path.match(/^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+/);
   if (folder) packages.add(folder[0]);
 }
@@ -89,10 +126,5 @@ const licenses = notices
   .replaceAll("\r\n", "\n");
 await mkdir(out, { recursive: true });
 await writeFile(join(out, "main.js"), code + "\n/*!\n" + licenses + "\n*/\n");
-if (desktopRecovery) {
-  await writeFile(
-    join(out, "manifest.json"),
-    JSON.stringify({ ...manifest, isDesktopOnly: true }, null, 2) + "\n",
-  );
-} else await copyFile("manifest.json", join(out, "manifest.json"));
+await copyFile("manifest.json", join(out, "manifest.json"));
 await copyFile("plugin/styles.css", join(out, "styles.css"));

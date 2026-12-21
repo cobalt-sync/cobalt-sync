@@ -1,9 +1,8 @@
 import { Platform } from "obsidian";
-import jsQR from "jsqr";
 import { parseLink } from "../shared/pairing.mjs";
 
 // Decode only in memory. Camera frames never go to disk or to the server.
-function decode(
+async function decode(
   source: HTMLVideoElement | HTMLImageElement,
   width: number,
   height: number,
@@ -19,6 +18,7 @@ function decode(
   if (!ctx) throw Error("Canvas unavailable");
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
   const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const { default: jsQR } = await import("jsqr");
   return jsQR(pixels.data, pixels.width, pixels.height)?.data;
 }
 
@@ -126,17 +126,15 @@ export function scanView(
 
   // A permission prompt may resolve after the user has left this screen.
   let cameraRequested = true;
-  function frame() {
+  async function frame() {
     if (closed || !stream) return;
     if (!el.isConnected || doc.hidden) return close();
     try {
-      if (
-        video.readyState >= 2 &&
-        video.videoWidth &&
-        accept(decode(video, video.videoWidth, video.videoHeight))
-      )
-        return;
-      timer = win.setTimeout(frame, 220);
+      if (video.readyState >= 2 && video.videoWidth) {
+        const value = await decode(video, video.videoWidth, video.videoHeight);
+        if (closed || !stream || accept(value)) return;
+      }
+      timer = win.setTimeout(() => void frame(), 220);
     } catch {
       unavailable();
     }
@@ -165,7 +163,7 @@ export function scanView(
       win.clearTimeout(timer);
       if (closed || !stream) return;
       status.setText("Point your camera at the QR code.");
-      frame();
+      void frame();
     } catch (error) {
       if (cameraRequested) unavailable(error);
     }
@@ -190,7 +188,8 @@ export function scanView(
       img.src = imageUrl;
       await img.decode();
       if (closed || !el.isConnected) return;
-      const value = decode(img, img.naturalWidth, img.naturalHeight);
+      const value = await decode(img, img.naturalWidth, img.naturalHeight);
+      if (closed || !el.isConnected) return;
       if (!value) status.setText("No QR code found. Try a closer photo.");
       else accept(value);
     } catch {

@@ -9,7 +9,7 @@
 !shared/
 !shared/wire.mjs
 shared/box.mjs
-shared/files.mjs
+!shared/files.mjs
 shared/vault.mjs
 shared/history.mjs
 shared/feed.mjs
@@ -17,6 +17,9 @@ shared/notes.mjs
 shared/preflight.mjs
 
 !server/core/
+!server/core/shell.mjs
+!server/core/error.mjs
+!server/core/factors.mjs
 !server/storage/
 !shared/crypto.mjs
 !shared/pairing.mjs
@@ -24,3 +27,9 @@ shared/preflight.mjs
 !shared/rotation.mjs
 !shared/scan.mjs
 !shared/recovery.mjs
+!shared/current-socket.mjs
+!shared/current-wire.mjs
+!shared/current-pack.mjs
+!shared/activation-identity.mjs
+!shared/paired-enrollment.mjs
+!server/storage/current.mjs

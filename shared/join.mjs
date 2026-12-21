@@ -1,5 +1,6 @@
+import { recoveryPin } from "./paired-enrollment.mjs";
 import { productName } from "./product.mjs";
-import { randomBytes, generateKeyPair } from "./crypto.mjs";
+import { randomBytes, generateKeyPair, sha256Hex } from "./crypto.mjs";
 import {
   deviceInvite,
   scanner,
@@ -61,6 +62,40 @@ function config({
     relay: socketUrl(server),
   };
 }
+function firstOwner(me, name, label) {
+  const space = id();
+  const ownerRoot = randomBytes(32).toString("base64");
+  const secret = vaultSecret(space, ownerRoot);
+  const person = cleanText(name, 60);
+  if (!person) throw Error("Enter your name");
+  const member = signMember(space, secret, {
+    device: me.device,
+    key: me.publicKey,
+    name: person,
+    label,
+    role: "owner",
+    tone: "iris",
+  });
+  // Lets a recovery key add a device later, without revealing the key.
+  const recovery = recoveryHash(recoveryAuth(space, ownerRoot));
+  return { space, secret, ownerRoot, member, recovery };
+}
+
+export function newOwner(server, name, label) {
+  const me = identity();
+  const { space, secret, ownerRoot, member, recovery } = firstOwner(
+    me,
+    name,
+    cleanText(label, 60) || "Device",
+  );
+  return {
+    member,
+    recovery,
+    ownerRoot,
+    device: config({ space, secret, ownerRoot, me, member, server }),
+  };
+}
+
 async function call(http, path, body) {
   const { status, json } = await http(path, body);
   if (status !== 200) {
@@ -121,21 +156,11 @@ export async function join(
   const me = p.pair ? scanner(link, generateKeyPair).me : identity();
   label = cleanText(label, 60) || "Device";
   if (p.kind === "setup") {
-    const space = id();
-    const ownerRoot = randomBytes(32).toString("base64");
-    const secret = vaultSecret(space, ownerRoot);
-    const person = cleanText(name, 60);
-    if (!person) throw Error("Enter your name");
-    const member = signMember(space, secret, {
-      device: me.device,
-      key: me.publicKey,
-      name: person,
+    const { space, secret, ownerRoot, member, recovery } = firstOwner(
+      me,
+      name,
       label,
-      role: "owner",
-      tone: "iris",
-    });
-    // Lets a recovery key add a device later, without revealing the key.
-    const recovery = recoveryHash(recoveryAuth(space, ownerRoot));
+    );
     await call(http, "/v1/claim", { code: p.code, space, member, recovery });
     return config({ space, secret, ownerRoot, me, member, server: p.server });
   }
@@ -166,7 +191,7 @@ export async function join(
     sig: signature(me.privateKey, enrollment(p.id, member)),
     member,
   });
-  return config({
+  const device = config({
     space: grant.space,
     secret: grant.secret,
     ownerRoot: grant.ownerRoot,
@@ -176,6 +201,17 @@ export async function join(
     epoch: grant.epoch,
     history: joined.history,
   });
+  if (joined.paired) {
+    const pin = recoveryPin(device, joined.paired);
+    if (
+      !p.pair ||
+      !pin.keys[grant.by] ||
+      sha256Hex(pin.keys[grant.by]) !== p.pair
+    )
+      throw Error("This invitation does not match the vault owner.");
+    return { ...device, recovered: pin };
+  }
+  return device;
 }
 
 /** @param {string} server @param {Function} http
@@ -237,7 +273,7 @@ export async function recover({
   const ownerRoot = parseRecoveryKey(key);
   if (!ownerRoot)
     throw Error("That recovery key has a typo. Check each group of four.");
-  const { space } = await recoveryState(server, http, source);
+  const { space, paired } = await recoveryState(server, http, source);
   const secret = vaultSecret(space, ownerRoot);
   const me = identity();
   const person = cleanText(name, 60);
@@ -259,7 +295,7 @@ export async function recover({
     ticket: source?.ticket,
     member,
   });
-  return config({
+  const device = config({
     space,
     secret,
     me,
@@ -269,6 +305,12 @@ export async function recover({
     epoch: restored.epoch,
     history: restored.history,
   });
+  if (paired || restored.paired) {
+    if (!paired || !restored.paired)
+      throw Error("Server changed during recovery");
+    return { ...device, recovered: recoveryPin(device, restored.paired) };
+  }
+  return device;
 }
 
 /**

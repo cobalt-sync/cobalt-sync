@@ -1,0 +1,1014 @@
+{
+  "host": "Isolated XCTest WKWebView with synthetic vault, local signing peer and Swift file bridge",
+  "method": {
+    "delivery": "Elapsed from completion of an injected disk write during local comparison 64 to the verifying test peer applying those bytes. Milliseconds rounded to nearest integer. Excludes plugin scheduling, network transport, and subsequent sender receipt validation.",
+    "saves": "Three runs per vault per build, each with a fresh client and journal read, after initial installation. atDelivery counts completed local comparisons at peer receipt. compared is the final count. totalMs covers the entire audit with an edit.",
+    "unchanged": "Three client restarts in one WebKit process, one active note. firstMs covers opening the journal and checking the active note. reopenMs includes the entire audit.",
+    "changed": "One restart per vault after changing the active note on the other side.",
+    "before": "Grouped full audit, native encrypted journal, priority note startup.",
+    "after": "Interruptible audit, split encrypted journal, cached signed inventory root and path index. Measured before the subsequent optimization to reuse prior original signatures.",
+    "limits": "No real network or Obsidian app on the device. One synthetic vault per size and build. Different test runs use independent keys and may have different file order."
+  },
+  "physical": {
+    "model": "iPhone 18 Pro Max",
+    "runs": [
+      {
+        "stage": "before",
+        "files": 5000,
+        "images": 500,
+        "priorEdits": 100,
+        "joinMs": 3121,
+        "initialPages": 22,
+        "refreshMs": 94,
+        "refreshBodies": 1,
+        "byteChecks": 5000,
+        "restart": true,
+        "saves": [
+          {
+            "deliveredMs": 1210,
+            "atDelivery": 5000,
+            "compared": 5000,
+            "totalMs": 1382
+          },
+          {
+            "deliveredMs": 1228,
+            "atDelivery": 5000,
+            "compared": 5000,
+            "totalMs": 1390
+          },
+          {
+            "deliveredMs": 1228,
+            "atDelivery": 5000,
+            "compared": 5000,
+            "totalMs": 1398
+          }
+        ],
+        "nativeJournal": true,
+        "unchanged": [
+          {
+            "loadMs": 26,
+            "firstMs": 43,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 2,
+              "read": 1,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 5002,
+              "read": 1,
+              "binary": 5001
+            },
+            "reopenMs": 1284,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 30,
+            "firstMs": 46,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 2,
+              "read": 1,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 5002,
+              "read": 1,
+              "binary": 5001
+            },
+            "reopenMs": 1317,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 27,
+            "firstMs": 44,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 2,
+              "read": 1,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 5002,
+              "read": 1,
+              "binary": 5001
+            },
+            "reopenMs": 1302,
+            "reopenBodies": 0
+          }
+        ],
+        "changed": {
+          "loadMs": 27,
+          "firstMs": 118,
+          "firstCalls": {
+            "exists": 2,
+            "list": 1,
+            "stat": 7,
+            "read": 1,
+            "binary": 2,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenCalls": {
+            "exists": 2,
+            "list": 100,
+            "stat": 5007,
+            "read": 1,
+            "binary": 5002,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenMs": 1371,
+          "reopenBodies": 1
+        },
+        "upload": true
+      },
+      {
+        "stage": "after",
+        "files": 5000,
+        "images": 500,
+        "priorEdits": 100,
+        "joinMs": 3075,
+        "initialPages": 22,
+        "refreshMs": 55,
+        "refreshBodies": 1,
+        "byteChecks": 5000,
+        "restart": true,
+        "saves": [
+          {
+            "deliveredMs": 4,
+            "atDelivery": 64,
+            "compared": 5000,
+            "totalMs": 1322
+          },
+          {
+            "deliveredMs": 4,
+            "atDelivery": 64,
+            "compared": 5000,
+            "totalMs": 1273
+          },
+          {
+            "deliveredMs": 4,
+            "atDelivery": 64,
+            "compared": 5000,
+            "totalMs": 1280
+          }
+        ],
+        "nativeJournal": true,
+        "unchanged": [
+          {
+            "loadMs": 27,
+            "firstMs": 30,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 3,
+              "read": 2,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 5003,
+              "read": 2,
+              "binary": 5001
+            },
+            "reopenMs": 1264,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 30,
+            "firstMs": 33,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 3,
+              "read": 2,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 5003,
+              "read": 2,
+              "binary": 5001
+            },
+            "reopenMs": 1247,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 29,
+            "firstMs": 32,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 3,
+              "read": 2,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 5003,
+              "read": 2,
+              "binary": 5001
+            },
+            "reopenMs": 1252,
+            "reopenBodies": 0
+          }
+        ],
+        "changed": {
+          "loadMs": 27,
+          "firstMs": 80,
+          "firstCalls": {
+            "exists": 2,
+            "list": 1,
+            "stat": 8,
+            "read": 2,
+            "binary": 2,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenCalls": {
+            "exists": 2,
+            "list": 100,
+            "stat": 5008,
+            "read": 2,
+            "binary": 5002,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenMs": 1309,
+          "reopenBodies": 1
+        },
+        "upload": true
+      },
+      {
+        "stage": "before",
+        "files": 10000,
+        "images": 1000,
+        "priorEdits": 100,
+        "joinMs": 6454,
+        "initialPages": 42,
+        "refreshMs": 191,
+        "refreshBodies": 1,
+        "byteChecks": 10000,
+        "restart": true,
+        "saves": [
+          {
+            "deliveredMs": 3077,
+            "atDelivery": 10000,
+            "compared": 10000,
+            "totalMs": 3409
+          },
+          {
+            "deliveredMs": 3025,
+            "atDelivery": 10000,
+            "compared": 10000,
+            "totalMs": 3341
+          },
+          {
+            "deliveredMs": 3069,
+            "atDelivery": 10000,
+            "compared": 10000,
+            "totalMs": 3390
+          }
+        ],
+        "nativeJournal": true,
+        "unchanged": [
+          {
+            "loadMs": 55,
+            "firstMs": 89,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 2,
+              "read": 1,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 10002,
+              "read": 1,
+              "binary": 10001
+            },
+            "reopenMs": 2962,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 61,
+            "firstMs": 97,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 2,
+              "read": 1,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 10002,
+              "read": 1,
+              "binary": 10001
+            },
+            "reopenMs": 3126,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 65,
+            "firstMs": 105,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 2,
+              "read": 1,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 10002,
+              "read": 1,
+              "binary": 10001
+            },
+            "reopenMs": 3126,
+            "reopenBodies": 0
+          }
+        ],
+        "changed": {
+          "loadMs": 66,
+          "firstMs": 250,
+          "firstCalls": {
+            "exists": 2,
+            "list": 1,
+            "stat": 7,
+            "read": 1,
+            "binary": 2,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenCalls": {
+            "exists": 2,
+            "list": 100,
+            "stat": 10007,
+            "read": 1,
+            "binary": 10002,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenMs": 3298,
+          "reopenBodies": 1
+        },
+        "upload": true
+      },
+      {
+        "stage": "after",
+        "files": 10000,
+        "images": 1000,
+        "priorEdits": 100,
+        "joinMs": 6304,
+        "initialPages": 41,
+        "refreshMs": 115,
+        "refreshBodies": 1,
+        "byteChecks": 10000,
+        "restart": true,
+        "saves": [
+          {
+            "deliveredMs": 3,
+            "atDelivery": 64,
+            "compared": 10000,
+            "totalMs": 3096
+          },
+          {
+            "deliveredMs": 3,
+            "atDelivery": 64,
+            "compared": 10000,
+            "totalMs": 3097
+          },
+          {
+            "deliveredMs": 4,
+            "atDelivery": 64,
+            "compared": 10000,
+            "totalMs": 3172
+          }
+        ],
+        "nativeJournal": true,
+        "unchanged": [
+          {
+            "loadMs": 60,
+            "firstMs": 65,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 3,
+              "read": 2,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 10003,
+              "read": 2,
+              "binary": 10001
+            },
+            "reopenMs": 2953,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 66,
+            "firstMs": 70,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 3,
+              "read": 2,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 10003,
+              "read": 2,
+              "binary": 10001
+            },
+            "reopenMs": 3127,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 64,
+            "firstMs": 70,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 3,
+              "read": 2,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 10003,
+              "read": 2,
+              "binary": 10001
+            },
+            "reopenMs": 3099,
+            "reopenBodies": 0
+          }
+        ],
+        "changed": {
+          "loadMs": 63,
+          "firstMs": 167,
+          "firstCalls": {
+            "exists": 2,
+            "list": 1,
+            "stat": 8,
+            "read": 2,
+            "binary": 2,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenCalls": {
+            "exists": 2,
+            "list": 100,
+            "stat": 10008,
+            "read": 2,
+            "binary": 10002,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenMs": 3189,
+          "reopenBodies": 1
+        },
+        "upload": true
+      }
+    ]
+  },
+  "simulator": {
+    "model": "iPhone 18 Pro",
+    "runs": [
+      {
+        "stage": "before",
+        "files": 5000,
+        "images": 500,
+        "priorEdits": 100,
+        "joinMs": 4598,
+        "initialPages": 23,
+        "refreshMs": 115,
+        "refreshBodies": 1,
+        "byteChecks": 5000,
+        "restart": true,
+        "saves": [
+          {
+            "deliveredMs": 1725,
+            "atDelivery": 5000,
+            "compared": 5000,
+            "totalMs": 1940
+          },
+          {
+            "deliveredMs": 1746,
+            "atDelivery": 5000,
+            "compared": 5000,
+            "totalMs": 1967
+          },
+          {
+            "deliveredMs": 1716,
+            "atDelivery": 5000,
+            "compared": 5000,
+            "totalMs": 1931
+          }
+        ],
+        "nativeJournal": true,
+        "unchanged": [
+          {
+            "loadMs": 31,
+            "firstMs": 54,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 2,
+              "read": 1,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 5002,
+              "read": 1,
+              "binary": 5001
+            },
+            "reopenMs": 1832,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 32,
+            "firstMs": 54,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 2,
+              "read": 1,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 5002,
+              "read": 1,
+              "binary": 5001
+            },
+            "reopenMs": 1826,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 36,
+            "firstMs": 57,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 2,
+              "read": 1,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 5002,
+              "read": 1,
+              "binary": 5001
+            },
+            "reopenMs": 1887,
+            "reopenBodies": 0
+          }
+        ],
+        "changed": {
+          "loadMs": 32,
+          "firstMs": 145,
+          "firstCalls": {
+            "exists": 2,
+            "list": 1,
+            "stat": 7,
+            "read": 1,
+            "binary": 2,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenCalls": {
+            "exists": 2,
+            "list": 100,
+            "stat": 5007,
+            "read": 1,
+            "binary": 5002,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenMs": 1941,
+          "reopenBodies": 1
+        },
+        "upload": true
+      },
+      {
+        "stage": "after",
+        "files": 5000,
+        "images": 500,
+        "priorEdits": 100,
+        "joinMs": 4629,
+        "initialPages": 21,
+        "refreshMs": 73,
+        "refreshBodies": 1,
+        "byteChecks": 5000,
+        "restart": true,
+        "saves": [
+          {
+            "deliveredMs": 5,
+            "atDelivery": 64,
+            "compared": 5000,
+            "totalMs": 1792
+          },
+          {
+            "deliveredMs": 4,
+            "atDelivery": 64,
+            "compared": 5000,
+            "totalMs": 1800
+          },
+          {
+            "deliveredMs": 4,
+            "atDelivery": 64,
+            "compared": 5000,
+            "totalMs": 1821
+          }
+        ],
+        "nativeJournal": true,
+        "unchanged": [
+          {
+            "loadMs": 33,
+            "firstMs": 37,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 3,
+              "read": 2,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 5003,
+              "read": 2,
+              "binary": 5001
+            },
+            "reopenMs": 1775,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 32,
+            "firstMs": 38,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 3,
+              "read": 2,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 5003,
+              "read": 2,
+              "binary": 5001
+            },
+            "reopenMs": 1803,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 31,
+            "firstMs": 35,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 3,
+              "read": 2,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 5003,
+              "read": 2,
+              "binary": 5001
+            },
+            "reopenMs": 1796,
+            "reopenBodies": 0
+          }
+        ],
+        "changed": {
+          "loadMs": 36,
+          "firstMs": 107,
+          "firstCalls": {
+            "exists": 2,
+            "list": 1,
+            "stat": 8,
+            "read": 2,
+            "binary": 2,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenCalls": {
+            "exists": 2,
+            "list": 100,
+            "stat": 5008,
+            "read": 2,
+            "binary": 5002,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenMs": 1861,
+          "reopenBodies": 1
+        },
+        "upload": true
+      },
+      {
+        "stage": "before",
+        "files": 10000,
+        "images": 1000,
+        "priorEdits": 100,
+        "joinMs": 9286,
+        "initialPages": 44,
+        "refreshMs": 234,
+        "refreshBodies": 1,
+        "byteChecks": 10000,
+        "restart": true,
+        "saves": [
+          {
+            "deliveredMs": 3509,
+            "atDelivery": 10000,
+            "compared": 10000,
+            "totalMs": 3915
+          },
+          {
+            "deliveredMs": 3569,
+            "atDelivery": 10000,
+            "compared": 10000,
+            "totalMs": 3965
+          },
+          {
+            "deliveredMs": 3538,
+            "atDelivery": 10000,
+            "compared": 10000,
+            "totalMs": 3925
+          }
+        ],
+        "nativeJournal": true,
+        "unchanged": [
+          {
+            "loadMs": 60,
+            "firstMs": 106,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 2,
+              "read": 1,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 10002,
+              "read": 1,
+              "binary": 10001
+            },
+            "reopenMs": 3712,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 66,
+            "firstMs": 110,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 2,
+              "read": 1,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 10002,
+              "read": 1,
+              "binary": 10001
+            },
+            "reopenMs": 3648,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 69,
+            "firstMs": 119,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 2,
+              "read": 1,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 10002,
+              "read": 1,
+              "binary": 10001
+            },
+            "reopenMs": 3739,
+            "reopenBodies": 0
+          }
+        ],
+        "changed": {
+          "loadMs": 68,
+          "firstMs": 284,
+          "firstCalls": {
+            "exists": 2,
+            "list": 1,
+            "stat": 7,
+            "read": 1,
+            "binary": 2,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenCalls": {
+            "exists": 2,
+            "list": 100,
+            "stat": 10007,
+            "read": 1,
+            "binary": 10002,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenMs": 3891,
+          "reopenBodies": 1
+        },
+        "upload": true
+      },
+      {
+        "stage": "after",
+        "files": 10000,
+        "images": 1000,
+        "priorEdits": 100,
+        "joinMs": 9284,
+        "initialPages": 42,
+        "refreshMs": 143,
+        "refreshBodies": 1,
+        "byteChecks": 10000,
+        "restart": true,
+        "saves": [
+          {
+            "deliveredMs": 5,
+            "atDelivery": 64,
+            "compared": 10000,
+            "totalMs": 3718
+          },
+          {
+            "deliveredMs": 5,
+            "atDelivery": 64,
+            "compared": 10000,
+            "totalMs": 3644
+          },
+          {
+            "deliveredMs": 5,
+            "atDelivery": 64,
+            "compared": 10000,
+            "totalMs": 3633
+          }
+        ],
+        "nativeJournal": true,
+        "unchanged": [
+          {
+            "loadMs": 62,
+            "firstMs": 69,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 3,
+              "read": 2,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 10003,
+              "read": 2,
+              "binary": 10001
+            },
+            "reopenMs": 3598,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 69,
+            "firstMs": 75,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 3,
+              "read": 2,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 10003,
+              "read": 2,
+              "binary": 10001
+            },
+            "reopenMs": 3564,
+            "reopenBodies": 0
+          },
+          {
+            "loadMs": 67,
+            "firstMs": 74,
+            "firstCalls": {
+              "exists": 1,
+              "list": 1,
+              "stat": 3,
+              "read": 2,
+              "binary": 1
+            },
+            "reopenCalls": {
+              "exists": 1,
+              "list": 100,
+              "stat": 10003,
+              "read": 2,
+              "binary": 10001
+            },
+            "reopenMs": 3623,
+            "reopenBodies": 0
+          }
+        ],
+        "changed": {
+          "loadMs": 68,
+          "firstMs": 201,
+          "firstCalls": {
+            "exists": 2,
+            "list": 1,
+            "stat": 8,
+            "read": 2,
+            "binary": 2,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenCalls": {
+            "exists": 2,
+            "list": 100,
+            "stat": 10008,
+            "read": 2,
+            "binary": 10002,
+            "replace": 1,
+            "write": 1,
+            "remove": 1,
+            "rename": 1
+          },
+          "reopenMs": 3728,
+          "reopenBodies": 1
+        },
+        "upload": true
+      }
+    ]
+  }
+}

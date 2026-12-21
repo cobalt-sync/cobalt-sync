@@ -1,6 +1,8 @@
 # Cobalt Sync architecture plan: flat cost over years
 
-Status: draft, 2026-12-19.
+Status: historical design, 2026-12-19.
+
+> The [clean alpha design](CURRENT-STATE-SYNC.md) supersedes the periodic snapshot, cutover frame and build sequence below. This document preserves the original constraints, alternatives and validation scenarios. Beta.11 still uses the original feed.
 
 This plan comes from four independent reviews: server, device data path, convergence, and an adversarial review of what grows over time. A fifth reviewer critiqued the combined plan, and its fixes are folded in below (marked †).
 

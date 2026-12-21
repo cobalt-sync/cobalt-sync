@@ -1,0 +1,53 @@
+{
+  "files": 100000,
+  "images": 10000,
+  "bytes": 622942226,
+  "historyYears": 0,
+  "physical": {
+    "model": "iPhone 18 Pro Max",
+    "completedPass": {
+      "method": "native",
+      "compared": 100000,
+      "auditMs": 56580
+    },
+    "testStatus": "Timed out during the following WebKit pass. Device locked. Exclude from speed comparisons."
+  },
+  "simulator": {
+    "model": "iPhone 18 Pro",
+    "testStatus": "Passed",
+    "mode": "samples-only",
+    "results": {
+      "count": 100000,
+      "audits": [],
+      "samples": [
+        {
+          "method": "webKit",
+          "files": 300,
+          "ms": 237
+        },
+        {
+          "method": "webKit",
+          "files": 3000,
+          "ms": 1690
+        },
+        {
+          "method": "native",
+          "files": 300,
+          "ms": 28
+        },
+        {
+          "method": "native",
+          "files": 3000,
+          "ms": 281
+        }
+      ],
+      "indexMs": 557,
+      "hiddenPng": {
+        "unchangedSize": true,
+        "unchangedTimeWithinMs": 0.01,
+        "excludedFromSample": true,
+        "detectedByBothDirectChecks": true
+      }
+    }
+  }
+}

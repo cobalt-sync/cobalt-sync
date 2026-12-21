@@ -93,16 +93,18 @@ export class NativeVault {
       ? { size: info.size, mtime: info.mtimeMs }
       : undefined;
   }
-  async scan() {
+  async scan(readOnly = false, betweenFolders?: () => Promise<void>) {
     const found: string[] = [];
     const visit = async (dir: string, prefix: string, depth: number) => {
       const entries = await this.fs.readdir(dir, { withFileTypes: true });
+      if (betweenFolders) await betweenFolders();
       for (const entry of entries) {
         if (
           !entry.isFile() ||
           !/^\.cobalt-swap-[a-f0-9-]{36}\.json$/.test(entry.name)
         )
           continue;
+        if (readOnly) throw Error("Unfinished file replacement");
         const marker = this.path.join(dir, entry.name);
         try {
           const swap = JSON.parse(
@@ -128,13 +130,15 @@ export class NativeVault {
         if (entry.isDirectory() && depth < 23 && name.length < 400) {
           try {
             await visit(this.path.join(dir, entry.name), name + "/", depth + 1);
-          } catch {
+          } catch (error) {
+            if (readOnly) throw error;
             /* Tracked paths get individual read retries. */
           }
         } else if (entry.isFile() && supported(name)) found.push(name);
       }
     };
     await visit(await this.root, "", 0);
+    if (readOnly) return found;
     const paths = [...new Set([...found, ...this.recovered])];
     this.recovered.clear();
     return paths;

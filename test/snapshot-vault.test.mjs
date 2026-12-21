@@ -1,0 +1,267 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { clients } from "../scripts/fixtures.mjs";
+import { openCurrent } from "./lab-store.mjs";
+import {
+  signMember,
+  vaultSecret,
+  socketUrl,
+  recoveryHash,
+  recoveryAuth,
+} from "../shared/pairing.mjs";
+import { id } from "../shared/wire.mjs";
+import { hash, stamp, commitment } from "../shared/current-wire.mjs";
+import {
+  IndexedFiles,
+  prepareBatch,
+  signSuccessor,
+} from "../shared/current-client.mjs";
+import { certificateId } from "../shared/activation-identity.mjs";
+import { openVault } from "../server/snapshot-vault.mjs";
+import { backupPaired, inspectCopy } from "../server/paired-backup.mjs";
+import { startPairedServer } from "../server/paired-host.mjs";
+
+import { randomBytes } from "../shared/crypto.mjs";
+import {
+  deviceLink,
+  openDevices,
+  receiveDevice,
+  checkMembers,
+} from "../shared/snapshot-pair.mjs";
+import { pairedConfig, restoreWriter } from "../shared/paired-state.mjs";
+import { NodeStore } from "../shared/node-store.mjs";
+import { connectPaired } from "../shared/current-socket.mjs";
+import { download } from "../shared/current-pages.mjs";
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "cobalt-vault-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { devices, roster } = clients(3);
+  const [c] = devices;
+  const ownerRoot = randomBytes(32).toString("base64");
+  for (const d of devices) {
+    delete d.seed;
+    d.secret = vaultSecret(d.space, ownerRoot);
+    d.ownerRoot = ownerRoot;
+  }
+  const members = devices.map((d) =>
+    signMember(d.space, d.secret, {
+      device: d.device,
+      key: d.keys[d.device],
+      role: "owner",
+      label: "Lab",
+      ...d.people[d.device],
+    }),
+  );
+  const token = id();
+  const plan = {
+    space: c.space,
+    token,
+    epoch: 0,
+    owner: c.device,
+    members,
+    head: 0,
+  };
+  const initial = commitment({ sequence: 0, names: 0, rows: [] });
+  const profiles = Buffer.from("profiles");
+  const signatures = devices.map((d) =>
+    stamp(d, "migration-ready", [
+      certificateId(plan),
+      0,
+      0,
+      initial,
+      hash(profiles),
+    ]).toString("base64"),
+  );
+  const file = join(dir, "vault.sqlite");
+  openCurrent(file, roster).close();
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(
+      "CREATE TABLE vault_identity(singleton INTEGER PRIMARY KEY, roster TEXT, signatures TEXT, profiles BLOB, recovery TEXT); CREATE TABLE signed_head(singleton INTEGER PRIMARY KEY,token TEXT,root TEXT,proof BLOB); CREATE TABLE paired_members(device TEXT PRIMARY KEY,member TEXT);",
+    );
+    db.prepare("INSERT INTO vault_identity VALUES (1,?,?,?,?)").run(
+      JSON.stringify(plan),
+      JSON.stringify(signatures),
+      profiles,
+      recoveryHash(recoveryAuth(c.space, ownerRoot)),
+    );
+    db.prepare("INSERT INTO signed_head VALUES (1,?,?,?)").run(
+      token,
+      initial,
+      Buffer.alloc(0),
+    );
+  } finally {
+    db.close();
+  }
+  const store = openVault(dir).openActive();
+  try {
+    const view = { sequence: 0, names: 0, files: new IndexedFiles() };
+    const device = { ...c, activation: { token, initial } };
+    const write = prepareBatch(device, 1, view, [
+      { slot: id(), value: { path: "Test.md", text: "saved" } },
+    ]);
+    assert.throws(() => store.publish(write));
+    write.head = signSuccessor(device, view, initial, write.packet);
+    assert.equal(store.publish(write), 1);
+    assert.equal(store.publish(write), 1);
+  } finally {
+    store.close();
+  }
+  return { dir, c: { ...c, activation: { token, initial } }, members };
+}
+test("a standalone vault requires signed writes and restores from one database", async (t) => {
+  const { dir } = fixture(t);
+  const copy = join(dir, "restored");
+  const report = backupPaired(dir, copy);
+  assert.equal(report.files, 1);
+  assert.equal(report.sequence, 1);
+  const server = await startPairedServer({ dir: copy });
+  try {
+    assert.equal(
+      (await fetch("http://127.0.0.1:" + server.port + "/health")).status,
+      204,
+    );
+  } finally {
+    await server.close();
+  }
+  assert.deepEqual(inspectCopy(copy), report);
+  const corrupt = new DatabaseSync(join(copy, "vault.sqlite"));
+  try {
+    corrupt.exec("UPDATE objects SET body=x'00'");
+  } finally {
+    corrupt.close();
+  }
+  assert.throws(() => inspectCopy(copy), /Damaged snapshot object/);
+});
+async function live(t) {
+  const { dir, c, members } = fixture(t);
+  const host = await startPairedServer({ dir });
+  const server = "http://127.0.0.1:" + host.port;
+  Object.assign(c, { server, relay: socketUrl(server) });
+  const post = async (path, data) => {
+    const res = await fetch(server + path, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return { status: res.status, json: await res.json() };
+  };
+  const owner = await openDevices(c);
+  t.after(async () => {
+    owner.close();
+    await host.close();
+  });
+  return { owner, post, dir, c, members, host };
+}
+test("a fourth device joins only after approval, reads existing files, and syncs back to the original three", async (t) => {
+  const { owner, post, dir, c, host } = await live(t);
+  const list = await owner.list();
+  assert.equal(list.members.length, 3);
+  assert.equal(list.members.filter((m) => m.self).length, 1);
+  const invitation = await owner.create();
+  assert.equal(await invitation.poll(), "waiting");
+  const link = deviceLink(invitation.link);
+  let final;
+  const recv = receiveDevice(
+    link,
+    async (path, data) => {
+      if (path.endsWith("/join")) final = data;
+      return post(path, data);
+    },
+    "iPhone",
+  );
+  const { waiting } = await recv();
+  assert.match(waiting, /^\d{4} \d{4}$/);
+  assert.equal(await invitation.poll(), "confirm");
+  assert.equal(await invitation.approve("000"), false);
+  assert.equal((await recv()).waiting, waiting);
+  assert.equal((await owner.list()).members.length, 3);
+  await assert.rejects(
+    receiveDevice(deviceLink(invitation.link), post, "Other")(),
+  );
+  assert.equal(await invitation.approve(waiting), true);
+  const { config } = await recv();
+  assert.equal(await invitation.poll(), "finished");
+  assert.equal((await owner.list()).members.length, 4);
+  assert.equal((await post("/v1/devices/join", final)).status, 403);
+  const route = await restoreWriter(
+    config,
+    new NodeStore(join(dir, "writer")),
+    new NodeStore(join(dir, "projection")),
+  );
+  const d = pairedConfig(config, route);
+  const newDevice = await openDevices(d);
+  assert(
+    (await newDevice.list()).members.some(
+      (m) => m.self && m.label.startsWith("iPhone"),
+    ),
+  );
+  newDevice.close();
+  const connect = (dev) =>
+    connectPaired(
+      dev,
+      () => {},
+      () => {},
+    );
+  const read = async (dev, socket) => {
+    const head = await socket.snapshot(id());
+    const view = await download(dev, "paired", head, socket.read);
+    await socket.release(head.snapshot.lease);
+    return { root: commitment(head.snapshot), view };
+  };
+  const remote = await connect(d);
+  const { root, view } = await read(d, remote);
+  const [slot, note] = [...view.files][0];
+  assert.equal(note.text, "saved");
+  const write = prepareBatch(d, 1, view, [
+    { slot, value: { path: note.path, text: "updated on phone" } },
+  ]);
+  write.head = signSuccessor(d, view, root, write.packet);
+  assert.equal(await remote.publish(write), 2);
+  remote.close();
+  const original = await connect(c);
+  const back = await read(c, original);
+  assert.equal(back.view.files.get(slot).text, "updated on phone");
+  original.close();
+  assert.equal(backupPaired(dir, join(dir, "copy")).sequence, 2);
+  const restart = await startPairedServer({ dir: join(dir, "copy") });
+  try {
+    const next = {
+      ...c,
+      server: "http://127.0.0.1:" + restart.port,
+      keys: { ...c.keys },
+    };
+    delete next.keys[d.device];
+    next.relay = socketUrl(next.server);
+    const again = await connect(next);
+    assert.equal((await again.snapshot(id(), back.root)).unchanged, true);
+    assert.equal(next.keys[d.device], d.keys[d.device]);
+    again.close();
+  } finally {
+    await restart.close();
+  }
+});
+test("closing the owner screen invalidates an unused QR and invalid lists are rejected", async (t) => {
+  const { owner, c, post, members } = await live(t);
+  const invite = await owner.create();
+  const link = deviceLink(invite.link);
+  const scan = receiveDevice(link, post, "Laptop");
+  assert((await scan()).waiting);
+  owner.close();
+  await new Promise((r) => setTimeout(r, 50));
+  await assert.rejects(scan());
+  const verify = (members) =>
+    checkMembers(c, { members, token: c.activation.token });
+  assert.throws(() => verify(members.slice(1)));
+  assert.throws(() => verify([...members, members[0]]));
+  assert.throws(() =>
+    verify([{ ...members[0], label: "Other" }, ...members.slice(1)]),
+  );
+  assert.throws(() =>
+    deviceLink(invite.link.replace(/until=\d+/, "until=1000000000000")),
+  );
+  assert.throws(() => deviceLink("https://invalid.example"));
+});

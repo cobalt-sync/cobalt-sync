@@ -1,0 +1,17 @@
+{
+  "device": "iPhone 18 Pro Simulator, iOS 27.0",
+  "scope": "Isolated WebKit XCTest with synthetic beta data. Index reopen excludes Obsidian startup and beta archive loading. Verification includes creating a full comparison checkpoint. The simulated device did not perform a server migration.",
+  "files": 5000,
+  "images": 500,
+  "bytes": 30309204,
+  "prepareMs": 244,
+  "prepareFileReads": 0,
+  "reopenMs": 10,
+  "reopenIndexReads": 1,
+  "reopenFileReads": 0,
+  "reopenWrites": 0,
+  "verifyMs": 6475,
+  "verifiedFiles": 5000,
+  "checkpointVerified": true,
+  "silentImagePreserved": true
+}

@@ -1,17 +1,8 @@
-# Cobalt Sync server. Start it, then read the log for your setup link:
-#
-#   docker compose up -d && docker compose logs cobalt-sync
-#
-# Optional settings (in a .env file next to this one):
-#   PUBLIC_URL    how your devices reach this server, e.g. https://notes.example.com
-#                 (adds a QR code to the setup log). Phones need HTTPS unless the
-#                 address is on your home network or Tailscale.
-#   COBALT_SYNC_PORT   port on this machine (8787)
-#   COBALT_SYNC_DATA   folder or volume for everything the server stores. Must be a
-#                 local disk (Unraid: /mnt/cache/appdata/cobalt-sync, with
-#                 COBALT_SYNC_UID=99 and COBALT_SYNC_GID=100).
-#
-# Want PostgreSQL or S3-compatible storage instead? See compose.external.yaml.
+# Snapshot server. Only for a new, empty volume, start with
+# COBALT_SETUP=1 docker compose up -d --build
+# docker compose exec cobalt-sync cat /data/setup-code.txt
+# Use HTTPS for remote devices. Keep the normal setup default off.
+# COBALT_SYNC_DATA must point to a local disk or volume.
 services:
   cobalt-sync:
     build: .
@@ -22,6 +13,7 @@ services:
     ports:
       - "127.0.0.1:${COBALT_SYNC_PORT:-8787}:8787"
     environment:
+      COBALT_SETUP: "${COBALT_SETUP:-0}"
       PUBLIC_URL: ${PUBLIC_URL:-}
       TRUST_PROXY: ${TRUST_PROXY:-0}
       SETUP_LOG: ${SETUP_LOG:-1}

@@ -24,6 +24,19 @@ const { Channel } = await import(
 );
 const noop = () => {};
 
+// A cold store lists immutable records without reading them or checking every size.
+// Measure the files independently so the test sees all persisted bytes.
+async function storedBytes(adapter, dir = "state") {
+  const { files, folders } = await adapter.list(dir);
+  let total = 0;
+  for (const path of files) {
+    assert(!path.endsWith(".tmp"), "Uncommitted record " + path);
+    total += (await adapter.stat(path)).size;
+  }
+  for (const folder of folders) total += await storedBytes(adapter, folder);
+  return total;
+}
+
 test("offline folder survives restart, transfers over WebSocket and reopens above 64 MiB", async (t) => {
   const clean = [];
   t.after(async () => {
@@ -81,6 +94,7 @@ test("offline folder survives restart, transfers over WebSocket and reopens abov
   const offline = await boot(a);
   await offline.files.sync({ all: true });
   await offline.store.checkpoint();
+  assert.equal(await storedBytes(offline.adapter), offline.store.storageBytes);
   assert(offline.store.storageBytes > maxArchiveBytes * 2);
   assert(offline.channel.pending > 50);
   offline.channel.dispose();
@@ -123,7 +137,12 @@ test("offline folder survives restart, transfers over WebSocket and reopens abov
     assert.equal(replica.files.held.size, 0);
     assert.equal(replica.channel.pending, 0);
     assert.equal(replica.files.history.count, expected);
-    assert(replica.store.storageBytes > maxArchiveBytes);
+    const bytes = await storedBytes(replica.adapter);
+    assert(bytes > maxArchiveBytes);
+    assert.equal(
+      replica.store.storageBytes,
+      replica === left ? undefined : bytes,
+    );
     assert.deepEqual(replica.store.list("outbox"), []);
   }
   const cold = await boot(b);
@@ -138,7 +157,7 @@ test("offline folder survives restart, transfers over WebSocket and reopens abov
       " files verified, " +
       expected +
       " frames, " +
-      cold.store.storageBytes +
+      (await storedBytes(cold.adapter)) +
       " bytes on disk",
   );
 });

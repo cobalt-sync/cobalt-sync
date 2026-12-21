@@ -1,3 +1,4 @@
+import { confirmBrowser, verificationUrl } from "./browser-confirm";
 import { newRequest, acceptOffer } from "../shared/scan.mjs";
 import { generateKeyPair } from "../shared/crypto.mjs";
 import { renderSVG } from "uqr";
@@ -387,6 +388,7 @@ export class RestoreModal extends Modal {
     private done: (config: Joined) => Promise<void>,
     private link?: RestoreLink,
     private choice?: RecoveryChoice,
+    private preflight?: () => Promise<void>,
   ) {
     super(app);
   }
@@ -771,6 +773,8 @@ export class RestoreModal extends Modal {
     window.clearTimeout(this.deadline);
     this.screen("Connecting…", "Getting your notes ready.");
     try {
+      await this.preflight?.();
+      if (this.closed) return;
       const config = await recover({
         server: this.server,
         key,
@@ -778,8 +782,37 @@ export class RestoreModal extends Modal {
         label: deviceLabel(),
         autoLabel: true,
         source: this.source,
-        http: this.post,
+        http: async (route: string, body: Record<string, unknown>) => {
+          if (route !== "/v1/recover" || !this.preflight)
+            return this.post(route, body);
+          const origin = new URL(this.server).origin;
+          if (
+            new URL(origin).protocol !== "https:" &&
+            new URL(origin).hostname !== "127.0.0.1"
+          )
+            throw Error("Use the HTTPS server address.");
+          const start = await this.post(route, { ...body, origin });
+          if (start.status !== 202 || this.closed) return start;
+          const pending = fields(fields(start.json).pending);
+          const url = verificationUrl(origin, pending.link);
+          this.titleEl.setText("Verify recovery");
+          this.prompt = new AbortController();
+          return confirmBrowser(
+            this.contentEl,
+            url,
+            this.prompt.signal,
+            async () => {
+              const result = await this.post(route, {
+                ...body,
+                origin,
+                wait: pending.wait,
+              });
+              return result.status === 202 ? undefined : result;
+            },
+          );
+        },
       });
+      if (this.closed) return;
       await this.done(config);
       this.close();
       new Notice("Connected.");

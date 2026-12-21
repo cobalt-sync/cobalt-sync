@@ -20,7 +20,12 @@ export class AdapterStore implements Store {
   private writing = new Map<string, number>();
   get storageBytes() {
     let total = 0;
-    for (const size of this.sizes.values()) if (size > 0) total += size;
+    // A cold store has only listed some files. Omit the size in Sync details
+    // until it is known, without requesting extra stats at startup.
+    for (const size of this.sizes.values()) {
+      if (size < 0) return undefined;
+      total += size;
+    }
     return total;
   }
   private chain: Promise<void> = Promise.resolve();
@@ -46,7 +51,7 @@ export class AdapterStore implements Store {
         if (temp && paths.has(dest)) return;
         const key = dest.slice(home.length + 1);
         const lazy =
-          /^(?:history|pieces|index)\/\d{12}\.json$|^outbox\/\d{12}-[0-9a-f]{48}\.json$|^notes\/[0-9a-f]{48}\.json$/.test(
+          /^(?:history|pieces|index)\/\d{12}\.json$|^(?:outbox|uploads)\/\d{12}-[0-9a-f]{48}\.json$|^notes\/[0-9a-f]{48}\.json$/.test(
             key,
           );
         // A record read later is size-checked then. Listing it is enough.

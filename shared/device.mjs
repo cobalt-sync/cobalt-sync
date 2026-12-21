@@ -22,6 +22,19 @@ export function socketAllowed(url) {
 
 /** @returns {string} empty when valid, otherwise the first problem found */
 export function checkDevice(c) {
+  return checkDeviceFields(c) || checkDeviceKeys(c);
+}
+
+export function checkDeviceKeys({ device, keys, privateKey }) {
+  for (const [id, key] of Object.entries(keys))
+    if (!validId(id) || !validPublicKey(key)) return "Invalid roster entry";
+  if (!keys[device]) return "This device is not in its own roster";
+  return validKeyPair(privateKey, keys[device]) ? "" : "Invalid device key";
+}
+
+// The startup path runs checkDeviceKeys in a worker. Field
+// validation alone must never authorize use of a device.
+export function checkDeviceFields(c) {
   if (!c || typeof c !== "object") return "Device file is not an object";
   if (!validId(c.space)) return "Invalid space";
   if (!validId(c.device)) return "Invalid device";
@@ -35,11 +48,6 @@ export function checkDevice(c) {
   if (c.privateKey.startsWith("-----BEGIN"))
     return "Earlier vault. Use the matching earlier build to export it.";
   if (!c.keys || typeof c.keys !== "object") return "Missing roster";
-  for (const [device, key] of Object.entries(c.keys))
-    if (!validId(device) || !validPublicKey(key)) return "Invalid roster entry";
-  if (!c.keys[c.device]) return "This device is not in its own roster";
-  if (!validKeyPair(c.privateKey, c.keys[c.device]))
-    return "Invalid device key";
   if (!c.people?.[c.device]?.name) return "Missing display name";
   if (c.relay === undefined) {
     // Lab devices reach a server on this machine by port.
