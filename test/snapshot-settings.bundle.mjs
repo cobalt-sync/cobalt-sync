@@ -1,4 +1,5 @@
 // Exercise the emitted plugin without opening a personal Obsidian vault.
+import { defer } from "./cleanup.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -280,7 +281,7 @@ test("an invite received during load waits for a confirmed empty device", async 
 test("packaged settings create the first device, open the dashboard, export a kit and verify a restore", async (t) => {
   const dir = temp(t);
   const server = await startPairedServer({ dir, setup: true });
-  t.after(() => server.close());
+  defer(t, () => server.close());
   const origin = "http://127.0.0.1:" + server.port;
   const p = new out.exports.default();
   await p.onload();

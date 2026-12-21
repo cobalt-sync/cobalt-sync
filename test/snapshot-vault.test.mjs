@@ -1,3 +1,4 @@
+import { defer } from "./cleanup.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -38,7 +39,7 @@ import { connectPaired } from "../shared/current-socket.mjs";
 import { download } from "../shared/current-pages.mjs";
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "cobalt-vault-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  defer(t, () => rmSync(dir, { recursive: true, force: true }));
   const { devices, roster } = clients(3);
   const [c] = devices;
   const ownerRoot = randomBytes(32).toString("base64");
@@ -140,6 +141,7 @@ test("a standalone vault requires signed writes and restores from one database",
 async function live(t) {
   const { dir, c, members } = fixture(t);
   const host = await startPairedServer({ dir });
+  defer(t, () => host.close());
   const server = "http://127.0.0.1:" + host.port;
   Object.assign(c, { server, relay: socketUrl(server) });
   const post = async (path, data) => {
@@ -150,10 +152,7 @@ async function live(t) {
     return { status: res.status, json: await res.json() };
   };
   const owner = await openDevices(c);
-  t.after(async () => {
-    owner.close();
-    await host.close();
-  });
+  defer(t, () => owner.close());
   return { owner, post, dir, c, members, host };
 }
 test("a fourth device joins only after approval, reads existing files, and syncs back to the original three", async (t) => {

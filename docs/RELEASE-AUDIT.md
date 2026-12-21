@@ -2,7 +2,7 @@
 
 ## Scope
 
-The review covered the repository, the installed plugin files and both Linux image architectures. Automated checks parsed 212 JavaScript and TypeScript files plus five inline scripts, checked import targets, and examined JSON, YAML, shell, Swift, XML, SVG, CSS and local documentation links. Manual review focused on startup, pairing, filesystem access, backup scheduling, packaging and deployment configuration. This is a release audit. Independent security review and physical device testing remain separate work.
+The review covered the repository, the installed plugin files and both Linux image architectures. Automated checks parsed 213 JavaScript and TypeScript files plus five inline scripts, checked import targets, and examined JSON, YAML, shell, Swift, XML, SVG, CSS and local documentation links. Manual review focused on startup, pairing, filesystem access, backup scheduling, packaging and deployment configuration. This is a release audit. Independent security review and physical device testing remain separate work.
 
 ## Findings and changes
 
@@ -19,6 +19,8 @@ The review covered the repository, the installed plugin files and both Linux ima
 - All 363 standard tests passed on Node 22 and Node 26. All four packaged release tests passed. Five additional transfer and guided tests passed, including 253 synthetic files. The site passed nine viewport sizes.
 - A disposable device ran the published beta 18 plugin, then beta 19 against a local copy of the beta 18 server code. It retained the device record and local snapshot and reached **Up to date**. A separate photo test decoded a synthetic invitation and confirmed that the QR decoder stayed unloaded until use.
 - Linux ARM64 and AMD64 passed setup, device enrollment, restart with setup disabled, and backup verification. The Unraid template ran under UID 99 and GID 100 with the application filesystem read-only and Linux capabilities dropped. AMD64 ran under emulation. These were isolated tests, with no changes to the live server or personal vault.
+
+The Windows run exposed a teardown error in the test harness. The affected tests now close client connections and SQLite handles before removing temporary directories.
 
 ## Backup growth experiment
 

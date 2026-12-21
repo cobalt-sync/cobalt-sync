@@ -12,6 +12,7 @@ on:
       - "plugin/**"
       - "shared/**"
       - "server/**"
+      - "test/**"
       - "scripts/build.mjs"
       - "scripts/smoke-image.sh"
       - "scripts/smoke-owner.mjs"

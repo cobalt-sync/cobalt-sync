@@ -1,3 +1,4 @@
+import { defer } from "./cleanup.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
@@ -23,7 +24,7 @@ test("clean install requires opt-in and an empty directory, a valid code and a s
   const dir = temp(t);
   await assert.rejects(startPairedServer({ dir }));
   const host = await startPairedServer({ dir, setup: true });
-  t.after(() => host.close());
+  defer(t, () => host.close());
   const url = "http://127.0.0.1:" + host.port;
   assert.match(await (await fetch(url + "/")).text(), /first device/);
   const code = readFileSync(join(dir, "setup-code.txt"), "utf8");
@@ -98,7 +99,7 @@ test("removal drops online writers and pending approvals, survives backups and r
     keys: config.recovered.keys,
   };
   const phone = await openDevices(d);
-  t.after(() => phone.close());
+  defer(t, () => phone.close());
   const stale = await browser(phone);
   const open = () => api("open", {});
   assert.equal((await open()).status, 403);
@@ -180,7 +181,7 @@ test("removal drops online writers and pending approvals, survives backups and r
   const copy = join(dir, "backup");
   assert.equal(backupPaired(dir, copy).files, 1);
   const host = await startPairedServer({ dir: copy });
-  t.after(() => host.close());
+  defer(t, () => host.close());
   const server = "http://127.0.0.1:" + host.port;
   const reload = (dev) => ({ ...dev, server, relay: socketUrl(server) });
   await assert.rejects(openDevices(reload(d)));

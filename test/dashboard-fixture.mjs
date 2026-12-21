@@ -1,3 +1,4 @@
+import { defer } from "./cleanup.mjs";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import { prepareVault } from "../shared/snapshot-setup.mjs";
 import { openDevices } from "../shared/snapshot-pair.mjs";
 export const temp = (t) => {
   const d = mkdtempSync(join(tmpdir(), "cobalt-dashboard-"));
-  t.after(() => rmSync(d, { recursive: true, force: true }));
+  defer(t, () => rmSync(d, { recursive: true, force: true }));
   return d;
 };
 export const post = async (origin, path, q) => {
@@ -20,14 +21,14 @@ export const post = async (origin, path, q) => {
 export async function fresh(t) {
   const dir = temp(t);
   const host = await startPairedServer({ dir, setup: true });
-  t.after(() => host.close());
+  defer(t, () => host.close());
   const origin = "http://127.0.0.1:" + host.port;
   const code = readFileSync(join(dir, "setup-code.txt"), "utf8").trim();
   const setup = prepareVault(origin, code, "Test owner", "Mac");
   const raw = await setup.create(post);
   const c = { ...raw, activation: raw.recovered };
   const ch = await openDevices(c);
-  t.after(() => ch.close());
+  defer(t, () => ch.close());
   const api = async (action, data = {}, session = "", headers = {}) => {
     const r = await fetch(origin + "/v1/dashboard", {
       method: "POST",

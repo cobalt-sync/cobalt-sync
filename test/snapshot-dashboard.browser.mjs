@@ -1,5 +1,6 @@
 // Run with node --test test/snapshot-dashboard.browser.mjs after installing Chromium.
 // Every browser request stays within this process and the local test fixture.
+import { defer } from "./cleanup.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fresh, post } from "./dashboard-fixture.mjs";
@@ -18,9 +19,9 @@ test("dashboard with a virtual platform authenticator on desktop and phone", asy
     () => {},
     () => {},
   );
-  t.after(() => socket.close());
+  defer(t, () => socket.close());
   const browser = await chromium.launch({ headless: true });
-  t.after(() => browser.close());
+  defer(t, () => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(5000);
   const cdp = await page.context().newCDPSession(page);

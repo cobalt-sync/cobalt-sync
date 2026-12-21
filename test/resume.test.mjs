@@ -1,6 +1,7 @@
 // A returning device resumes at its feed checkpoint instead of downloading
 // and verifying the whole server feed again. The real plugin channel talks to
 // a real sync server over a loopback WebSocket.
+import { defer } from "./cleanup.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -22,7 +23,7 @@ const { Channel } = await import("../plugin/channel.ts");
 
 function lab(t, count) {
   const dir = mkdtempSync(join(tmpdir(), "cobalt-resume-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  defer(t, () => rmSync(dir, { recursive: true, force: true }));
   const pair = generateKeyPair(),
     device = id(),
     space = id();
@@ -41,8 +42,11 @@ function lab(t, count) {
 }
 async function seed(lab, frames = lab.frames) {
   const storage = await openStorage({ dir: join(lab.dir, "server") });
-  for (const f of frames) await storage.append(f.id, JSON.stringify(f));
-  await storage.close();
+  try {
+    for (const f of frames) await storage.append(f.id, JSON.stringify(f));
+  } finally {
+    await storage.close();
+  }
 }
 async function serve(t, lab) {
   const server = await startSyncServer({
@@ -52,7 +56,7 @@ async function serve(t, lab) {
   // Some tests stop the server early. Close it only once.
   let closed;
   const close = () => (closed ??= server.close());
-  t.after(close);
+  defer(t, close);
   return { port: server.port, close };
 }
 // One app launch: a channel over the same local store.
@@ -65,7 +69,7 @@ function launch(t, lab, server, have) {
     { change: (_, frame) => seen.push(frame.id), presence() {}, state() {} },
     have,
   );
-  t.after(() => channel.dispose());
+  defer(t, () => channel.dispose());
   return { channel, seen, store };
 }
 async function settle(channel) {
@@ -221,9 +225,9 @@ test("waking reconnects at once and replaces a silent socket", async (t) => {
 
 test("a server page is bounded by frame count and by size", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "cobalt-page-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  defer(t, () => rmSync(dir, { recursive: true, force: true }));
   const storage = await openStorage({ dir });
-  t.after(() => storage.close());
+  defer(t, () => storage.close());
   const big = "x".repeat(1024 * 1024 - 8);
   for (let i = 0; i < 3; i++) await storage.append(id(), big + i);
   for (let i = 0; i < 100; i++) await storage.append(id(), "small" + i);
