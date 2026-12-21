@@ -1303,7 +1303,7 @@ async function together(t, options = {}) {
       [...l.files].map(([k, v]) => [k, v.toString()]),
       [...l.view.files.values()].map((f) => [f.path, f.text]),
     ])
-      assert.deepEqual(files, Object.entries(expected));
+      assert.deepEqual(Object.fromEntries(files), expected);
   };
   return { ...l, r, slot, put, theirs, same, reopen: create };
 }
@@ -1379,6 +1379,141 @@ test("an interrupted merge is neither repeated nor copied", async (t) => {
     await (await l.reopen()).sync();
     l.same({ "Day.md": later ? once.replace("theirs", "changed") : once });
   }
+});
+
+test("a pass stopped by an open note does not mistake synced text for an edit", async (t) => {
+  const l = await together(t);
+  const z = id();
+  l.write([{ slot: z, value: { path: "Open.md", text: "z" } }]);
+  await l.r.sync();
+  for (const first of [true, false]) {
+    let open = true;
+    const r = await l.reopen({
+      guard: (path) => {
+        if (open && path === (first ? "Open.md" : "Day.md"))
+          throw Error("Open note has unsaved changes");
+      },
+    });
+    const list = "eggs" + first;
+    l.write([{ slot: z, value: { path: "Open.md", text: list } }]);
+    l.theirs(list + "\n");
+    await assert.rejects(r.sync(), /unsaved/);
+    l.write([{ slot: z, value: { path: "Open.md", text: list + "\nmilk" } }]);
+    l.theirs(list + "\nmilk\n");
+    await assert.rejects(r.sync(), /unsaved/);
+    l.write([{ slot: z, value: { path: "Open.md", text: list + "\nsoy" } }]);
+    l.theirs(list + "\nsoy milk\n");
+    open = false;
+    while ((await r.sync()).more);
+    const now = Object.fromEntries(
+      [...l.files].map(([k, v]) => [k, v.toString()]),
+    );
+    assert.deepEqual(now, {
+      "Day.md": list + "\nsoy milk\n",
+      "Open.md": list + "\nsoy",
+    });
+  }
+});
+
+test("an edit that follows an interrupted merge into a renamed note is kept", async (t) => {
+  for (const [next, expected] of [
+    [other.replace("two", "two later"), merged.replace("two", "two later")],
+    [other.replace("one", "one later"), undefined],
+  ]) {
+    const l = await together(t);
+    let stop = false;
+    const r = await l.reopen({
+      disk: {
+        ...l.disk,
+        async trashVerified(...args) {
+          await l.disk.trashVerified(...args);
+          stop = true;
+        },
+      },
+      store: {
+        ...l.store,
+        write(k, v) {
+          if (stop) throw Error("Closed");
+          return l.store.write(k, v);
+        },
+      },
+    });
+    l.put("Day.md", mine);
+    l.theirs(other, "Today.md");
+    await assert.rejects(r.sync(), /Closed/);
+    assert.equal(l.files.get("Today.md").toString(), merged);
+    l.theirs(next, "Today.md");
+    const reopened = await l.reopen();
+    while ((await reopened.sync()).more);
+    l.same(
+      expected
+        ? { "Today.md": expected }
+        : { "Today.md": next, [draft("Today.md", merged)]: merged },
+    );
+  }
+});
+
+test("an interrupted merge is only ever applied to its own note", async (t) => {
+  const l = await together(t);
+  const twin = id();
+  l.write([{ slot: twin, value: { path: "Twin.md", text: "start" } }]);
+  await l.r.sync();
+  let stop = false;
+  const r = await l.reopen({
+    disk: {
+      ...l.disk,
+      async replace(...args) {
+        await l.disk.replace(...args);
+        stop = true;
+      },
+    },
+    store: {
+      ...l.store,
+      write(k, v) {
+        if (stop) throw Error("Closed");
+        return l.store.write(k, v);
+      },
+    },
+  });
+  l.put("Day.md", mine);
+  l.theirs(other);
+  await assert.rejects(r.sync(), /Closed/);
+  assert.equal(l.files.get("Day.md").toString(), merged);
+  l.put("Twin.md", merged);
+  l.write([{ slot: twin, value: { path: "Twin.md", text: "changed" } }]);
+  const next = await l.reopen();
+  while ((await next.sync()).more);
+  l.same({
+    "Day.md": merged,
+    "Twin.md": "changed",
+    [draft("Twin.md", merged)]: merged,
+  });
+});
+
+test("an edit saved while a renamed note gives way is kept", async (t) => {
+  const l = await together(t);
+  const slot = id();
+  l.write([{ slot, value: { path: "C.md", text: "c" } }]);
+  await l.r.sync();
+  const r = await l.reopen({
+    disk: {
+      ...l.disk,
+      async replace(path, ...args) {
+        await l.disk.replace(path, ...args);
+        if (path === draft("X.md", shared)) l.put("X.md", "typed just now");
+      },
+    },
+  });
+  const row = await r.capture("Day.md");
+  l.files.delete("Day.md");
+  l.put("X.md", shared);
+  await r.record(row, "X.md");
+  l.write([{ slot, value: { path: "X.md", text: "c" } }]);
+  await assert.rejects(r.sync(), /changed during sync/);
+  for (let i = 0; i < 4; i++) await r.sync();
+  assert.equal(l.files.get("X.md").toString(), "c");
+  const texts = [...l.view.files.values()].map((f) => f.text);
+  assert(texts.includes("typed just now") && texts.includes(shared));
 });
 
 test("a rename here and an edit there reach the same note", async (t) => {
@@ -1491,6 +1626,32 @@ test("a renamed folder is sent together", async (t) => {
   assert.equal(l.view.sequence - before, 2);
   assert.equal(l.view.files.size, 101);
   assert(![...l.view.files.values()].some((f) => f.path.startsWith("a/")));
+  // Also when another device edited every one of those notes.
+  const slots = [...l.view.files].filter(([, f]) => f.path.startsWith("b/"));
+  const rows = [];
+  for (const [, f] of slots) rows.push([f, await l.r.capture(f.path)]);
+  for (let i = 0; i < slots.length; i += 50)
+    l.write(
+      slots.slice(i, i + 50).map(([slot, f]) => ({
+        slot,
+        value: { path: f.path, text: f.text + "!" },
+      })),
+    );
+  for (const [f, row] of rows) {
+    const to = f.path.replace("b/", "c/");
+    l.files.delete(f.path);
+    l.put(to, f.text);
+    await l.r.record(row, to);
+  }
+  const edited = l.view.sequence;
+  do result = await l.r.sync();
+  while (result.more);
+  assert.equal(l.view.sequence - edited, 2);
+  for (const [f] of rows)
+    assert.equal(
+      l.files.get(f.path.replace("b/", "c/")).toString(),
+      f.text + "!",
+    );
 });
 
 test("a renamed note gives way to a new one with the same name", async (t) => {

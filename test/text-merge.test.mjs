@@ -62,8 +62,20 @@ test("anything ambiguous is refused", () => {
     // One side is a different note.
     ["saved", "other\ntext", "new\nsaved"],
     ["x\n", "x\nbuy milk\n", "x\nbuy milk and eggs\n"],
+    // A property changed or removed while its list grows.
+    ["---\nt:\n- a\n---\n", "---\nt: []\n---\n", "---\nt:\n- a\n- b\n---\n"],
+    [
+      "---\nb: 1\nt:\n- a\n---\n",
+      "---\nb: 1\n---\n",
+      "---\nb: 1\nt:\n- a\n- b\n---\n",
+    ],
+    [
+      "---\na: |\n  x\n---\n",
+      "---\na: |\n  x\n  y\n---\n",
+      "---\na: |\n  x\n  z\n---\n",
+    ],
     ["---\na: 1\n---\n", "---\na: 1\nb: 1\n---\n", "---\nb: 2\na: 1\n---\n"],
-    ["text", "---\na: 1\n---\ntext", "---\nb: 1\n---\ntext"],
+    ["text", "---\na: 1\n---\ntext", "---\na: 2\n---\ntext"],
   ]) {
     assert.equal(merge(base, a, b), undefined, a);
     assert.equal(merge(base, b, a), undefined, b);
@@ -76,6 +88,32 @@ test("properties and line endings survive", () => {
     "---\na: 2\nb: 1\n---\nx",
     "---\na: 1\nb: 2\n---\nx1",
     "---\na: 2\nb: 2\n---\nx1",
+  );
+  const note = (properties, body = "x") => `---\n${properties}---\n${body}`;
+  // A tag on one device and a due date on the other, in either direction.
+  const tags = "tags:\n  - a\n";
+  both(
+    note(tags),
+    note(tags + "  - c\n"),
+    note(tags + "due: 1\n"),
+    note(tags + "  - c\ndue: 1\n"),
+  );
+  assert.equal(
+    merge(note(tags), note(tags + "  - l\n"), note(tags + "  - i\n")),
+    note(tags + "  - i\n  - l\n"),
+  );
+  // Properties added while the text or other properties change.
+  both("x", note("a: 1\n"), "top\nx", note("a: 1\n", "top\nx"));
+  assert.equal(
+    merge("x", note("l: 1\n"), note("i: 1\n")),
+    note("i: 1\nl: 1\n"),
+  );
+  both(note("a: 1\n"), "x", note("a: 1\n", "x\ny"), "x\ny");
+  both(
+    note("a: 1\nb: 1\n"),
+    note("b: 1\n"),
+    note("a: 1\nb: 2\n"),
+    note("b: 2\n"),
   );
   assert.equal(
     merge("a\r\nb\r\n", "a1\r\nb\r\n", "a\r\nb1\r\n"),

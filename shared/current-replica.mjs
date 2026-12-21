@@ -320,6 +320,10 @@ export async function currentReplica(
       await disk.replace(path, expected, to, () => guard(path, expected));
       writes++;
     }
+    // One batch, or a single larger file.
+    const room = (size) =>
+      changes.length < maxChanges &&
+      (!changes.length || bytes + size <= 8 * 1024 * 1024);
     function queue(slot, path, content) {
       if (handled.size && changes.length) {
         more = true;
@@ -329,10 +333,7 @@ export async function currentReplica(
         review.add(path);
         return;
       }
-      if (
-        changes.length === maxChanges ||
-        (changes.length && bytes + content.length > 8 * 1024 * 1024)
-      ) {
+      if (!room(content.length)) {
         more = true;
         return;
       }
@@ -374,7 +375,7 @@ export async function currentReplica(
         !(await preserve(path, bytes))
       )
         return false;
-      vacated.add(owner);
+      vacated.set(owner, hash(bytes));
       return true;
     }
     // Fetch the version both edits started from only when they collide. An
@@ -383,7 +384,8 @@ export async function currentReplica(
       const edited = hash(local);
       // The merged file was written, but its journal entry was not. It
       // already contains the version recorded here.
-      if (old && state.merged?.edited === edited) old = state.merged.row;
+      const left = state.merged?.[slot];
+      if (old && left?.edited === edited) old = left.row;
       if (!old || hash(incoming) === old.digest) return old && local;
       if (edited === old.digest) return incoming;
       if (
@@ -397,7 +399,8 @@ export async function currentReplica(
       if (merged) {
         const { version, author } = view.files.get(slot);
         const row = { version, author, digest: hash(incoming) };
-        await commit({ ...state, merged: { edited: hash(merged), row } });
+        const record = { edited: hash(merged), row };
+        await commit({ ...state, merged: { ...state.merged, [slot]: record } });
       }
       return merged;
     }
@@ -408,7 +411,7 @@ export async function currentReplica(
       moved = new Map(),
       restored = new Set(),
       claimed = new Set(),
-      vacated = new Set(),
+      vacated = new Map(),
       done = new Map();
     // A file at an old name is not a return if another one was moved there.
     const targets = new Set();
@@ -463,13 +466,14 @@ export async function currentReplica(
         // The installed row still describes the older version. Ask for the
         // whole inventory again if this write does not complete it.
         exact = false;
-        if (changes.length) {
+        const theirs = data(incoming);
+        const most = local.length + theirs.length;
+        if (!room(most) || claimed.has(fold(item.to))) {
           handled.add(slot);
           seen.add(fold(old.path));
           more = true;
           continue;
         }
-        const theirs = data(incoming);
         let content = await combine(slot, old, item.to, local, theirs);
         if (!content && (await preserve(item.to, local))) content = theirs;
         if (!content) {
@@ -479,7 +483,9 @@ export async function currentReplica(
         await write(item.to, local, content);
         handled.add(slot);
         seen.add(fold(old.path));
-        queue(slot, item.to, content);
+        claimed.add(fold(item.to));
+        changes.push({ slot, value: localValue(item.to, content) });
+        bytes += content.length;
         continue;
       }
       const onlyCase = item.to && fold(item.path) === fold(item.to);
@@ -492,10 +498,7 @@ export async function currentReplica(
       // A folder is many actions at once. Send as many as one batch allows.
       const content = item.to && (await disk.read(item.to));
       const size = content?.length ?? 0;
-      if (
-        changes.length === maxChanges ||
-        (changes.length && bytes + size > 8 * 1024 * 1024)
-      ) {
+      if (!room(size)) {
         more = true;
         continue;
       }
@@ -557,6 +560,11 @@ export async function currentReplica(
           writes++;
         } else {
           const present = await disk.read(path);
+          if (vacated.has(slot))
+            check(
+              !present || hash(present) === vacated.get(slot),
+              "File changed during sync",
+            );
           const at = vacated.has(slot) ? undefined : present;
           if (edited) {
             if (view.files.slotFor(source)) return conflict();
@@ -566,9 +574,14 @@ export async function currentReplica(
             else if (!(await preserve(source, from))) return conflict();
           }
           if (at && hash(at) !== hash(content)) {
-            // An interrupted merge already moved the note here.
-            if (from || state.merged?.edited !== hash(at)) return conflict();
-            content = at;
+            // An interrupted merge already moved the note here. The other
+            // device may have continued since, so combine with that too.
+            if (from || state.merged?.[slot]?.edited !== hash(at))
+              return conflict();
+            const merged = await combine(slot, old, path, at, incoming);
+            if (!merged && !(await preserve(path, at))) return conflict();
+            content = merged ?? incoming;
+            await write(path, at, content);
           }
           if (!at) {
             // Nothing is missing if this device deleted the older version.
@@ -675,7 +688,20 @@ export async function currentReplica(
       }
     } else if (!state.root && !paths.size)
       await grouped([...view.files], project);
-    else for (const pair of view.files) await project(pair);
+    else
+      try {
+        for (const pair of view.files) await project(pair);
+      } catch (error) {
+        // Remember the files already installed. Their new contents are not
+        // local edits if this pass has to start over.
+        if (installed && writes)
+          await save({
+            ...state,
+            rows: [...installed],
+            confirmedBy: undefined,
+          });
+        throw error;
+      }
     // Compare unchanged versions concurrently. Re-read any mismatch with
     // the normal stable-read checks before using its bytes. Keep outbound
     // ordering deterministic and memory bounded to one group.

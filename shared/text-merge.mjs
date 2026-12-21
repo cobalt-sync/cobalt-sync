@@ -29,8 +29,8 @@ export function mergeText(path, base, local, incoming) {
   if (!mergeable(path)) return;
   const texts = [base, local, incoming].map(decode);
   if (texts.includes(undefined)) return;
-  const merged = mergeLines(...texts.map((text) => text.split("\n")));
-  if (!merged || !validProperties(merged, ...texts)) return;
+  const merged = mergeNote(...texts.map((text) => text.split("\n")));
+  if (!merged) return;
   const crlf = incoming.includes("\r\n");
   const bytes = Buffer.from(merged.join(crlf ? "\r\n" : "\n"));
   return bytes.length <= mergeLimit ? bytes : undefined;
@@ -172,17 +172,66 @@ function words(base, local, incoming) {
   ].join("");
 }
 
-// Note properties must stay readable. Each name may appear only once.
-function properties(lines) {
-  if (lines[0] !== "---") return;
-  const end = lines.findIndex((line, i) => i && /^---[ \t]*$/.test(line));
-  return end < 0 ? undefined : lines.slice(1, end);
+// Note properties are combined by name, so a line can never end up under a
+// different property and each name appears once.
+function split(lines) {
+  if (lines[0] !== "---") return { body: lines };
+  const end = lines.indexOf("---", 1);
+  if (end < 0) return;
+  const fields = new Map();
+  let open;
+  for (const line of lines.slice(1, end)) {
+    const name = /^([^\s#-][^:]*):(?:\s|$)/.exec(line)?.[1];
+    if (name === undefined) {
+      if (!open) return;
+      open.push(line);
+    } else {
+      if (fields.has(name)) return;
+      fields.set(name, (open = [line]));
+    }
+  }
+  return { fields, body: lines.slice(end + 1) };
 }
-function validProperties(merged, ...texts) {
-  const [base, local, incoming] = texts.map((t) => properties(t.split("\n")));
-  const header = properties(merged);
-  if (!local || !incoming) return true;
-  if (!header || (!base && !equal(local, incoming))) return false;
-  const names = header.flatMap((v) => /^([^\s#:-][^:]*):/.exec(v)?.[1] ?? []);
-  return new Set(names).size === names.length;
+
+function mergeNote(...notes) {
+  const parts = notes.map(split);
+  if (parts.includes(undefined)) return;
+  const [base, local, incoming] = parts;
+  const body = mergeLines(base.body, local.body, incoming.body);
+  if (!body) return;
+  const header = [];
+  const names = [incoming, local].flatMap((p) => [...(p.fields?.keys() ?? [])]);
+  for (const name of new Set(names)) {
+    const [b, l, i] = parts.map((p) => p.fields?.get(name));
+    const field = mergeField(b, l, i);
+    if (!field) return;
+    header.push(...field);
+  }
+  const kept = base.fields
+    ? local.fields && incoming.fields
+    : local.fields || incoming.fields;
+  return header.length || kept ? ["---", ...header, "---", ...body] : body;
+}
+
+// An empty result means the property was removed.
+function mergeField(base, local, incoming) {
+  const same = (a, b) => a === b || (a && b && equal(a, b));
+  if (same(local, incoming) || same(base, incoming)) return local ?? [];
+  if (same(base, local)) return incoming ?? [];
+  if (!local || !incoming) return;
+  if (base?.length === 1 && local.length === 1 && incoming.length === 1) {
+    const line = words(base[0], local[0], incoming[0]);
+    return line === undefined ? undefined : [line];
+  }
+  // Items added to one list on both devices.
+  const [head, ...items] = local;
+  const all = [items, incoming.slice(1), base?.slice(1) ?? []];
+  if (
+    incoming[0] !== head ||
+    (base && base[0] !== head) ||
+    !all.flat().every((line) => /^\s*- /.test(line))
+  )
+    return;
+  const merged = mergeLines(all[2], all[0], all[1]);
+  return merged && [head, ...merged];
 }
