@@ -1453,6 +1453,48 @@ test("an edit that follows an interrupted merge into a renamed note is kept", as
   }
 });
 
+test("a note renamed elsewhere waits for unsaved typing, then merges", async (t) => {
+  for (const partly of [false, true])
+    for (const theirs of [shared, other]) {
+      const l = await together(t);
+      let blocked = "Day.md";
+      const guard = (path) => {
+        if (path === blocked) throw Error("Open note has unsaved changes");
+      };
+      const r = await l.reopen({ guard });
+      l.theirs(theirs, "Today.md");
+      // An older release may have written the new name before it stopped.
+      if (partly) l.put("Today.md", theirs);
+      await assert.rejects(r.sync(), /unsaved/);
+      assert.equal(l.files.has("Today.md"), partly);
+      blocked = undefined;
+      l.put("Day.md", mine);
+      while ((await r.sync()).more);
+      assert.deepEqual((await r.sync()).review, []);
+      l.same({ "Today.md": theirs === shared ? mine : merged });
+    }
+});
+
+test("a pass stopped while removing a note remembers what it installed", async (t) => {
+  const l = await together(t);
+  const gone = id();
+  l.write([{ slot: gone, value: { path: "Gone.md", text: "x" } }]);
+  await l.r.sync();
+  let open = true;
+  const r = await l.reopen({
+    guard: (path) => {
+      if (open && path === "Gone.md") throw Error("Unsaved changes");
+    },
+  });
+  l.write([{ slot: gone, value: null }]);
+  l.theirs(shared + "extra\n");
+  await assert.rejects(r.sync(), /Unsaved/);
+  l.theirs(shared);
+  open = false;
+  while ((await r.sync()).more);
+  l.same({ "Day.md": shared });
+});
+
 test("an interrupted merge is only ever applied to its own note", async (t) => {
   const l = await together(t);
   const twin = id();

@@ -552,6 +552,8 @@ export async function currentReplica(
         const taken =
           from && heir && hash(from) === (heir.digest ?? hash(data(heir)));
         const edited = from && !taken && hash(from) !== old.digest;
+        // An open note must be saved before anything appears at its new name.
+        if (from && !taken) guard(source, hash(from));
         if (fold(source) === fold(path)) {
           if (!disk.recase || !from || edited || digest !== old.digest)
             return conflict();
@@ -576,12 +578,17 @@ export async function currentReplica(
           if (at && hash(at) !== hash(content)) {
             // An interrupted merge already moved the note here. The other
             // device may have continued since, so combine with that too.
-            if (from || state.merged?.[slot]?.edited !== hash(at))
-              return conflict();
-            const merged = await combine(slot, old, path, at, incoming);
-            if (!merged && !(await preserve(path, at))) return conflict();
-            content = merged ?? incoming;
-            await write(path, at, content);
+            if (from && hash(at) === digest) {
+              // The synced version arrived here before the pass was stopped.
+              await write(path, at, content);
+            } else {
+              if (from || state.merged?.[slot]?.edited !== hash(at))
+                return conflict();
+              const merged = await combine(slot, old, path, at, incoming);
+              if (!merged && !(await preserve(path, at))) return conflict();
+              content = merged ?? incoming;
+              await write(path, at, content);
+            }
           }
           if (!at) {
             // Nothing is missing if this device deleted the older version.
@@ -673,108 +680,110 @@ export async function currentReplica(
       });
       if (merged && hash(merged) !== digest) queue(slot, path, merged);
     }
-    // Only independent creates into a fresh empty vault may run together.
-    // Keep edits, draft checks and outbound ordering sequential.
-    if (unchanged && !full) {
-      // The signed root covers every installed row. Look up only the
-      // requested paths in the already verified local namespace.
-      for (const path of paths) {
-        if (!supported(path)) continue;
-        const slot = view.files.slotFor(path);
-        if (!slot) continue;
-        const row = view.files.get(slot);
-        seen.add(fold(path));
-        if (row.path === path) audit.push([slot, row]);
-      }
-    } else if (!state.root && !paths.size)
-      await grouped([...view.files], project);
-    else
-      try {
-        for (const pair of view.files) await project(pair);
-      } catch (error) {
-        // Remember the files already installed. Their new contents are not
-        // local edits if this pass has to start over.
-        if (installed && writes)
-          await save({
-            ...state,
-            rows: [...installed],
-            confirmedBy: undefined,
-          });
-        throw error;
-      }
-    // Compare unchanged versions concurrently. Re-read any mismatch with
-    // the normal stable-read checks before using its bytes. Keep outbound
-    // ordering deterministic and memory bounded to one group.
-    await grouped(audit, async ([slot, old]) => {
-      if (
-        (full || checking) &&
-        disk.matches &&
-        (await disk.matches(old.path, old.digest))
-      )
-        return;
-      const actual = await disk.read(old.path);
-      if (!actual) return () => review.add(old.path);
-      if (hash(actual) !== old.digest)
-        return () => queue(slot, old.path, actual);
-    });
-    if (!unchanged)
-      for (const [slot, old] of prior) {
-        seen.add(fold(old.path));
-        if (!view.files.has(slot)) {
-          const renamed = intents?.get(slot)?.to && !done.has(slot);
-          if (!events || !disk.trashVerified || renamed) {
-            review.add(old.path);
-            continue;
-          }
-          // The name may already belong to another file. Leave that one alone
-          // once installed. Otherwise clear the way for it on the next pass.
-          const next = view.files.slotFor(old.path);
-          const placed = next && installed.get(next);
-          const actual =
-            placed && fold(placed.path) === fold(old.path)
-              ? undefined
-              : await disk.read(old.path);
-          if (actual) {
-            const local = hash(actual);
-            if (next) {
-              if (local !== old.digest && !(await preserve(old.path, actual))) {
-                review.add(old.path);
-                continue;
-              }
-              more = true;
-            } else if (local !== old.digest || copies.has(old.path)) {
-              // An edit outlives a deletion made elsewhere. Publish it as
-              // a new file under the same name.
-              installed.delete(slot);
-              seen.delete(fold(old.path));
-              paths.add(old.path);
-              copies.add(old.path);
-              if (intents.has(slot)) done.set(slot, intents.get(slot));
+    try {
+      // Only independent creates into a fresh empty vault may run together.
+      // Keep edits, draft checks and outbound ordering sequential.
+      if (unchanged && !full) {
+        // The signed root covers every installed row. Look up only the
+        // requested paths in the already verified local namespace.
+        for (const path of paths) {
+          if (!supported(path)) continue;
+          const slot = view.files.slotFor(path);
+          if (!slot) continue;
+          const row = view.files.get(slot);
+          seen.add(fold(path));
+          if (row.path === path) audit.push([slot, row]);
+        }
+      } else if (!state.root && !paths.size)
+        await grouped([...view.files], project);
+      else for (const pair of view.files) await project(pair);
+      // Compare unchanged versions concurrently. Re-read any mismatch with
+      // the normal stable-read checks before using its bytes. Keep outbound
+      // ordering deterministic and memory bounded to one group.
+      await grouped(audit, async ([slot, old]) => {
+        if (
+          (full || checking) &&
+          disk.matches &&
+          (await disk.matches(old.path, old.digest))
+        )
+          return;
+        const actual = await disk.read(old.path);
+        if (!actual) return () => review.add(old.path);
+        if (hash(actual) !== old.digest)
+          return () => queue(slot, old.path, actual);
+      });
+      if (!unchanged)
+        for (const [slot, old] of prior) {
+          seen.add(fold(old.path));
+          if (!view.files.has(slot)) {
+            const renamed = intents?.get(slot)?.to && !done.has(slot);
+            if (!events || !disk.trashVerified || renamed) {
+              review.add(old.path);
               continue;
             }
-            await disk.trashVerified(old.path, local, () =>
-              guard(old.path, local),
-            );
-            writes++;
+            // The name may already belong to another file. Leave that one alone
+            // once installed. Otherwise clear the way for it on the next pass.
+            const next = view.files.slotFor(old.path);
+            const placed = next && installed.get(next);
+            const actual =
+              placed && fold(placed.path) === fold(old.path)
+                ? undefined
+                : await disk.read(old.path);
+            if (actual) {
+              const local = hash(actual);
+              if (next) {
+                if (
+                  local !== old.digest &&
+                  !(await preserve(old.path, actual))
+                ) {
+                  review.add(old.path);
+                  continue;
+                }
+                more = true;
+              } else if (local !== old.digest || copies.has(old.path)) {
+                // An edit outlives a deletion made elsewhere. Publish it as
+                // a new file under the same name.
+                installed.delete(slot);
+                seen.delete(fold(old.path));
+                paths.add(old.path);
+                copies.add(old.path);
+                if (intents.has(slot)) done.set(slot, intents.get(slot));
+                continue;
+              }
+              await disk.trashVerified(old.path, local, () =>
+                guard(old.path, local),
+              );
+              writes++;
+            }
+            installed.delete(slot);
+            if (intents.has(slot)) done.set(slot, intents.get(slot));
           }
-          installed.delete(slot);
-          if (intents.has(slot)) done.set(slot, intents.get(slot));
         }
+      for (const path of paths) {
+        if (!supported(path) || seen.has(fold(path))) continue;
+        const content = await disk.read(path);
+        if (!content) continue;
+        // A disk that ignores case may offer one file under two spellings.
+        seen.add(fold(path));
+        // Files already on disk at first contact have no trusted ancestor.
+        if (
+          !copies.has(path) &&
+          (!state.root || held.has(path)) &&
+          !isConflictCopy(path, hash(content))
+        )
+          review.add(path);
+        else queue(id(), path, content);
       }
-    for (const path of paths) {
-      if (!supported(path) || seen.has(fold(path))) continue;
-      const content = await disk.read(path);
-      if (!content) continue;
-      // A disk that ignores case may offer one file under two spellings.
-      seen.add(fold(path));
-      // Files already on disk at first contact have no trusted ancestor.
-      if (
-        !copies.has(path) &&
-        (!state.root || held.has(path)) &&
-        !isConflictCopy(path, hash(content))
-      )
-        review.add(path);
-      else queue(id(), path, content);
+    } catch (error) {
+      // Remember the files already installed. Their new contents are not
+      // local edits if this pass has to start over.
+      if (installed && writes && (state.root || paths.size))
+        await save({
+          ...state,
+          rows: [...installed],
+          confirmedBy: undefined,
+        });
+      throw error;
     }
     for (const path of held)
       if (!full && !paths.has(path) && !seen.has(fold(path))) review.add(path);

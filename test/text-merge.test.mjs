@@ -62,6 +62,22 @@ test("anything ambiguous is refused", () => {
     // One side is a different note.
     ["saved", "other\ntext", "new\nsaved"],
     ["x\n", "x\nbuy milk\n", "x\nbuy milk and eggs\n"],
+    // Mixed list indentation, and markers with trailing spaces.
+    [
+      "---\nt:\n- a\n---\n",
+      "---\nt:\n  - a\n---\n",
+      "---\nt:\n- a\n- b\n---\n",
+    ],
+    [
+      "--- \nt:\n- a\n---\n",
+      "--- \nt:\n- a\n- b\n---\n",
+      "--- \nt:\n- a\nd: 1\n---\n",
+    ],
+    [
+      "---\na: 1\n--- \nx: 1\n---\n",
+      "---\na: 2\n--- \nx: 1\n---\n",
+      "---\na: 1\n--- \nx: 2\n---\n",
+    ],
     // A property changed or removed while its list grows.
     ["---\nt:\n- a\n---\n", "---\nt: []\n---\n", "---\nt:\n- a\n- b\n---\n"],
     [

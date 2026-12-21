@@ -175,9 +175,10 @@ function words(base, local, incoming) {
 // Note properties are combined by name, so a line can never end up under a
 // different property and each name appears once.
 function split(lines) {
-  if (lines[0] !== "---") return { body: lines };
-  const end = lines.indexOf("---", 1);
-  if (end < 0) return;
+  if (lines[0].trimEnd() !== "---") return { body: lines };
+  const end = lines.findIndex((line, i) => i && line.trimEnd() === "---");
+  // Leave a note alone if its property block may be read in different ways.
+  if (lines[0] !== "---" || lines[end] !== "---") return;
   const fields = new Map();
   let open;
   for (const line of lines.slice(1, end)) {
@@ -233,5 +234,7 @@ function mergeField(base, local, incoming) {
   )
     return;
   const merged = mergeLines(all[2], all[0], all[1]);
-  return merged && [head, ...merged];
+  // Mixed indentation would break every property of the note.
+  const indents = new Set(merged?.map((line) => line.search(/\S/)));
+  return indents.size > 1 ? undefined : merged && [head, ...merged];
 }
