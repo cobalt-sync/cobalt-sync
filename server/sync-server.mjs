@@ -19,6 +19,7 @@ export async function startSyncServer({
   publicUrl,
   trustProxy = false,
   tailscaleSetup,
+  rehearsal,
   log = console,
 }) {
   if (
@@ -35,10 +36,23 @@ export async function startSyncServer({
     roster,
     guided: !!tailscaleSetup,
   });
+  let shadow;
+  if (rehearsal) {
+    try {
+      const { rehearsalHandler } = await import("./migration-relay.mjs");
+      shadow = await rehearsalHandler(rehearsal.dir, rehearsal.owner);
+    } catch {
+      log.error(
+        "Could not start the isolated rehearsal. Check the owner, storage and recovery setup. Beta sync remains enabled.",
+      );
+    }
+  }
   let damaged = storage.health.missing > 0;
   const sessions = new Set();
   const hub = {
+    rehearsal: () => shadow?.phase === "waiting",
     broadcast(message, except) {
+      if (message.type === "head") shadow?.changed();
       const text = JSON.stringify(message);
       for (const s of sessions)
         if (s.device && vault.key(s.device) && s !== except) s.raw(text);
@@ -49,6 +63,7 @@ export async function startSyncServer({
   };
   // Roster changes reach every device; removed devices are disconnected.
   vault.onChange(() => {
+    shadow?.changed();
     hub.broadcast(vault.membership());
     for (const s of sessions)
       if (s.device && !vault.key(s.device)) s.close(removedCode);
@@ -120,20 +135,30 @@ export async function startSyncServer({
     }
   });
   const ws = new WebSocketServer({
-    server: http,
+    ...(shadow ? { noServer: true } : { server: http }),
     path: "/v1",
     maxPayload: maxFrame,
     perMessageDeflate: false,
   });
+  // Obsidian desktop, iOS (Capacitor) and Android. Both routes also require
+  // a device signature. The default server only listens on /v1.
+  const apps = [
+    "app://obsidian.md",
+    "capacitor://localhost",
+    "http://localhost",
+  ];
+  if (shadow)
+    http.on("upgrade", (req, socket, head) => {
+      const origin = req.headers.origin;
+      if (origin && !apps.includes(origin)) return socket.destroy();
+      if (req.url === "/v1/rehearsal") return shadow.upgrade(req, socket, head);
+      if (!ws.shouldHandle(req)) return socket.destroy();
+      ws.handleUpgrade(req, socket, head, (client) =>
+        ws.emit("connection", client, req),
+      );
+    });
   ws.on("connection", (socket, req) => {
     const origin = req.headers.origin;
-    // Obsidian desktop, iOS (Capacitor) and Android. Devices still prove
-    // their key; this only keeps ordinary web pages out.
-    const apps = [
-      "app://obsidian.md",
-      "capacitor://localhost",
-      "http://localhost",
-    ];
     if ((origin && !apps.includes(origin)) || ws.clients.size > 64)
       return socket.close(1008);
     const session = new Session({
@@ -176,6 +201,7 @@ export async function startSyncServer({
     close: async () => {
       for (const s of ws.clients) s.terminate();
       ws.close();
+      await shadow?.close();
       await new Promise((resolve) => http.close(resolve));
       if (owned) await storage.close();
     },

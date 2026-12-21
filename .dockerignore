@@ -9,7 +9,7 @@
 !shared/
 !shared/wire.mjs
 shared/box.mjs
-shared/files.mjs
+!shared/files.mjs
 shared/vault.mjs
 shared/history.mjs
 shared/feed.mjs
@@ -24,3 +24,6 @@ shared/preflight.mjs
 !shared/rotation.mjs
 !shared/scan.mjs
 !shared/recovery.mjs
+!shared/current-socket.mjs
+!shared/current-wire.mjs
+!shared/migration-wire.mjs

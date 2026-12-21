@@ -83,6 +83,7 @@ type Incoming =
     }
   | {
       type: "members";
+      rehearsal?: boolean;
       members: Member[];
       request?: string;
       rotations?: unknown[];
@@ -183,6 +184,7 @@ export class Channel {
   get pending() {
     return this.filenames.size;
   }
+  rehearsal = false;
   get confirmedFeed() {
     if (
       !this.current ||
@@ -451,6 +453,7 @@ export class Channel {
             this.hooks.saveEpoch(next);
             Object.assign(this.c, next);
           }
+          this.rehearsal = m.rehearsal === true;
           this.hooks.members(m.members, m.request);
           if (
             m.pending &&

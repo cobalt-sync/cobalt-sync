@@ -52,6 +52,7 @@ if (!storage.backup)
 const server = await startSyncServer({
   roster: settings.roster && loadRoster(settings.roster),
   storage,
+  rehearsal: settings.rehearsal,
   port: settings.port,
   host: settings.host,
   publicUrl: settings.publicUrl,

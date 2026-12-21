@@ -47,13 +47,20 @@ const result = await build({
 
 const code = result.outputFiles[0].text;
 if (
-  code.includes("migration-connect") ||
-  Object.keys(result.metafile.inputs).some((name) =>
-    name.startsWith("shared/migration-"),
-  )
+  [
+    "migration-ready",
+    "migration-return",
+    "migration-activate",
+    "migrateOnLoopback",
+    "confirmActivation",
+  ].some((marker) => code.includes(marker))
 )
-  throw Error("Migration code in a beta plugin");
+  throw Error("Activation code in a rehearsal-only plugin");
 for (const marker of [
+  "migration-connect",
+  "migration-rehearsal",
+  "rehearsal-receipt",
+  "Run rehearsal",
   "cobalt/upgrade/1/",
   "Sync upgrade preview",
   "cobalt/upgrade/check/1",

@@ -20,6 +20,7 @@ export class Preferences extends PluginSettingTab {
   private button?: HTMLButtonElement;
   private upgradeStatus?: HTMLElement;
   private checkFiles?: ButtonComponent;
+  private rehearsal?: ButtonComponent;
   constructor(private host: CobaltSync) {
     super(host.app, host);
     this.icon = "cloud-check";
@@ -143,6 +144,17 @@ export class Preferences extends PluginSettingTab {
           this.checkFiles = b;
           b.setButtonText("Check files").onClick(() => preview.run(true));
         });
+      if (p.channel.rehearsal) {
+        new Setting(el)
+          .setName("Server rehearsal")
+          .setDesc(
+            "Run this on every device and keep Obsidian open. It checks your files and verifies a separate encrypted copy. Sync stays on beta.",
+          )
+          .addButton((b) => {
+            this.rehearsal = b;
+            b.setButtonText("Run rehearsal").onClick(() => preview.rehearse());
+          });
+      }
       this.upgradeStatus = setting.descEl.createDiv({
         attr: { "aria-live": "polite" },
       });
@@ -197,6 +209,7 @@ export class Preferences extends PluginSettingTab {
       if (this.upgradeStatus.textContent !== status)
         this.upgradeStatus.setText(status);
       this.checkFiles?.setDisabled(!p.upgrade.available);
+      this.rehearsal?.setDisabled(!p.upgrade.canRehearse);
     }
     const key = p.label + p.channel.paused;
     if (key === this.last) return;

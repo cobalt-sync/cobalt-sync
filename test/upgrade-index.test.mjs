@@ -220,7 +220,7 @@ test("the desktop verification walk leaves interrupted replacements for normal r
   });
   a.put(marker, text);
   a.put(marker + ".old", "unsent");
-  await assert.rejects(disk.listForUpgrade(pause), /Unfinished/);
+  await assert.rejects(disk.scanReadOnly(pause), /Unfinished/);
   assert.equal(readFileSync(join(a.dir, marker), "utf8"), text);
   assert.equal(readFileSync(join(a.dir, marker + ".old"), "utf8"), "unsent");
   assert.deepEqual(await disk.scan(), ["Missing.md"]);
@@ -239,7 +239,7 @@ test("mobile verification checks nested images, skips plugin state and stops on 
     "private",
   );
   await prepare();
-  const list = disk.listForUpgrade.bind(disk);
+  const list = disk.scanReadOnly.bind(disk);
   assert.equal((await verify({ list })).count, 2);
   let folders = 0;
   await assert.rejects(

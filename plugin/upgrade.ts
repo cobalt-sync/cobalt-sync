@@ -1,5 +1,6 @@
 import { MarkdownView } from "obsidian";
 import { AdapterStore } from "./adapter-store";
+import { rehearseServer } from "../shared/migration-link.mjs";
 import { compareDevices } from "../shared/upgrade-presence.mjs";
 import { idleChecks } from "./current-idle";
 import type { Disk } from "./io";
@@ -14,7 +15,8 @@ import {
 const waiting =
   "Waiting for sync to finish. Resolve any files that need review first.";
 
-// Read-only checks use the existing authenticated beta channel.
+// The legacy engine is the sole writer. A rehearsal uploads a separate,
+// encrypted copy and cannot authorize a switch.
 export class UpgradePreview {
   message = waiting;
   busy = false;
@@ -32,6 +34,7 @@ export class UpgradePreview {
   private finished = false;
   private stopped = false;
   private failed = false;
+  private rehearsed = false;
 
   constructor(
     private host: CobaltSync,
@@ -109,6 +112,83 @@ export class UpgradePreview {
     }
   }
 
+  get canRehearse() {
+    // approveSource scans the vault and verifies the entire checkpoint.
+    return !this.rehearsed && this.available && this.host.channel.rehearsal;
+  }
+  async rehearse() {
+    const p = this.host;
+    const start = this.source(),
+      generation = this.generation;
+    if (!start || !this.canRehearse) return;
+    this.candidate = start.key;
+    this.comparison = undefined;
+    this.busy = true;
+    this.message =
+      "Checking local files. Start the rehearsal on each device and keep Obsidian open…";
+    p.tab?.refreshStatus();
+    try {
+      const index = await AdapterStore.load(
+        p.app.vault.adapter,
+        p.manifest.dir! + "/upgrade-preview",
+      );
+      const assertIdle = () => {
+        if (generation !== this.generation || this.source()?.key !== start.key)
+          throw Error("Sync changed");
+      };
+      const result = await rehearseServer(
+        {
+          files: p.files,
+          disk: this.disk,
+          index,
+          confirmedFeed: () => p.channel.confirmedFeed,
+          assertIdle,
+          checkEditors: () => this.checkEditors(),
+          yieldWork: idleChecks(() => false),
+          onPhase: ({
+            phase,
+            approved,
+            verified,
+            required,
+          }: {
+            phase: string;
+            approved: number;
+            verified: number;
+            required: number;
+          }) => {
+            assertIdle();
+            if (phase === "waiting")
+              this.message = `${approved} of ${required} devices checked. Run rehearsal on each device and keep Obsidian open.`;
+            if (phase === "copying")
+              this.message = "Backing up and checking the server copy…";
+            if (phase === "staging")
+              this.message = "Uploading the encrypted snapshot…";
+            if (phase === "sealed")
+              this.message = `${verified} of ${required} devices verified the snapshot. Keep Obsidian open.`;
+            p.tab?.refreshStatus();
+          },
+        },
+        (token: string) =>
+          AdapterStore.load(
+            p.app.vault.adapter,
+            p.manifest.dir! + "/migration-" + token,
+          ),
+      );
+      assertIdle();
+      if (result.phase !== "rehearsed") throw Error("Unexpected result");
+      this.finished = this.rehearsed = true;
+      this.message =
+        "Every device verified the server copy. Beta sync is still active.";
+    } catch {
+      if (generation === this.generation)
+        this.message =
+          "Rehearsal stopped. Beta sync is still active. Wait for all devices to finish syncing, then retry on each device.";
+    } finally {
+      this.busy = false;
+      if (!this.stopped) p.tab?.refreshStatus();
+    }
+  }
+
   async run(verify: boolean) {
     const current = this.source();
     if (!current || this.busy) return;
@@ -147,14 +227,14 @@ export class UpgradePreview {
       let checkpoint = "";
       if (verify) {
         const disk = this.disk;
-        if (!disk.listForUpgrade) throw Error("Cannot list files");
+        if (!disk.scanReadOnly) throw Error("Cannot list files");
         const result = await verifyUpgrade(
           p.files,
           store,
           current.feed,
           pause,
           {
-            list: disk.listForUpgrade.bind(disk),
+            list: disk.scanReadOnly.bind(disk),
             read: (path: string) => disk.read(path),
             progress: (done: number, total: number) => {
               this.message =

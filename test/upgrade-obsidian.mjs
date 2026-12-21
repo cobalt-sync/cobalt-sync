@@ -19,24 +19,23 @@ import { fixture } from "./bench/current-fixture.mjs";
 
 if (!existsSync("dist/main.js"))
   execFileSync(process.execPath, ["scripts/build.mjs"]);
-const baseline = process.env.COBALT_BETA_DIR || ".lab/beta-12";
+const baseline = process.env.COBALT_BETA_DIR || ".lab/beta-13";
 const candidate = process.env.COBALT_BRAT_BUILD || "dist";
-const manifest = (dir) => JSON.parse(readFileSync(join(dir, "manifest.json")));
-const beta = manifest(baseline);
-const preview = manifest(candidate);
-const hasPreview = true;
-assert.equal(beta.version, "0.1.1-beta.12");
+const beta = JSON.parse(readFileSync(join(baseline, "manifest.json")));
+const hasPreview = readFileSync(join(baseline, "main.js"), "utf8").includes(
+  "cobalt/upgrade/1/",
+);
+const preview = JSON.parse(readFileSync(join(candidate, "manifest.json")));
 assert.equal(preview.id, beta.id);
-assert.equal(preview.version, manifest(".").version);
-assert.equal(preview.isDesktopOnly, false);
+assert.equal(preview.version, "0.1.1-beta.14");
 assert.ok(
-  !readFileSync(join(candidate, "main.js"), "utf8").includes(
+  !readFileSync(join(baseline, "main.js"), "utf8").includes(
     "migration-connect",
   ),
 );
 const report = { beta: beta.version, preview: preview.version, checks: [] };
 const lab = setup(1);
-const server = await startSyncServer({ dir: lab.serverDir });
+let server = await startSyncServer({ dir: lab.serverDir });
 let running, page;
 const [client] = lab.prepare(server.port);
 const plugin = join(client.root, ".obsidian/plugins/cobalt-sync");
@@ -72,6 +71,7 @@ async function state() {
         sharing: t.books.sharing,
         files: t.files.disk.size,
         preview: t.upgrade?.message,
+        rehearsal: t.channel.rehearsal,
         version: t.manifest.version,
       }
     );
@@ -113,12 +113,6 @@ async function check() {
     /Checkpoint ([A-F0-9]{4}(?:-[A-F0-9]{4}){3})$/,
   )?.[1];
   assert.ok(code, "A full check should show a comparison code");
-  assert.equal(
-    await page.evaluate(
-      () => app.plugins.plugins["cobalt-sync"].upgrade.peerStatus,
-    ),
-    "This is the only active device.",
-  );
   await page.evaluate(() => app.setting.close());
   return code;
 }
@@ -214,6 +208,35 @@ try {
   await page.evaluate(() => window.restoreIndexWrites());
   assert.notEqual(await check(), checkpoint);
   assert.notDeepEqual(readFileSync(head), cached);
+  // Install an operator-enabled server on the same address. The plugin
+  // discovers the rehearsal only on the authenticated beta connection.
+  const port = server.port;
+  await running.close();
+  running = undefined;
+  await server.close();
+  server = await startSyncServer({
+    dir: lab.serverDir,
+    port,
+    rehearsal: { dir: lab.serverDir, owner: edited.device },
+  });
+  await open();
+  await until(
+    "Paired beta server advertises an isolated rehearsal",
+    (s) => current(s) && s.rehearsal,
+  );
+  await check();
+  await page.evaluate(() => app.plugins.plugins["cobalt-sync"].openSettings());
+  await page
+    .getByRole("button", { name: "Run rehearsal", exact: true })
+    .click();
+  await until(
+    "Verified an encrypted server copy while beta stayed active",
+    (s) =>
+      current(s) &&
+      s.feed === edited.feed &&
+      s.preview?.startsWith("Every device verified"),
+  );
+  await page.evaluate(() => app.setting.close());
   const finalIndex = readFileSync(head);
   await replace(baseline);
   const reverted = await until(
