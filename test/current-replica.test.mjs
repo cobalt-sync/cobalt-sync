@@ -1274,3 +1274,100 @@ test("an interrupted first sync still publishes the copies it saved", async (t) 
   for (const i of [0, 1])
     assert(published.includes(draft(name(i), "mine " + i)));
 });
+
+function trashing(l) {
+  l.disk.trashVerified = async (path, expected, guard) => {
+    guard();
+    assert.equal(hash(l.files.get(path)), expected);
+    l.files.delete(path);
+  };
+}
+test("a held rename whose old name was reused never stops the rest of the vault", async (t) => {
+  const l = lab(t, 2);
+  trashing(l);
+  const r = await l.create({ actions: true });
+  await r.sync();
+  const row = await r.capture(name(0));
+  l.files.set("Mine.md", l.files.get(name(0)));
+  l.files.delete(name(0));
+  await r.record(row, "Mine.md");
+  l.write([{ slot: l.slots[0], value: null }]);
+  const text = fixture(1, 0).text;
+  l.write([{ slot: l.slots[1], value: { path: name(0), text } }]);
+  await r.sync();
+  await r.sync();
+  l.write([{ slot: id(), value: { path: "Later.md", text: "later" } }]);
+  await (await l.create({ actions: true })).sync();
+  assert.equal(l.files.get("Later.md").toString(), "later");
+  assert.equal(l.files.get("Mine.md").toString(), fixture(0, 0).text);
+  assert.equal(l.files.get(name(0)).toString(), text);
+});
+test("a new remote note arrives under a name that was renamed away locally", async (t) => {
+  const l = lab(t, 1);
+  trashing(l);
+  const r = await l.create({ actions: true });
+  await r.sync();
+  const row = await r.capture(name(0));
+  l.files.set("Mine.md", l.files.get(name(0)));
+  l.files.delete(name(0));
+  await r.record(row, "Mine.md");
+  l.write([{ slot: l.slots[0], value: null }]);
+  l.write([{ slot: id(), value: { path: name(0), text: "new" } }]);
+  await r.sync();
+  await r.sync();
+  assert.equal(l.files.get(name(0)).toString(), "new");
+  assert.equal(l.files.get("Mine.md").toString(), fixture(0, 0).text);
+});
+test("an interrupted remote rename chain resumes", async (t) => {
+  for (let stop = 1; stop <= 6; stop++) {
+    const l = lab(t, 3);
+    trashing(l);
+    await (await l.create({ actions: true })).sync();
+    const move = (i, path) =>
+      l.write([
+        { slot: l.slots[i], value: { path, text: fixture(i, 0).text } },
+      ]);
+    move(2, "D.md");
+    move(0, name(2));
+    let n = 0;
+    const step =
+      (fn) =>
+      async (...args) => {
+        if (++n === stop) throw Error("Closed");
+        return fn(...args);
+      };
+    const cut = await l.create({
+      actions: true,
+      disk: {
+        ...l.disk,
+        replace: step(l.disk.replace),
+        trashVerified: step(l.disk.trashVerified),
+      },
+    });
+    for (let i = 0; i < 2; i++) await cut.sync().catch(() => {});
+    let result;
+    for (let i = 0; i < 4; i++)
+      result = await (await l.create({ actions: true })).sync();
+    assert.deepEqual(result.review, []);
+    assert.equal(l.files.get("D.md").toString(), fixture(2, 0).text);
+    assert.equal(l.files.get(name(2)).toString(), fixture(0, 0).text);
+    assert.equal(l.files.size, 3);
+  }
+});
+test("a reused copy survives its own deletion on another device", async (t) => {
+  const l = lab(t, 1);
+  trashing(l);
+  const r = await l.create({ actions: true });
+  await r.sync();
+  const copy = draft(name(0), "same");
+  l.edit(0, 1);
+  l.files.set(name(0), Buffer.from("same"));
+  await r.sync();
+  l.write([{ slot: l.view.files.slotFor(copy), value: null }]);
+  l.edit(0, 2);
+  l.files.set(name(0), Buffer.from("same"));
+  const result = await r.sync();
+  assert.deepEqual(result.review, []);
+  assert.equal(l.files.get(copy).toString(), "same");
+  assert(l.view.files.slotFor(copy));
+});

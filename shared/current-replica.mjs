@@ -380,7 +380,11 @@ export async function currentReplica(
       }
       return false;
     }
-    const owners = unchanged ? undefined : new IndexedFiles(prior);
+    // A held row keeps its old name even after another file takes it. Allow
+    // the repeat here, since a strict index would stop the whole vault.
+    const owners = unchanged
+      ? undefined
+      : new Map([...prior].map(([slot, row]) => [fold(row.path), slot]));
     async function project([slot, file]) {
       if (handled.has(slot)) return;
       const old = prior.get(slot),
@@ -396,7 +400,13 @@ export async function currentReplica(
         const from = await disk.read(old.path),
           incoming = data(file),
           digest = hash(incoming);
-        const edited = from && hash(from) !== old.digest;
+        // The old name may already hold the note that takes it over.
+        const heir =
+          fold(old.path) !== fold(path) &&
+          view.files.get(view.files.slotFor(old.path));
+        const taken =
+          from && heir && hash(from) === (heir.digest ?? hash(data(heir)));
+        const edited = from && !taken && hash(from) !== old.digest;
         if (fold(old.path) === fold(path)) {
           if (!disk.recase || !from || edited || digest !== old.digest)
             return conflict();
@@ -419,7 +429,7 @@ export async function currentReplica(
             );
             writes++;
           }
-          if (from) {
+          if (from && !taken) {
             check(
               hashOrMissing(await disk.read(path)) === digest,
               "Move target changed",
@@ -459,9 +469,9 @@ export async function currentReplica(
         digest = hash(incoming);
       if (local !== digest) {
         // A deleted note may have been recreated under a new handle.
-        const owner = old ? undefined : owners?.slotFor(path);
+        const owner = old ? undefined : owners?.get(fold(path));
         const base = old ?? (owner && prior.get(owner));
-        if ((!base && !actual) || (base && local === base.digest)) {
+        if ((!old && !actual) || (base && local === base.digest)) {
           // Its previous owner is still moving away. Finish that first.
           if (owner && view.files.has(owner)) {
             review.add(path);
@@ -553,7 +563,7 @@ export async function currentReplica(
                 continue;
               }
               more = true;
-            } else if (local !== old.digest) {
+            } else if (local !== old.digest || copies.has(old.path)) {
               // An edit outlives a deletion made elsewhere. Publish it as
               // a new file under the same name.
               installed.delete(slot);
