@@ -373,7 +373,8 @@ test("remote changes take priority and hidden local conflicts are copied after a
   const copy = draft(name(2), "offline draft");
   assert.deepEqual(new Set(reads), new Set([name(0), name(2), copy, name(18)]));
   assert.equal(first.writes, 3);
-  assert.equal(l.stats.bodies, 23);
+  // The conflict copy uploaded here is not downloaded again.
+  assert.equal(l.stats.bodies, 22);
   assert.deepEqual(first.review, []);
   assert.ok(l.files.get(name(18)).equals(fixture(18, 12).bytes));
   assert.equal(l.files.get(name(2)).toString(), fixture(2, 1).text);
@@ -397,7 +398,7 @@ test("a concurrent remote publication cannot be hidden by confirming a partial j
   });
   const result = await r.start(new Set([name(0)]));
   assert.equal(result.published, 1);
-  assert.equal(result.more, true);
+  // The relay's change notice starts the next pass. It must not be skipped.
   const after = await l.create();
   assert.equal((await after.start()).writes, 1);
   assert.equal(l.files.get(name(1)).toString(), fixture(1, 77).text);
@@ -1080,7 +1081,7 @@ test("incoming moves verify the copy before trashing the original and remote del
   assert.equal(l.view.files.get(slot).text, "offline draft");
   assert.equal((await r.sync()).published, 0);
 });
-test("a stale confirmation cannot remove a newer remote revision", async (t) => {
+test("a note edited elsewhere outlives a deletion made here", async (t) => {
   const l = lab(t, 1);
   const r = await l.create({ actions: true });
   await r.sync();
@@ -1089,9 +1090,11 @@ test("a stale confirmation cannot remove a newer remote revision", async (t) => 
   l.files.delete(name(0));
   await r.record(row, null);
   const q = await r.sync();
-  assert.deepEqual(q.review, [name(0)]);
+  assert.deepEqual(q.review, []);
   assert.equal(q.published, 0);
   assert(l.view.files.has(l.slots[0]));
+  assert.equal(l.files.get(name(0)).toString(), fixture(0, 8).text);
+  assert.equal((await r.sync()).published, 0);
 });
 
 test("edits on two devices keep the synced note and publish the local one as a copy", async (t) => {
@@ -1241,15 +1244,21 @@ test("a rename onto a deleted name reaches an offline device, edited or not", as
         if (!result.more && !result.review.length) break;
       }
       assert.deepEqual(result.review, []);
-      assert.equal(l.files.get(name(0)).toString(), text);
+      // An edit follows its note to the new name. An edit to the deleted
+      // note is kept beside it.
+      assert.equal(
+        l.files.get(name(0)).toString(),
+        edited.includes(1) ? "draft 1" : text,
+      );
       assert(!l.files.has(name(1)));
-      for (const i of edited)
+      const kept = edited.includes(0);
+      if (kept)
         assert.equal(
-          l.files.get(draft(name(i), "draft " + i)).toString(),
-          "draft " + i,
+          l.files.get(draft(name(0), "draft 0")).toString(),
+          "draft 0",
         );
-      assert.equal(l.files.size, 1 + edited.length);
-      assert.equal(l.view.files.size, 1 + edited.length);
+      assert.equal(l.files.size, 1 + kept);
+      assert.equal(l.view.files.size, 1 + kept);
       l.write([{ slot: l.slots[1], value: { path: name(0), text: "later" } }]);
       await r.sync();
       assert.equal(l.files.get(name(0)).toString(), "later");
@@ -1274,6 +1283,285 @@ test("an interrupted first sync still publishes the copies it saved", async (t) 
   const published = [...l.view.files.values()].map((f) => f.path);
   for (const i of [0, 1])
     assert(published.includes(draft(name(i), "mine " + i)));
+});
+
+const shared = "# Day\n\none\n\ntwo\n\nthree\n";
+async function together(t, options = {}) {
+  const l = lab(t, 0);
+  trashing(l);
+  const slot = id();
+  l.write([{ slot, value: { path: "Day.md", text: shared } }]);
+  const create = (extra) =>
+    l.create({ actions: true, onConflict: () => {}, ...options, ...extra });
+  const r = await create();
+  await r.sync();
+  const put = (path, text) => l.files.set(path, Buffer.from(text));
+  const theirs = (text, path = "Day.md") =>
+    l.write([{ slot, value: { path, text } }]);
+  const same = (expected) => {
+    for (const files of [
+      [...l.files].map(([k, v]) => [k, v.toString()]),
+      [...l.view.files.values()].map((f) => [f.path, f.text]),
+    ])
+      assert.deepEqual(files, Object.entries(expected));
+  };
+  return { ...l, r, slot, put, theirs, same, reopen: create };
+}
+const mine = shared.replace("one", "one mine");
+const other = shared.replace("three", "three theirs");
+const merged = mine.replace("three", "three theirs");
+
+test("edits to different parts of one note merge without a copy", async (t) => {
+  const reads = [];
+  const l = await together(t);
+  const r = await l.reopen({
+    remote: {
+      ...l.remote,
+      base: (version) => (reads.push(version), l.remote.base(version)),
+    },
+  });
+  // Ordinary edits in either direction never ask for an older version.
+  l.put("Day.md", shared + "a\n");
+  await r.sync();
+  l.theirs(shared);
+  await r.sync();
+  assert.equal(reads.length, 0);
+  l.put("Day.md", mine);
+  l.theirs(other);
+  const result = await r.sync();
+  assert.deepEqual([result.published, result.review], [1, []]);
+  assert.equal(reads.length, 1);
+  l.same({ "Day.md": merged });
+  assert.equal((await r.sync()).writes, 0);
+});
+
+test("without the older version a conflict still becomes a copy", async (t) => {
+  for (const base of [
+    undefined,
+    async () => undefined,
+    async () => Buffer.alloc(100),
+  ]) {
+    const l = await together(t);
+    const r = await l.reopen({ remote: { ...l.remote, base } });
+    l.put("Day.md", mine);
+    l.theirs(other);
+    await r.sync();
+    l.same({ "Day.md": other, [draft("Day.md", mine)]: mine });
+  }
+});
+
+test("an interrupted merge is neither repeated nor copied", async (t) => {
+  for (const later of [false, true]) {
+    const l = await together(t);
+    let written = false;
+    const store = {
+      ...l.store,
+      write(k, v) {
+        if (written) throw Error("Closed");
+        return l.store.write(k, v);
+      },
+    };
+    const disk = {
+      ...l.disk,
+      async replace(...args) {
+        await l.disk.replace(...args);
+        written = true;
+      },
+    };
+    const r = await l.reopen({ store, disk });
+    l.put("Day.md", shared + "\nmine\n");
+    l.theirs(shared + "\ntheirs\n");
+    await assert.rejects(r.sync(), /Closed/);
+    const once = shared + "\ntheirs\n\nmine\n";
+    assert.equal(l.files.get("Day.md").toString(), once);
+    // The other device may continue before this one restarts.
+    if (later) l.theirs((shared + "\ntheirs\n").replace("theirs", "changed"));
+    await (await l.reopen()).sync();
+    l.same({ "Day.md": later ? once.replace("theirs", "changed") : once });
+  }
+});
+
+test("a rename here and an edit there reach the same note", async (t) => {
+  for (const [local, expected] of [
+    [shared, other],
+    [mine, merged],
+  ]) {
+    const l = await together(t);
+    const row = await l.r.capture("Day.md");
+    l.files.delete("Day.md");
+    l.put("Today.md", local);
+    await l.r.record(row, "Today.md");
+    l.theirs(other);
+    const result = await l.r.sync();
+    assert.deepEqual([result.published, result.review], [1, []]);
+    l.same({ "Today.md": expected });
+    assert.equal((await l.r.sync()).published, 0);
+  }
+});
+
+test("a second rename or a deletion during an upload is not forgotten", async (t) => {
+  for (const next of ["C.md", null]) {
+    const l = await together(t);
+    let act;
+    const r = await l.reopen({
+      remote: {
+        ...l.remote,
+        async publish(write) {
+          const seq = l.remote.publish(write);
+          await act?.();
+          act = undefined;
+          return seq;
+        },
+      },
+    });
+    const move = async (from, to) => {
+      const row = await r.capture(from);
+      if (to) l.files.set(to, l.files.get(from));
+      l.files.delete(from);
+      await r.record(row, to);
+    };
+    await move("Day.md", "B.md");
+    act = () => move("B.md", next);
+    await r.sync();
+    assert.deepEqual((await r.sync()).review, []);
+    l.same(next ? { [next]: shared } : {});
+    assert.equal(l.view.files.has(l.slot), !!next);
+  }
+});
+
+test("a new note deleted while it uploads is deleted everywhere", async (t) => {
+  const l = await together(t);
+  let r;
+  const remote = {
+    ...l.remote,
+    async publish(write) {
+      const seq = l.remote.publish(write);
+      if (l.files.has("New.md")) {
+        const row = await r.capture("New.md");
+        l.files.delete("New.md");
+        await r.record(row, null);
+      }
+      return seq;
+    },
+  };
+  r = await l.reopen({ remote });
+  l.put("New.md", "x");
+  await r.sync();
+  assert.deepEqual((await r.sync()).review, []);
+  l.same({ "Day.md": shared });
+});
+
+test("a note can take the name of one deleted or renamed just before", async (t) => {
+  for (const to of [null, "Old.md"]) {
+    const l = await together(t);
+    const slot = id();
+    l.write([{ slot, value: { path: "Draft.md", text: "draft" } }]);
+    await l.r.sync();
+    const day = await l.r.capture("Day.md");
+    const draftRow = await l.r.capture("Draft.md");
+    if (to) l.put(to, shared);
+    l.put("Day.md", "draft");
+    l.files.delete("Draft.md");
+    await l.r.record(day, to);
+    await l.r.record(draftRow, "Day.md");
+    let result;
+    for (let i = 0; i < 4; i++) result = await l.r.sync();
+    assert.deepEqual([result.more, result.review], [false, []]);
+    assert.equal(l.view.files.get(slot).path, "Day.md");
+    assert.equal(l.view.files.get(l.slot)?.path, to ?? undefined);
+    assert.equal(l.files.size, to ? 2 : 1);
+  }
+});
+
+test("a renamed folder is sent together", async (t) => {
+  const l = await together(t);
+  for (let i = 0; i < 100; i++) l.put(`a/${i}.md`, "note " + i);
+  while ((await l.r.sync()).more);
+  const before = l.view.sequence;
+  for (let i = 0; i < 100; i++) {
+    const row = await l.r.capture(`a/${i}.md`);
+    l.files.delete(`a/${i}.md`);
+    l.put(`b/${i}.md`, "note " + i);
+    await l.r.record(row, `b/${i}.md`);
+  }
+  let result;
+  do result = await l.r.sync();
+  while (result.more);
+  assert.deepEqual(result.review, []);
+  assert.equal(l.view.sequence - before, 2);
+  assert.equal(l.view.files.size, 101);
+  assert(![...l.view.files.values()].some((f) => f.path.startsWith("a/")));
+});
+
+test("a renamed note gives way to a new one with the same name", async (t) => {
+  for (const edited of [false, true]) {
+    const l = await together(t);
+    const row = await l.r.capture("Day.md");
+    l.files.delete("Day.md");
+    l.put("New.md", mine);
+    await l.r.record(row, "New.md");
+    l.write([{ slot: id(), value: { path: "New.md", text: "unrelated" } }]);
+    if (edited) l.theirs(other);
+    for (let i = 0; i < 3; i++) await l.r.sync();
+    const now = Object.fromEntries(
+      [...l.files].map(([k, v]) => [k, v.toString()]),
+    );
+    assert.deepEqual(now, {
+      "New.md": "unrelated",
+      [draft("New.md", mine)]: mine,
+      ...(edited ? { "Day.md": other } : {}),
+    });
+    assert.equal(l.view.files.size, l.files.size);
+    assert.deepEqual((await l.r.sync()).review, []);
+  }
+});
+
+test("a different note under a deleted name is never merged into it", async (t) => {
+  const l = await together(t);
+  const row = await l.r.capture("Day.md");
+  await l.r.record(row, null);
+  l.put("Day.md", "Another note\n" + shared.slice(6));
+  l.theirs(other);
+  for (let i = 0; i < 3; i++) await l.r.sync();
+  assert.equal(l.files.get("Day.md").toString(), other);
+  assert.equal(l.files.size, 2);
+});
+
+test("an edit here follows a rename made there", async (t) => {
+  for (const [theirs, expected] of [
+    [shared, mine],
+    [other, merged],
+  ]) {
+    const l = await together(t);
+    l.put("Day.md", mine);
+    l.theirs(theirs, "Today.md");
+    assert.deepEqual((await l.r.sync()).review, []);
+    l.same({ "Today.md": expected });
+  }
+});
+
+test("a lost reply cannot stop sync after another device continues the note", async (t) => {
+  for (const next of [mine + "more\n", null]) {
+    const l = await together(t);
+    let lost = false;
+    const r = await l.reopen({
+      remote: {
+        ...l.remote,
+        publish(write) {
+          const seq = l.remote.publish(write);
+          if (lost) return seq;
+          lost = true;
+          throw Error("Lost reply");
+        },
+      },
+    });
+    l.put("Day.md", mine);
+    await assert.rejects(r.sync(), /Lost reply/);
+    if (next) l.theirs(next);
+    else l.write([{ slot: l.slot, value: null }]);
+    assert.deepEqual((await r.sync()).review, []);
+    l.same(next ? { "Day.md": next } : {});
+  }
 });
 
 function trashing(l) {

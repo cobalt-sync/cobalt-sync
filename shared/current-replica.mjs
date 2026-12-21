@@ -25,15 +25,21 @@ import {
   check,
   commitment,
   hash,
+  inspectHead,
   maxChanges,
+  publication,
   verifyHead,
 } from "./current-wire.mjs";
 import {
   confirmAuthor,
   IndexedFiles,
+  inventory,
+  openSaved,
   prepareBatch,
   signSuccessor,
+  successor,
 } from "./current-client.mjs";
+import { mergeable, mergeLimit, mergeText } from "./text-merge.mjs";
 import { openDownload } from "./current-pages.mjs";
 
 const hashOrMissing = (bytes) => bytes && hash(bytes);
@@ -98,13 +104,17 @@ export async function currentReplica(
     await materialize();
     return { files: new Map(state.rows), confirmedBy: state.confirmedBy };
   };
-  const receive = openDownload(c, mode, resume);
+  let receive = openDownload(c, mode, resume);
   let cache = new Map();
   let rotation;
   async function commit(next) {
     const prior = state.pending;
     await storage.save(next);
     state = next;
+    // The journal now vouches for every file. Start the next download from
+    // it instead of keeping the contents of the whole vault in memory.
+    if (pin && next.confirmedBy === pin && !next.pending)
+      receive = openDownload(c, mode, resume);
     if (prior && !next.pending) await outbox.retire(prior.bodies);
   }
   async function save(next) {
@@ -127,16 +137,32 @@ export async function currentReplica(
     }
     return { sequence: state.sequence, names: state.names, files: index };
   }
-  async function fetchView() {
+  // Rebuild the complete inventory from the last confirmed one. Its root is
+  // checked against the signed head like any other, so a wrong or incomplete
+  // list of changes can only cause a full download.
+  async function expand({ gone, since, lease, ...snapshot }) {
+    check(since === state.sequence && Array.isArray(gone), "Wrong changes");
+    await materialize();
+    const files = new Map(state.rows);
+    for (const slot of gone) files.delete(slot);
+    for (const [batch, slot, version, author] of snapshot.rows)
+      files.set(slot, { batch, version, author });
+    const { sequence, names } = snapshot;
+    return { lease, ...inventory({ sequence, names, files }) };
+  }
+  async function fetchView(complete = false) {
     const challenge = id();
     const knownRoot =
       pin && state.confirmedBy === pin && !state.pending && !state.held.length
         ? state.root
         : undefined;
-    const { snapshot, proof, unchanged } = await remote.snapshot(
+    const reply = await remote.snapshot(
       challenge,
       knownRoot,
+      knownRoot && !complete ? state.sequence : undefined,
     );
+    const { proof, unchanged } = reply;
+    let { snapshot } = reply;
     if (unchanged === true) {
       check(knownRoot && !snapshot, "Unexpected confirmation");
       if (mode === "paired") verifyHead(c, proof, knownRoot);
@@ -147,8 +173,16 @@ export async function currentReplica(
         root: knownRoot,
       };
     }
+    const partial = snapshot.since !== undefined;
+    let valid = !partial;
     try {
+      if (partial) {
+        check(knownRoot && !complete, "Unexpected changes");
+        snapshot = await expand(snapshot);
+      }
       const root = commitment(snapshot);
+      if (partial) verifyHead(c, proof, root);
+      valid = true;
       check(
         snapshot.sequence >= state.sequence && snapshot.names >= state.names,
         "Snapshot rollback",
@@ -166,9 +200,12 @@ export async function currentReplica(
       );
       cache = new Map();
       return { view, root };
+    } catch (error) {
+      if (valid) throw error;
     } finally {
       await remote.release(snapshot.lease);
     }
+    return fetchView(true);
   }
 
   // One durable frozen batch per installation. An interrupted reply can be
@@ -184,52 +221,32 @@ export async function currentReplica(
       await save({ ...state, pending: undefined });
       return false;
     }
-    check(
-      Number.isSafeInteger(accepted) && accepted > state.sequence,
-      "Invalid receipt",
-    );
-    const { view, root } = await fetchView();
-    check(view.sequence >= accepted, "Missing accepted write");
-    const prior = new Map(state.rows);
+    // This device signed the exact inventory its write produces, so the
+    // receipt completes it. Later changes arrive with the next snapshot.
+    check(accepted === state.sequence + 1, "Invalid receipt");
+    const bytes = decode(packet);
+    const batch = hash(bytes);
+    const rows = new Map(state.rows);
     for (const [slot, file] of entries) {
-      if (file === null) {
-        check(!view.files.has(slot), "Deleted file is still present");
-        prior.delete(slot);
-        continue;
-      }
-      check(
-        view.files.get(slot)?.version === file.version,
-        "Published file changed before verification",
-      );
-      const { batch, author, bytes } = view.files.get(slot);
-      prior.set(slot, {
-        ...file,
-        batch,
-        author,
-        binary: !!bytes,
-        mtime: disk.quickStat?.(file.path)?.mtime,
-      });
+      if (file === null) rows.delete(slot);
+      else
+        rows.set(slot, {
+          binary: false,
+          ...file,
+          batch,
+          author: c.device,
+          mtime: disk.quickStat?.(file.path)?.mtime,
+        });
     }
-    // Another writer may have advanced the snapshot before the receipt
-    // was verified. Never offer a partial installation as a complete one.
-    const complete =
-      prior.size === view.files.size &&
-      [...prior].every(([slot, row]) => {
-        const file = view.files.get(slot);
-        return (
-          file?.version === row.version &&
-          file.batch === row.batch &&
-          file.author === row.author
-        );
-      });
     await save({
       ...state,
-      confirmedBy: complete ? pin : undefined,
-      sequence: view.sequence,
-      names: view.names,
-      root,
+      sequence: accepted,
+      names: state.names + Number(publication(c, bytes).names !== null),
+      root:
+        state.pending.root ??
+        inspectHead(c, decode(state.pending.head), c.activation.token).root,
       counter: state.counter + 1,
-      rows: [...prior],
+      rows: [...rows],
       pending: undefined,
     });
     return true;
@@ -293,7 +310,16 @@ export async function currentReplica(
       audit = [];
     let writes = 0,
       more = false,
-      bytes = 0;
+      bytes = 0,
+      exact = true;
+    // Recheck open editors at the adapter's write boundary as well.
+    async function write(path, from, to) {
+      const expected = hashOrMissing(from);
+      if (expected === hash(to)) return;
+      guard(path, expected);
+      await disk.replace(path, expected, to, () => guard(path, expected));
+      writes++;
+    }
     function queue(slot, path, content) {
       if (handled.size && changes.length) {
         more = true;
@@ -312,49 +338,6 @@ export async function currentReplica(
       }
       changes.push({ slot, value: localValue(path, content) });
       bytes += content.length;
-    }
-    // Bind an action to the exact installed file version. If another device
-    // changed it first, preserve both sets of bytes and ask for review.
-    const handled = new Set(),
-      done = new Map();
-    for (const [slot, item] of intents ?? []) {
-      const old = prior.get(slot),
-        incoming = view.files.get(slot);
-      if (!old || old.path !== item.path || old.version !== item.version) {
-        done.set(slot, item);
-        continue;
-      }
-      if (item.to) seen.add(fold(item.to));
-      if (!incoming) continue;
-      if (incoming.version !== old.version) {
-        if (item.to && incoming.path !== item.to) review.add(item.to);
-        continue;
-      }
-      const onlyCase = item.to && fold(item.path) === fold(item.to);
-      if (!onlyCase && (await disk.read(item.path))) {
-        done.set(slot, item);
-        continue;
-      }
-      handled.add(slot);
-      seen.add(fold(item.path));
-      if (changes.length) {
-        more = true;
-        continue;
-      }
-      if (item.to === null) {
-        changes.push({ slot, value: null });
-      } else {
-        const content = await disk.read(item.to);
-        if (
-          !content ||
-          (view.files.slotFor(item.to) && view.files.slotFor(item.to) !== slot)
-        ) {
-          review.add(item.path);
-          review.add(item.to);
-          continue;
-        }
-        queue(slot, item.to, content);
-      }
     }
     // Save the local draft beside the note before installing the synced
     // version. The original is only replaced once its copy is on disk.
@@ -380,6 +363,162 @@ export async function currentReplica(
       }
       return false;
     }
+    // Another device used this new name first. Its note keeps the name and
+    // the one renamed here continues as a copy.
+    async function displaced(path, bytes) {
+      const owner = view.files.slotFor(path);
+      if (
+        !owner ||
+        intents.has(owner) ||
+        fold(prior.get(owner)?.path ?? "") === fold(path) ||
+        !(await preserve(path, bytes))
+      )
+        return false;
+      vacated.add(owner);
+      return true;
+    }
+    // Fetch the version both edits started from only when they collide. An
+    // older server, a missing version or unclear edits leave this undefined.
+    async function combine(slot, old, path, local, incoming) {
+      const edited = hash(local);
+      // The merged file was written, but its journal entry was not. It
+      // already contains the version recorded here.
+      if (old && state.merged?.edited === edited) old = state.merged.row;
+      if (!old || hash(incoming) === old.digest) return old && local;
+      if (edited === old.digest) return incoming;
+      if (
+        !remote.base ||
+        !mergeable(path) ||
+        Math.max(old.size ?? 0, local.length, incoming.length) > mergeLimit
+      )
+        return;
+      const saved = openSaved(c, slot, old, await remote.base(old.version));
+      const merged = saved && mergeText(path, saved, local, incoming);
+      if (merged) {
+        const { version, author } = view.files.get(slot);
+        const row = { version, author, digest: hash(incoming) };
+        await commit({ ...state, merged: { edited: hash(merged), row } });
+      }
+      return merged;
+    }
+    // Bind an action to the exact installed file version. If another device
+    // changed it first, keep its text under the name chosen here. A note
+    // edited elsewhere outlives a deletion made here.
+    const handled = new Set(),
+      moved = new Map(),
+      restored = new Set(),
+      claimed = new Set(),
+      vacated = new Set(),
+      done = new Map();
+    // A file at an old name is not a return if another one was moved there.
+    const targets = new Set();
+    for (const { to } of intents?.values() ?? []) if (to) targets.add(fold(to));
+    const remains = async (path) =>
+      !targets.has(fold(path)) && !!(await disk.read(path));
+    for (const [slot, recorded] of intents ?? []) {
+      const old = prior.get(slot),
+        incoming = view.files.get(slot);
+      let item = recorded;
+      if (
+        old &&
+        (old.path !== item.path || old.version !== item.version) &&
+        !(await remains(old.path)) &&
+        (item.to === null || (await disk.read(item.to)))
+      )
+        // Moved or deleted again while the previous action was uploading.
+        item = { slot, path: old.path, version: old.version, to: item.to };
+      if (!old || old.path !== item.path || old.version !== item.version) {
+        done.set(slot, recorded);
+        continue;
+      }
+      const local =
+        item.to &&
+        incoming?.version !== old.version &&
+        fold(item.to) !== fold(old.path) &&
+        !(await remains(old.path)) &&
+        (await disk.read(item.to));
+      if (!incoming && local) {
+        // A note renamed here outlives a deletion made elsewhere.
+        paths.add(item.to);
+        copies.add(item.to);
+        done.set(slot, recorded);
+        continue;
+      }
+      if (item.to) seen.add(fold(item.to));
+      if (!incoming) continue;
+      if (incoming.version !== old.version) {
+        if (local && incoming.path !== old.path) {
+          // Renamed in both places. The name already published stays.
+          moved.set(slot, item.to);
+          continue;
+        }
+        if (local && (await displaced(item.to, local))) {
+          restored.add(slot);
+          continue;
+        }
+        if (!local || view.files.slotFor(item.to)) {
+          if (item.to && incoming.path !== item.to) review.add(item.to);
+          continue;
+        }
+        // The installed row still describes the older version. Ask for the
+        // whole inventory again if this write does not complete it.
+        exact = false;
+        if (changes.length) {
+          handled.add(slot);
+          seen.add(fold(old.path));
+          more = true;
+          continue;
+        }
+        const theirs = data(incoming);
+        let content = await combine(slot, old, item.to, local, theirs);
+        if (!content && (await preserve(item.to, local))) content = theirs;
+        if (!content) {
+          review.add(item.to);
+          continue;
+        }
+        await write(item.to, local, content);
+        handled.add(slot);
+        seen.add(fold(old.path));
+        queue(slot, item.to, content);
+        continue;
+      }
+      const onlyCase = item.to && fold(item.path) === fold(item.to);
+      if (!onlyCase && (await remains(item.path))) {
+        done.set(slot, recorded);
+        continue;
+      }
+      handled.add(slot);
+      seen.add(fold(item.path));
+      // A folder is many actions at once. Send as many as one batch allows.
+      const content = item.to && (await disk.read(item.to));
+      const size = content?.length ?? 0;
+      if (
+        changes.length === maxChanges ||
+        (changes.length && bytes + size > 8 * 1024 * 1024)
+      ) {
+        more = true;
+        continue;
+      }
+      if (item.to === null || (content && (await displaced(item.to, content))))
+        changes.push({ slot, value: null });
+      else {
+        const owner = view.files.slotFor(item.to);
+        const leaving = changes.some((change) => change.slot === owner);
+        if (
+          !content ||
+          size > maxBytes ||
+          (owner && owner !== slot && !leaving) ||
+          claimed.has(fold(item.to))
+        ) {
+          review.add(item.path);
+          review.add(item.to);
+          continue;
+        }
+        claimed.add(fold(item.to));
+        changes.push({ slot, value: localValue(item.to, content) });
+        bytes += size;
+      }
+    }
     // A held row keeps its old name even after another file takes it. Allow
     // the repeat here, since a strict index would stop the whole vault.
     const owners = unchanged
@@ -390,53 +529,60 @@ export async function currentReplica(
       const old = prior.get(slot),
         path = file.path;
       seen.add(fold(path));
-      if (old && old.path !== path) {
-        seen.add(fold(old.path));
+      const source = moved.get(slot) ?? old?.path;
+      if (old) seen.add(fold(old.path));
+      if (old && source !== path) {
+        seen.add(fold(source));
         const conflict = () => {
-          review.add(old.path);
+          review.add(source);
           review.add(path);
         };
         if (!events || !disk.trashVerified || file.digest) return conflict();
-        const from = await disk.read(old.path),
-          incoming = data(file),
+        const incoming = data(file),
           digest = hash(incoming);
+        const from = await disk.read(source);
+        let content = incoming;
         // The old name may already hold the note that takes it over.
         const heir =
-          fold(old.path) !== fold(path) &&
-          view.files.get(view.files.slotFor(old.path));
+          fold(source) !== fold(path) &&
+          view.files.get(view.files.slotFor(source));
         const taken =
           from && heir && hash(from) === (heir.digest ?? hash(data(heir)));
         const edited = from && !taken && hash(from) !== old.digest;
-        if (fold(old.path) === fold(path)) {
+        if (fold(source) === fold(path)) {
           if (!disk.recase || !from || edited || digest !== old.digest)
             return conflict();
-          guard(old.path, old.digest);
-          await disk.recase(old.path, path);
+          guard(source, old.digest);
+          await disk.recase(source, path);
           writes++;
         } else {
-          const at = await disk.read(path);
-          if (at && hash(at) !== digest) return conflict();
-          if (
-            edited &&
-            (view.files.slotFor(old.path) || !(await preserve(old.path, from)))
-          )
-            return conflict();
+          const present = await disk.read(path);
+          const at = vacated.has(slot) ? undefined : present;
+          if (edited) {
+            if (view.files.slotFor(source)) return conflict();
+            const merged = await combine(slot, old, path, from, incoming);
+            if (merged) content = merged;
+            else if (at && hash(at) !== digest) return conflict();
+            else if (!(await preserve(source, from))) return conflict();
+          }
+          if (at && hash(at) !== hash(content)) {
+            // An interrupted merge already moved the note here.
+            if (from || state.merged?.edited !== hash(at)) return conflict();
+            content = at;
+          }
           if (!at) {
-            if (!from) return conflict();
-            guard(path, undefined);
-            await disk.replace(path, undefined, incoming, () =>
-              guard(path, undefined),
-            );
-            writes++;
+            // Nothing is missing if this device deleted the older version.
+            if (!from && intents?.get(slot)?.to !== null) return conflict();
+            await write(path, present, content);
           }
           if (from && !taken) {
             check(
-              hashOrMissing(await disk.read(path)) === digest,
+              hashOrMissing(await disk.read(path)) === hash(content),
               "Move target changed",
             );
             const expected = hash(from);
-            await disk.trashVerified(old.path, expected, () =>
-              guard(old.path, expected),
+            await disk.trashVerified(source, expected, () =>
+              guard(source, expected),
             );
             writes++;
           }
@@ -451,6 +597,7 @@ export async function currentReplica(
           digest,
           mtime: disk.quickStat?.(path)?.mtime,
         });
+        if (hash(content) !== digest) queue(slot, path, content);
         return;
       }
       if (
@@ -467,31 +614,35 @@ export async function currentReplica(
       const local = actual && hash(actual),
         incoming = data(file),
         digest = hash(incoming);
+      let merged;
       if (local !== digest) {
         // A deleted note may have been recreated under a new handle.
         const owner = old ? undefined : owners?.get(fold(path));
         const base = old ?? (owner && prior.get(owner));
-        if ((!old && !actual) || (base && local === base.digest)) {
+        // A note deleted here comes back if it was edited elsewhere.
+        const deleted =
+          old &&
+          !actual &&
+          (restored.has(slot) || intents?.get(slot)?.to === null);
+        if ((!old && !actual) || deleted || (base && local === base.digest)) {
           // Its previous owner is still moving away. Finish that first.
           if (owner && view.files.has(owner)) {
             review.add(path);
             return;
           }
-          // In addition to the disk precondition, recheck open editors at
-          // the adapter's write boundary. No delete or rename is inferred.
-          guard(path, local);
-          await disk.replace(path, local, incoming, () => guard(path, local));
-          writes++;
+          await write(path, actual, incoming);
         } else if (actual && old?.version === file.version) {
           queue(slot, path, actual);
           return;
-        } else if (
-          actual &&
-          !(owner && view.files.has(owner)) &&
-          (await preserve(path, actual))
-        ) {
-          await disk.replace(path, local, incoming, () => guard(path, local));
-          writes++;
+        } else if (actual && !(owner && view.files.has(owner))) {
+          // Another note may have taken the name of one moved or deleted here.
+          if (!intents?.has(slot) || moved.has(slot))
+            merged = await combine(slot, old, path, actual, incoming);
+          if (!merged && !(await preserve(path, actual))) {
+            review.add(path);
+            return;
+          }
+          await write(path, actual, merged ?? incoming);
         } else {
           review.add(path);
           return;
@@ -507,6 +658,7 @@ export async function currentReplica(
         mtime: disk.quickStat?.(path)?.mtime,
         digest,
       });
+      if (merged && hash(merged) !== digest) queue(slot, path, merged);
     }
     // Only independent creates into a fresh empty vault may run together.
     // Keep edits, draft checks and outbound ordering sequential.
@@ -543,7 +695,8 @@ export async function currentReplica(
       for (const [slot, old] of prior) {
         seen.add(fold(old.path));
         if (!view.files.has(slot)) {
-          if (!events || !disk.trashVerified || intents?.get(slot)?.to) {
+          const renamed = intents?.get(slot)?.to && !done.has(slot);
+          if (!events || !disk.trashVerified || renamed) {
             review.add(old.path);
             continue;
           }
@@ -606,15 +759,18 @@ export async function currentReplica(
       root,
       rows: installed ? [...installed] : state.rows,
       held: [...review],
-      confirmedBy: !review.size ? pin : undefined,
+      confirmedBy: !review.size && exact ? pin : undefined,
     };
     if (changes.length) {
       const write = prepareBatch(c, state.counter + 1, view, changes);
+      const { packet } = write;
+      const result = successor(c, view, packet);
       let bodyIndex = 0;
       next.pending = {
-        packet: encode(write.packet),
+        packet: encode(packet),
+        root: result,
         ...(mode === "paired"
-          ? { head: encode(signSuccessor(c, view, root, write.packet)) }
+          ? { head: encode(signSuccessor(c, view, root, packet, result)) }
           : {}),
         bodies: await outbox.stage(write.bodies),
         entries: changes.map(({ slot, value }) => [
@@ -623,6 +779,7 @@ export async function currentReplica(
             ? null
             : {
                 path: value.path,
+                binary: !!value.bytes,
                 size: data(value).length,
                 digest: hash(data(value)),
                 version: hash(write.bodies[bodyIndex++]),
@@ -864,6 +1021,9 @@ export async function currentReplica(
       if (!events || !supported(path) || state.held.includes(path)) return;
       const previous = events.moved(path);
       if (previous) return previous;
+      // The note may still be uploading under this version.
+      const sent = state.pending?.entries.find(([, f]) => f?.path === path);
+      if (sent) return { slot: sent[0], path, version: sent[1].version };
       const row = state.rows
         ? state.rows.find(([, r]) => r.path === path)
         : (await storage.lookup([path])).get(fold(path));

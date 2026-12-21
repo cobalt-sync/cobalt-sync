@@ -201,8 +201,9 @@ export class SnapshotSession {
     const disk = new ObsidianDisk(this.app, vault.configDir);
     this.nativeDisk = !!disk.native;
     const remote = {
-      snapshot: (challenge: string, knownRoot?: string) =>
-        this.link!.snapshot(challenge, knownRoot),
+      snapshot: (challenge: string, knownRoot?: string, since?: number) =>
+        this.link!.snapshot(challenge, knownRoot, since),
+      base: (version: string) => this.link!.base(version),
       read: (items: unknown) => this.link!.read(items),
       release: (lease: string) => this.link!.release(lease),
       publish: (write: unknown) => this.link!.publish(write),

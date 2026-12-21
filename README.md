@@ -30,7 +30,7 @@ The [snapshot access guide](docs/SNAPSHOT-ACCESS.md) covers setup, security, rec
 
 ### Edited on two devices?
 
-If a note changed on two devices before they synced, the version that synced first keeps the name. The other is saved beside it as **Note (conflict 1a2b3c4d)** and syncs to every device. Nothing is merged automatically yet. Copy across what you need, then delete the extra note. An edited file also survives a deletion made on another device.
+If a note changed on two devices before they synced, edits to different parts of it are combined. If both changed the same words, the version that synced first keeps the name. The other is saved beside it as **Note (conflict 1a2b3c4d)** and syncs to every device. Copy across what you need, then delete the extra note. Canvases, drawings, boards and attachments are never combined. An edited file also survives a deletion made on another device.
 
 ### What stays private?
 

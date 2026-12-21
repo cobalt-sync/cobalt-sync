@@ -46,6 +46,7 @@ export function createLab(path, owner, readers, count = 0) {
     remote: {
       snapshot: authorSource(owner, view, () => db.snapshot(120000)),
       release: db.release,
+      base: async (version) => db.read("body", version),
       publish,
       read(items) {
         const page = packPage(db.read, items);

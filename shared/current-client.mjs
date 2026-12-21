@@ -131,9 +131,9 @@ export function inventory(view) {
 
 // Fingerprint only metadata. Never duplicate or decrypt attachment bodies
 // just to predict the next root. A stale parent forces a normal refresh.
-export function signSuccessor(c, view, previous, packet) {
+export function successor(c, view, packet) {
   const { device, ops, names } = publication(c, packet);
-  check(device === c.device && isHash(previous) && validId(c.activation.token));
+  check(device === c.device);
   const batch = hash(packet);
   const files = new Map(view.files);
   for (const [slot, expected, version] of ops) {
@@ -141,14 +141,37 @@ export function signSuccessor(c, view, previous, packet) {
     if (version === null) files.delete(slot);
     else files.set(slot, { batch, version, author: device });
   }
-  const root = commitment(
+  return commitment(
     inventory({
       sequence: view.sequence + 1,
       names: view.names + Number(names !== null),
       files,
     }),
   );
-  return stamp(c, "paired-head", [c.activation.token, previous, batch, root]);
+}
+export function signSuccessor(
+  c,
+  view,
+  previous,
+  packet,
+  root = successor(c, view, packet),
+) {
+  check(isHash(previous) && validId(c.activation.token));
+  return stamp(c, "paired-head", [
+    c.activation.token,
+    previous,
+    hash(packet),
+    root,
+  ]);
+}
+
+// The authenticated journal already holds this version's author and plain
+// digest. Matching both proves the bytes without its original publication.
+export function openSaved(c, slot, row, bytes) {
+  if (!(bytes instanceof Uint8Array) || hash(bytes) !== row.version) return;
+  const file = unpack(c, row.author, slot, Buffer.from(bytes));
+  const content = file.bytes ?? Buffer.from(file.text);
+  return hash(content) === row.digest ? content : undefined;
 }
 
 export function approveJoin(c, verified, challenge) {

@@ -85,7 +85,7 @@ Keep only a bounded transfer queue. Verify each file in staging storage. Journal
 | Independent Markdown edits | Three-way merge the saved base, local draft and current bytes. Keep the originals in history. |
 | Ambiguous replacement, structured file or binary | Keep the current version and publish the other intact under a stable sibling ID derived from the intent. |
 | Rename and edit | Apply the edit by file ID at its current path. A rename changes only the name revision. |
-| Two renames of one file | Keep the committed move and hold the competing move for review. |
+| Two renames of one file | Keep the committed name. An edit made under the competing name follows it. |
 | Two files claim one name | First committed claimant keeps it. Allocate a portable suffix for the other. Check NFC, case folding, file/folder collisions and path limits before publishing. |
 | Confirmed deletion | Require both observed revisions to match. A changed file requires review. An absent ID is a no-op. A reused path confers no authority over its new occupant. |
 | Offline edit to a deleted ID | Preserve the draft under a fresh ID and a recovery name. Never resurrect the deleted identity or overwrite a replacement. |

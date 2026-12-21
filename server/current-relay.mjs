@@ -4,6 +4,7 @@ import { WebSocketServer } from "ws";
 import { id, validId } from "../shared/wire.mjs";
 import {
   check,
+  count,
   inspect,
   isHash,
   maxUpload,
@@ -59,7 +60,9 @@ export async function pairedHandler(vault) {
       devices,
       access,
       enrollments: db.enrollments,
-      snapshot: (_challenge, knownRoot) => db.pairedSnapshot(knownRoot, 60000),
+      snapshot: (knownRoot, since) =>
+        db.pairedSnapshot(knownRoot, 60000, since),
+      base: (version) => db.read("body", version),
       read: (items) => packPage(db.read, items),
       release: db.release,
       publish: db.publish,
@@ -142,7 +145,7 @@ function currentRelay(roster, remote) {
           socket.cobaltDevice = device = auth.device;
           clearTimeout(timer);
           online.add(socket);
-          send({ ready: true });
+          send({ ready: true, history: true });
           return;
         }
         check(remote.access.allowed(device));
@@ -161,12 +164,18 @@ function currentRelay(roster, remote) {
           check(!lease);
           controls ??= remote.devices.open(device);
           send(controls.request(query));
+        } else if (query.base) {
+          check(isHash(query.base));
+          const body = remote.base(query.base);
+          if (body) socket.send(body);
+          else send({ missing: true });
         } else if (validId(query.challenge)) {
           check(!lease);
           check(query.knownRoot === undefined || isHash(query.knownRoot));
+          check(query.since === undefined || count(query.since));
           const { snapshot, proof, unchanged } = remote.snapshot(
-            query.challenge,
             query.knownRoot,
+            query.since,
           );
           if (unchanged) {
             send({

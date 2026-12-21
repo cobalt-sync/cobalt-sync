@@ -37,6 +37,7 @@ import { pairedConfig, restoreWriter } from "../shared/paired-state.mjs";
 import { NodeStore } from "../shared/node-store.mjs";
 import { connectPaired } from "../shared/current-socket.mjs";
 import { download } from "../shared/current-pages.mjs";
+import { currentReplica } from "../shared/current-replica.mjs";
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "cobalt-vault-"));
   defer(t, () => rmSync(dir, { recursive: true, force: true }));
@@ -112,7 +113,8 @@ function fixture(t) {
   } finally {
     store.close();
   }
-  return { dir, c: { ...c, activation: { token, initial } }, members };
+  const activation = { token, initial };
+  return { dir, c: { ...c, activation }, members, devices, activation };
 }
 test("a standalone vault requires signed writes and restores from one database", async (t) => {
   const { dir } = fixture(t);
@@ -267,4 +269,100 @@ test("closing the owner screen invalidates an unused QR and invalid lists are re
     deviceLink(invite.link.replace(/until=\d+/, "until=1000000000000")),
   );
   assert.throws(() => deviceLink("https://invalid.example"));
+});
+
+test("an edit sends only what changed, and two edits merge from the older version", async (t) => {
+  const { dir, devices, activation } = fixture(t);
+  const host = await startPairedServer({ dir });
+  defer(t, () => host.close());
+  const server = "http://127.0.0.1:" + host.port;
+  async function device(i) {
+    const c = { ...devices[i], activation, server, relay: socketUrl(server) };
+    const link = await connectPaired(
+      c,
+      () => {},
+      () => {},
+    );
+    defer(t, link.close);
+    const files = new Map(),
+      records = new Map(),
+      asked = [];
+    const d = { files, asked, link, tamper: (reply) => reply };
+    const replica = await currentReplica(c, {
+      mode: "paired",
+      store: {
+        has: (k) => records.has(k),
+        read: (k) => records.get(k),
+        write: async (k, v) => void records.set(k, v),
+        remove: async (k) => void records.delete(k),
+      },
+      disk: {
+        scan: async () => [...files.keys()],
+        read: async (k) => files.get(k),
+        async replace(k, _expected, bytes, before) {
+          before();
+          files.set(k, bytes);
+        },
+        async trashVerified(k) {
+          files.delete(k);
+        },
+      },
+      remote: {
+        ...link,
+        async snapshot(...args) {
+          const reply = await link.snapshot(...args);
+          if (reply.snapshot) asked.push(reply.snapshot);
+          return d.tamper(reply);
+        },
+      },
+    });
+    d.sync = async () => {
+      let result;
+      do result = await replica.sync();
+      while (result.more);
+      assert.deepEqual(result.review, []);
+    };
+    d.put = (path, text) => files.set(path, Buffer.from(text));
+    await d.sync();
+    return d;
+  }
+  const [mac, phone] = [await device(1), await device(2)];
+  for (let i = 0; i < 100; i++) mac.put(i + ".md", "a\n\nb\n\nc\n");
+  await mac.sync();
+  await phone.sync();
+  const settle = async () => {
+    for (const d of [mac, phone, mac]) await d.sync();
+    assert.deepEqual(
+      [...mac.files].map(([k, v]) => k + v).sort(),
+      [...phone.files].map(([k, v]) => k + v).sort(),
+    );
+  };
+  await settle();
+
+  mac.asked.length = phone.asked.length = 0;
+  mac.put("1.md", "a\n\nb\n\nc1\n");
+  phone.put("1.md", "a1\n\nb\n\nc\n");
+  await mac.sync();
+  assert.equal(mac.asked.length, 0);
+  await phone.sync();
+  assert.equal(phone.asked.length, 1);
+  assert.equal(phone.asked[0].rows.length, 1);
+  assert.equal(phone.files.get("1.md").toString(), "a1\n\nb\n\nc1\n");
+  assert.equal(await phone.link.base("0".repeat(64)), undefined);
+
+  // A wrong list of changes is detected and replaced by the complete one.
+  mac.put("2.md", "a\n\nb\n\nc\n");
+  await mac.sync();
+  mac.put("3.md", "changed");
+  await mac.sync();
+  phone.asked.length = 0;
+  phone.tamper = (reply) => {
+    if (reply.snapshot?.since !== undefined) reply.snapshot.rows = [];
+    return reply;
+  };
+  await phone.sync();
+  assert.equal(phone.asked[0].since !== undefined, true);
+  assert.equal(phone.asked[1].rows.length, 101);
+  assert.equal(phone.files.get("3.md").toString(), "changed");
+  await settle();
 });

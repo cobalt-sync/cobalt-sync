@@ -1,4 +1,4 @@
-**Edited on two devices?** Notes no longer get stuck on “Review files”. The version that synced first keeps the name. The other is saved beside it as **Note (conflict 1a2b3c4d)** and syncs to every device, with a notice on the device that made the edit. Notes already stuck that way resolve when this version opens. Nothing is merged automatically yet.
+**Edited on two devices?** Edits to different parts of a note now combine by themselves. If both devices changed the same words, the version that synced first keeps the name and the other is saved beside it as **Note (conflict 1a2b3c4d)**. Combining needs the matching server. With an older server you get the extra note as before.
 
 An edited note also survives a deletion made on another device. Files deleted outside Obsidian’s single-file prompt still wait for review.
 

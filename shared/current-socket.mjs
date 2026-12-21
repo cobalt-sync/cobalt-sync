@@ -77,6 +77,7 @@ export async function connectCurrent(c, changed, disconnected) {
 export async function requestChannel(socket, c, role, changed, disconnected) {
   socket.binaryType = "arraybuffer";
   let pending,
+    history = false,
     ended = false,
     ready = false;
   function close() {
@@ -126,12 +127,13 @@ export async function requestChannel(socket, c, role, changed, disconnected) {
     check(validId(nonce));
     const result = await request(stamp(c, role, [nonce]));
     check(result.ready === true);
+    history = result.history === true;
     ready = true;
   } catch (error) {
     close();
     throw error;
   }
-  return { close, request };
+  return { close, request, history };
 }
 
 export async function authenticateCurrent(
@@ -141,7 +143,7 @@ export async function authenticateCurrent(
   disconnected,
   paired = false,
 ) {
-  const { close, request } = await requestChannel(
+  const { close, request, history } = await requestChannel(
     socket,
     c,
     paired ? "paired-connect" : "connect",
@@ -150,16 +152,25 @@ export async function authenticateCurrent(
   );
   return {
     close,
-    /** @param {string} challenge @param {string} [knownRoot] */
-    async snapshot(challenge, knownRoot) {
+    // With a sequence, a newer server sends only what changed since then.
+    /** @param {string} challenge @param {string} [knownRoot] @param {number} [since] */
+    async snapshot(challenge, knownRoot, since) {
       const { snapshot, unchanged, proof, added } = await request({
         challenge,
         knownRoot,
+        since,
       });
       if (paired && added) acceptAdded(c, added);
       return { snapshot, unchanged, proof: Buffer.from(proof, "base64") };
     },
     read: (items) => request({ items }),
+    // One superseded object, for merging. Older servers do not offer it.
+    /** @param {string} version @returns {Promise<Buffer | undefined>} */
+    async base(version) {
+      if (!history) return;
+      const reply = await request({ base: version });
+      return Buffer.isBuffer(reply) ? reply : undefined;
+    },
     release: (lease) => request({ release: lease }),
     async publish(write) {
       return (

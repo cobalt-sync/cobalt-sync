@@ -97,6 +97,24 @@ export function openCurrent(path, roster, token) {
     };
   }
 
+  // Only the files touched after a sequence the device has already verified.
+  // It rebuilds the full inventory and checks that against the signed head.
+  const touched = db.prepare(
+    `SELECT t.slot,c.batch,c.digest,c.author FROM
+      (SELECT slot FROM objects WHERE created>?1
+        UNION SELECT slot FROM objects WHERE removed>?1) t
+      LEFT JOIN current c ON c.slot=t.slot ORDER BY c.batch,t.slot`,
+  );
+  function changesSince(since) {
+    const { sequence, names } = state.get();
+    const rows = [],
+      gone = [];
+    for (const r of touched.iterate(since))
+      if (r.batch) rows.push([r.batch, r.slot, r.digest, r.author]);
+      else gone.push(r.slot);
+    return { sequence, names, since, rows, gone };
+  }
+
   function publish(write) {
     const batch = publication(roster, write.packet);
     const { device, counter, names, ops } = batch;
@@ -176,14 +194,19 @@ export function openCurrent(path, roster, token) {
     db.prepare("INSERT INTO holds VALUES (?,?,?)").run(token, seq, expiry);
     return token;
   }
-  function pairedSnapshot(knownRoot, ttl) {
+  function pairedSnapshot(knownRoot, ttl, since) {
     return transaction(() => {
       const head = signed.get();
       check(head?.token === token, "Missing signed inventory");
       const proof = Buffer.from(head.proof);
       if (knownRoot === head.root) return { unchanged: true, proof };
-      const snapshot = view();
-      check(commitment(snapshot) === head.root, "Damaged signed inventory");
+      let snapshot;
+      if (knownRoot && since < state.get().sequence)
+        snapshot = changesSince(since);
+      else {
+        snapshot = view();
+        check(commitment(snapshot) === head.root, "Damaged signed inventory");
+      }
       snapshot.lease = hold(snapshot.sequence, ttl);
       return { snapshot, proof };
     });
