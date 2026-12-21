@@ -19,19 +19,24 @@ const backups = {
 };
 const server = await startPairedServer({
   dir,
+  setup: process.env.COBALT_SETUP === "1",
   host:
     process.env.HOST ||
     (process.env.CONTAINER === "1" ? "0.0.0.0" : "127.0.0.1"),
   port: setting("PORT", 8787, 1, 65535),
 });
 console.log("Snapshot sync listening on port", server.port);
+if (!server.ready())
+  console.log(
+    "Waiting for first device. Read setup-code.txt in the data directory.",
+  );
 let stopBackups = () => {},
   stopped = false;
 const log = console;
 if (backups?.hours && backups.keep) {
   let busy = false;
   const save = () => {
-    if (busy || stopped) return;
+    if (busy || stopped || !server.ready()) return;
     busy = true;
     const worker = new Worker(
       new URL("./snapshot-backup-worker.mjs", import.meta.url),

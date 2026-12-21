@@ -8,7 +8,7 @@ import {
 import { sha1 } from "@noble/hashes/legacy.js";
 import { hmac as hmacRaw } from "@noble/hashes/hmac.js";
 import { randomBytes, same } from "../../shared/crypto.mjs";
-import { VaultError } from "./vault.mjs";
+import { VaultError } from "./error.mjs";
 
 // Second factors for the people who manage a vault: passkeys (Face ID,
 // Touch ID, Windows Hello, phones, and hardware keys like YubiKey) and

@@ -11,6 +11,7 @@ import {
   publication,
   verifyHead,
 } from "../shared/current-wire.mjs";
+import { readAccess } from "./storage/current.mjs";
 import { readIdentity } from "./snapshot-vault.mjs";
 export function inspectCopy(dir) {
   const db = new DatabaseSync(join(dir, "vault.sqlite"), { readOnly: true });
@@ -36,6 +37,7 @@ export function inspectCopy(dir) {
       );
       roster.keys[m.device] = m.key;
     }
+    readAccess(db, roster.keys);
     const state = db.prepare("SELECT * FROM alpha").get();
     const signed = db.prepare("SELECT * FROM signed_head").get();
     check(

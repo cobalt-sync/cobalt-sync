@@ -191,6 +191,25 @@ export function openCurrent(path, roster, token) {
 
   return {
     close: () => db.close(),
+    // Security policy belongs to the vault, including every verified backup.
+    // Existing snapshots do not need a schema write just to open them.
+    securityState: () => readAccess(db, roster.keys),
+    saveSecurity(policy) {
+      transaction(() => {
+        db.exec(
+          "CREATE TABLE IF NOT EXISTS snapshot_access(singleton INTEGER PRIMARY KEY CHECK(singleton=1), policy TEXT NOT NULL)",
+        );
+        db.prepare("INSERT OR REPLACE INTO snapshot_access VALUES(1,?)").run(
+          JSON.stringify(policy),
+        );
+      });
+    },
+    overview() {
+      return {
+        sequence: state.get().sequence,
+        files: db.prepare("SELECT count(*) AS n FROM current").get().n,
+      };
+    },
     enrollments: () => enrolled.map((m) => ({ ...m })),
     enroll(member) {
       check(
@@ -253,4 +272,44 @@ export function openCurrent(path, roster, token) {
         .get();
     },
   };
+}
+
+// Old vaults have no policy table until the first sign-in method is saved.
+// Once present, require the complete policy on startup and backup validation.
+export function readAccess(db, keys) {
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='snapshot_access'",
+      )
+      .get()
+  )
+    return { removed: [], passkeys: [] };
+  const policy = JSON.parse(
+    db.prepare("SELECT policy FROM snapshot_access WHERE singleton=1").get()
+      .policy,
+  );
+  const { passkeys, removed, totp } = policy;
+  check(
+    Array.isArray(passkeys) &&
+      passkeys.length <= 12 &&
+      passkeys.every(
+        (k) =>
+          typeof k.id === "string" &&
+          k.id.length &&
+          typeof k.publicKey === "string" &&
+          k.publicKey.length &&
+          count(k.counter),
+      ) &&
+      Array.isArray(removed) &&
+      removed.every((d) => validId(d) && keys[d]) &&
+      (totp == null ||
+        (typeof totp.secret === "string" &&
+          /^[A-Z2-7]{32}$/.test(totp.secret) &&
+          count(totp.step) &&
+          count(totp.confirmed))) &&
+      (!!totp?.confirmed || passkeys.length > 0),
+    "Invalid vault security settings",
+  );
+  return policy;
 }

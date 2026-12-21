@@ -59,7 +59,7 @@ try {
   ]) {
     assert(Math.abs((2 * x + 3 * y - intercept) / Math.sqrt(13) - gap) < 0.001);
   }
-  const dashboard = readFileSync("server/core/pages.mjs", "utf8");
+  const dashboard = readFileSync("server/core/shell.mjs", "utf8");
   assert(logo.length && logo.every((path) => dashboard.includes(path)));
   for (const width of [320, 375, 390, 540, 561, 720, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 844 });

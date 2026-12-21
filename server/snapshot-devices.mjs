@@ -7,7 +7,13 @@ import { memberShape, authHash } from "../shared/pairing.mjs";
 import { check, isHash } from "../shared/current-wire.mjs";
 import { validResponse, enrollment } from "../shared/scan.mjs";
 
-export function snapshotDevices(plan, additions, enroll, now = Date.now) {
+export function snapshotDevices(
+  plan,
+  additions,
+  enroll,
+  now = Date.now,
+  access,
+) {
   const pending = new Map();
   const members = () => [
     ...plan.members.filter((m) => !m.removed),
@@ -16,7 +22,7 @@ export function snapshotDevices(plan, additions, enroll, now = Date.now) {
   function open(by) {
     const me = members().find((m) => m.device === by);
     check(me);
-    let active;
+    let active, permission;
     function close() {
       if (active && pending.get(active.id) === active)
         pending.delete(active.id);
@@ -24,9 +30,37 @@ export function snapshotDevices(plan, additions, enroll, now = Date.now) {
     }
     function request(q) {
       if (q.devices === "list")
-        return { members: members(), token: plan.token, now: now() };
+        return {
+          members: members(),
+          token: plan.token,
+          now: now(),
+          blocked: access?.removed(),
+          protected: access?.protected(),
+        };
       check(me.role === "owner");
+      if (q.devices === "authorize") {
+        check(["dashboard", "kit", "pair"].includes(q.purpose));
+        permission = access.issue(by, q.purpose, q.origin);
+        return permission;
+      }
+      if (q.devices === "authorized") {
+        check(permission && permission.wait === q.wait);
+        return {
+          approved: access.approved(
+            q.wait,
+            by,
+            permission.purpose,
+            permission.purpose === "kit",
+          ),
+        };
+      }
       if (q.devices === "create") {
+        if (access?.protected())
+          check(
+            permission &&
+              permission.wait === q.wait &&
+              access.approved(q.wait, by, "pair", true),
+          );
         const {
           id,
           authHash: auth,
@@ -109,5 +143,5 @@ export function snapshotDevices(plan, additions, enroll, now = Date.now) {
     a.finished = true;
     return result;
   }
-  return { open, receive };
+  return { open, receive, invalidate: () => pending.clear() };
 }

@@ -1,5 +1,7 @@
 # Self-hosting Cobalt Sync
 
+> **Using snapshot sync?** Follow [Snapshot setup, security and recovery](docs/SNAPSHOT-ACCESS.md). The instructions below describe the earlier server.
+
 Use disposable vaults with synthetic data. Cobalt Sync has not had an independent security review. You need Docker Compose on the server and Obsidian 1.13 or newer on each device. Building the plugin locally also requires Node.js 22.20 or newer.
 
 **Start fresh.** Use a new test vault, a new Compose project, fresh storage and the matching plugin. [Keep previous installations separate](#upgrade-from-tandem).

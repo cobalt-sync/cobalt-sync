@@ -1,7 +1,8 @@
 export function pairedRecovery(vault, handler) {
   let start = 0,
     attempts = 0,
-    scans = 0;
+    scans = 0,
+    polls = 0;
   return async function recovery(req, res) {
     res.setHeader("Content-Type", "application/json");
     const respond = (code, value) =>
@@ -25,9 +26,9 @@ export function pairedRecovery(vault, handler) {
       return respond(403, {});
     if (Date.now() - start >= 60000) {
       start = Date.now();
-      attempts = scans = 0;
+      attempts = scans = polls = 0;
     }
-    if (pairing ? ++scans > 180 : ++attempts > 24)
+    if (pairing ? ++scans > 180 : ++polls > 180)
       return respond(429, { error: "Wait a minute before trying again." });
     try {
       let n = 0;
@@ -37,6 +38,8 @@ export function pairedRecovery(vault, handler) {
         parts.push(chunk);
       }
       const data = JSON.parse(Buffer.concat(parts).toString("utf8"));
+      if (!pairing && !data.wait && ++attempts > 24)
+        return respond(429, { error: "Wait a minute before trying again." });
       if (
         data.ticket !== undefined ||
         data.lookup !== undefined ||
@@ -50,7 +53,13 @@ export function pairedRecovery(vault, handler) {
           epoch: vault.plan.epoch,
           paired: true,
         });
-      return respond(200, handler.enroll(data.auth, data.member));
+      if (
+        data.wait !== undefined &&
+        (typeof data.wait !== "string" || !/^[0-9a-f]{48}$/.test(data.wait))
+      )
+        return respond(403, {});
+      const result = handler.recover(data);
+      return respond(result.pending ? 202 : 200, result);
     } catch {
       return respond(403, {
         error: pairing

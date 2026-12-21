@@ -1,5 +1,7 @@
 # File sync and recovery
 
+> **Using snapshot sync?** Follow [Snapshot setup, security and recovery](docs/SNAPSHOT-ACCESS.md). The instructions below describe the earlier server.
+
 [Setup](SELF-HOSTING.md) · [File history](docs/screenshots/desktop-history.png) · [Security boundaries](SECURITY-DESIGN.md)
 
 **Keep a separate backup.** To restore access on a new device, open **Settings → Cobalt Sync → Use recovery kit** and choose the newest kit. A kit restores access to data on the server. It contains no notes. [Replace the kit after every device removal](SELF-HOSTING.md#5-remove-a-device).

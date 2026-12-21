@@ -45,7 +45,10 @@ export function saveDevice(plugin: Plugin, c: Record<string, unknown>) {
   const problem = checkDevice(c);
   if (problem) throw Error(problem);
   if (loadDevice(plugin)) throw Error("This vault is already connected");
-  plugin.app.secretStorage.setSecret(secretId(plugin), JSON.stringify(c));
+  const serialized = JSON.stringify(c);
+  plugin.app.secretStorage.setSecret(secretId(plugin), serialized);
+  if (loadDevice(plugin) !== serialized)
+    throw Error("Could not save this device in secret storage.");
 }
 // Commit the new epoch before accepting or producing any frames with it.
 export function saveEpoch(plugin: Plugin, c: Config) {

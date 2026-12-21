@@ -3,6 +3,7 @@ import {
   JoinSnapshotDevice,
   type PairMode,
 } from "./snapshot-devices";
+import { SnapshotSetup, SnapshotOwner } from "./snapshot-owner";
 import { productId } from "../shared/product.mjs";
 import { Plugin, Notice, type Modal } from "obsidian";
 import { loadDevice } from "./boot";
@@ -46,7 +47,16 @@ export default class PairedPlugin extends Plugin {
       this.session = await installRecovered(this, config);
       if (tab.containerEl.isConnected) tab.display();
     };
-    const restore = () => show(new RestoreModal(this.app, finish));
+    const restore = () =>
+      show(
+        new RestoreModal(this.app, finish, undefined, undefined, () =>
+          checkNewVault(this),
+        ),
+      );
+    const setup = () =>
+      show(new SnapshotSetup(this, () => checkNewVault(this), finish));
+    const owner = (purpose: "dashboard" | "kit") =>
+      show(new SnapshotOwner(this, purpose));
     const pair = (mode: PairMode) => {
       if (this.session) {
         new Notice(
@@ -70,6 +80,8 @@ export default class PairedPlugin extends Plugin {
       restore,
       pair,
       add,
+      setup,
+      owner,
     );
     this.registerObsidianProtocolHandler(productId, (params) => {
       if (params.invite && params.pair && params.until) pair({ input: params });
@@ -79,6 +91,15 @@ export default class PairedPlugin extends Plugin {
         );
     });
     this.addSettingTab(tab);
+    this.addCommand({
+      id: "open-dashboard",
+      name: "Open dashboard",
+      checkCallback: (checking) => {
+        if (!this.session) return false;
+        if (!checking) owner("dashboard");
+        return true;
+      },
+    });
     this.addCommand({
       id: "add-device",
       name: "Add a device",

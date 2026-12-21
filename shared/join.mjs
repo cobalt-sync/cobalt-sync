@@ -62,6 +62,40 @@ function config({
     relay: socketUrl(server),
   };
 }
+function firstOwner(me, name, label) {
+  const space = id();
+  const ownerRoot = randomBytes(32).toString("base64");
+  const secret = vaultSecret(space, ownerRoot);
+  const person = cleanText(name, 60);
+  if (!person) throw Error("Enter your name");
+  const member = signMember(space, secret, {
+    device: me.device,
+    key: me.publicKey,
+    name: person,
+    label,
+    role: "owner",
+    tone: "iris",
+  });
+  // Lets a recovery key add a device later, without revealing the key.
+  const recovery = recoveryHash(recoveryAuth(space, ownerRoot));
+  return { space, secret, ownerRoot, member, recovery };
+}
+
+export function newOwner(server, name, label) {
+  const me = identity();
+  const { space, secret, ownerRoot, member, recovery } = firstOwner(
+    me,
+    name,
+    cleanText(label, 60) || "Device",
+  );
+  return {
+    member,
+    recovery,
+    ownerRoot,
+    device: config({ space, secret, ownerRoot, me, member, server }),
+  };
+}
+
 async function call(http, path, body) {
   const { status, json } = await http(path, body);
   if (status !== 200) {
@@ -122,21 +156,11 @@ export async function join(
   const me = p.pair ? scanner(link, generateKeyPair).me : identity();
   label = cleanText(label, 60) || "Device";
   if (p.kind === "setup") {
-    const space = id();
-    const ownerRoot = randomBytes(32).toString("base64");
-    const secret = vaultSecret(space, ownerRoot);
-    const person = cleanText(name, 60);
-    if (!person) throw Error("Enter your name");
-    const member = signMember(space, secret, {
-      device: me.device,
-      key: me.publicKey,
-      name: person,
+    const { space, secret, ownerRoot, member, recovery } = firstOwner(
+      me,
+      name,
       label,
-      role: "owner",
-      tone: "iris",
-    });
-    // Lets a recovery key add a device later, without revealing the key.
-    const recovery = recoveryHash(recoveryAuth(space, ownerRoot));
+    );
     await call(http, "/v1/claim", { code: p.code, space, member, recovery });
     return config({ space, secret, ownerRoot, me, member, server: p.server });
   }

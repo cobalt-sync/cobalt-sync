@@ -1,3 +1,4 @@
+import { confirmBrowser } from "./browser-confirm";
 import { Modal, Notice, Setting, type Plugin } from "obsidian";
 import { renderSVG } from "uqr";
 import { checkDevice } from "../shared/device.mjs";
@@ -16,7 +17,7 @@ type Control = Awaited<ReturnType<typeof openDevices>>;
 type Invitation = Awaited<ReturnType<Control["create"]>>;
 type Input = string | Record<string, string>;
 export type PairMode = "scan" | "paste" | { input: Input };
-async function ownerChannel(plugin: Plugin) {
+export async function ownerChannel(plugin: Plugin) {
   const raw = loadDevice(plugin);
   if (!raw) throw Error("Missing device");
   const c = JSON.parse(raw) as Config & {
@@ -55,6 +56,7 @@ export async function listDevices(plugin: Plugin, el: HTMLElement) {
 
 export class AddSnapshotDevice extends Modal {
   private channel?: Control;
+  private cancel = new AbortController();
   private timer?: number;
   private expiry?: number;
   private closed = false;
@@ -73,7 +75,14 @@ export class AddSnapshotDevice extends Modal {
       const channel = await ownerChannel(this.plugin);
       if (this.closed) return channel.close();
       this.channel = channel;
-      const invite = await channel.create();
+      const ticket = await channel.authorize("pair");
+      if (this.closed) return;
+      if (!ticket.approved)
+        await confirmBrowser(el, ticket.url, this.cancel.signal, async () =>
+          (await channel.authorized(ticket.wait)) ? true : undefined,
+        );
+      if (this.closed) return;
+      const invite = await channel.create(ticket.wait);
       if (this.closed) return;
       el.empty();
       el.createEl("p", {
@@ -206,6 +215,7 @@ export class AddSnapshotDevice extends Modal {
     });
   }
   private stop() {
+    this.cancel.abort();
     window.clearTimeout(this.timer);
     window.clearTimeout(this.expiry);
     this.channel?.close();

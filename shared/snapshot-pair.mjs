@@ -11,7 +11,7 @@ import { matchCode, approveScan } from "./scan.mjs";
 import { invite, preview, join } from "./join.mjs";
 
 /** @returns {{device:string,name:string,label:string,role:string,self:boolean}[]} */
-export function checkMembers(c, { members, token }) {
+export function checkMembers(c, { members, token, blocked = [] }) {
   check(token === c.activation.token && Array.isArray(members), "Wrong vault");
   const seen = new Map(),
     keys = new Set();
@@ -28,13 +28,20 @@ export function checkMembers(c, { members, token }) {
   }
   for (const [device, key] of Object.entries(c.keys))
     check(seen.get(device) === key, "Incomplete device list");
-  return members.map(({ device, name, label, role }) => ({
-    device,
-    name,
-    label,
-    role,
-    self: device === c.device,
-  }));
+  check(
+    Array.isArray(blocked) &&
+      blocked.every((id) => seen.has(id) && id !== c.device),
+    "Invalid access list",
+  );
+  return members
+    .filter((m) => !blocked.includes(m.device))
+    .map(({ device, name, label, role }) => ({
+      device,
+      name,
+      label,
+      role,
+      self: device === c.device,
+    }));
 }
 
 // Device management never competes with a download on the sync connection.
@@ -52,7 +59,23 @@ export async function openDevices(c, disconnected = () => {}) {
     const reply = await request({ devices: "list" });
     return { members: checkMembers(c, reply), serverTime: reply.now };
   }
-  async function create() {
+  async function authorize(purpose) {
+    const origin = new URL(c.server).origin;
+    const result = await request({ devices: "authorize", purpose, origin });
+    if (result.approved === true && purpose !== "dashboard")
+      return { approved: true, wait: "", url: "" };
+    check(validId(result.link) && validId(result.wait));
+    return {
+      approved: false,
+      wait: String(result.wait),
+      url: origin + "/dashboard#" + result.link,
+    };
+  }
+  async function authorized(wait) {
+    const r = await request({ devices: "authorized", wait });
+    return r.approved === true;
+  }
+  async function create(wait = "") {
     const { members, serverTime } = await list();
     check(
       members.some((m) => m.self && m.role === "owner") &&
@@ -62,7 +85,7 @@ export async function openDevices(c, disconnected = () => {}) {
     );
     const made = invite(c, { kind: "device", serverTime });
     const { record, expires, link } = made;
-    const result = await request({ devices: "create", record });
+    const result = await request({ devices: "create", record, wait });
     check(result.created);
     let recipient,
       code,
@@ -102,7 +125,7 @@ export async function openDevices(c, disconnected = () => {}) {
       },
     };
   }
-  return { list, create, close };
+  return { list, create, close, authorize, authorized };
 }
 
 export function deviceLink(input) {

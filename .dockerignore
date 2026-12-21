@@ -17,6 +17,9 @@ shared/notes.mjs
 shared/preflight.mjs
 
 !server/core/
+!server/core/shell.mjs
+!server/core/error.mjs
+!server/core/factors.mjs
 !server/storage/
 !shared/crypto.mjs
 !shared/pairing.mjs

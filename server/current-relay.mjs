@@ -1,3 +1,4 @@
+import { dashboardAccess } from "./snapshot-access.mjs";
 import { snapshotDevices } from "./snapshot-devices.mjs";
 import { WebSocketServer } from "ws";
 import { id, validId } from "../shared/wire.mjs";
@@ -36,9 +37,27 @@ export async function pairedHandler(vault) {
         },
       };
     }
-    const devices = snapshotDevices(vault.plan, db.enrollments, enroll);
+    const access = dashboardAccess(
+      db,
+      () => [
+        ...vault.plan.members.filter((m) => !m.removed),
+        ...db.enrollments(),
+      ],
+      () => {
+        devices.invalidate();
+        handler.disconnect((device) => !access.allowed(device));
+      },
+    );
+    const devices = snapshotDevices(
+      vault.plan,
+      db.enrollments,
+      enroll,
+      Date.now,
+      access,
+    );
     const handler = await currentRelay(roster, {
       devices,
+      access,
       enrollments: db.enrollments,
       snapshot: (_challenge, knownRoot) => db.pairedSnapshot(knownRoot, 60000),
       read: (items) => packPage(db.read, items),
@@ -48,8 +67,24 @@ export async function pairedHandler(vault) {
     return {
       upgrade: handler.upgrade,
       receivePair: devices.receive,
-      enroll(auth, member) {
+      dashboard: access.dashboard,
+      recover({ auth, member, origin, wait }) {
         vault.checkRecovery(auth);
+        if (access.protected()) {
+          if (!wait)
+            return {
+              pending: access.issue(
+                member.device,
+                "recover",
+                origin,
+                member.key,
+              ),
+            };
+          if (
+            !access.approved(wait, member.device, "recover", true, member.key)
+          )
+            return { pending: { waiting: true } };
+        }
         return enroll(member);
       },
       async close() {
@@ -103,12 +138,14 @@ function currentRelay(roster, remote) {
               auth.data.length === 1 &&
               auth.data[0] === nonce,
           );
-          device = auth.device;
+          check(remote.access.allowed(auth.device));
+          socket.cobaltDevice = device = auth.device;
           clearTimeout(timer);
           online.add(socket);
           send({ ready: true });
           return;
         }
+        check(remote.access.allowed(device));
         if (binary) {
           check(!lease);
           const write = decodePairedWrite(bytes);
@@ -176,8 +213,8 @@ function currentRelay(roster, remote) {
       );
     },
     notify,
-    disconnect() {
-      for (const s of online) s.terminate();
+    disconnect(shouldClose = () => true) {
+      for (const s of online) if (shouldClose(s.cobaltDevice)) s.terminate();
     },
     async close() {
       for (const socket of server.clients) socket.terminate();

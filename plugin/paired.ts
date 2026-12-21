@@ -57,6 +57,8 @@ export class SnapshotSettings extends PluginSettingTab {
     private restore: () => void,
     private pair: (mode: PairMode) => void,
     private add: () => void,
+    private setup: () => void,
+    private owner: (purpose: "dashboard" | "kit") => void,
   ) {
     super(plugin.app, plugin);
     this.icon = "cloud-check";
@@ -86,6 +88,12 @@ export class SnapshotSettings extends PluginSettingTab {
         .setDesc("Use the latest recovery kit to download the current vault.")
         .addButton((b) =>
           b.setButtonText("Use recovery kit").onClick(() => this.restore()),
+        );
+      new Setting(el)
+        .setName("New server")
+        .setDesc("Create the first vault on an empty Cobalt server.")
+        .addButton((b) =>
+          b.setButtonText("Set up a new server").onClick(this.setup),
         );
       return;
     }
@@ -126,6 +134,22 @@ export class SnapshotSettings extends PluginSettingTab {
       canInvite = !!config.ownerRoot;
     } catch {
       /* Keep the sync error visible if the local identity is unavailable. */
+    }
+    if (canInvite) {
+      new Setting(el)
+        .setName("Dashboard")
+        .setDesc("Manage devices, passkeys and your authenticator.")
+        .addButton((b) =>
+          b
+            .setButtonText("Open dashboard")
+            .onClick(() => this.owner("dashboard")),
+        );
+      new Setting(el)
+        .setName("Recovery kit")
+        .setDesc("Keep a private copy outside your vault.")
+        .addButton((b) =>
+          b.setButtonText("View recovery kit").onClick(() => this.owner("kit")),
+        );
     }
     const devices = new Setting(el).setName("Devices");
     if (server) devices.setDesc(server);

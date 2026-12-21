@@ -26,12 +26,8 @@ import { factors as makeFactors } from "./factors.mjs";
 // The server never holds the vault key. It stores member public keys and
 // MACed roster entries it cannot forge, encrypted invites it cannot open,
 // and hashes of one-time codes.
-export class VaultError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
+import { VaultError } from "./error.mjs";
+export { VaultError };
 const fail = (status, message) => {
   throw new VaultError(status, message);
 };
