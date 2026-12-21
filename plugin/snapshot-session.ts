@@ -37,6 +37,7 @@ export class SnapshotSession {
   }
   label = "Starting";
   review: string[] = [];
+  private conflicts = new Map<string, string>();
   sequence = 0;
   nativeDisk = false;
   writes = 0;
@@ -166,6 +167,7 @@ export class SnapshotSession {
       }
     } finally {
       this.busy = false;
+      this.announce();
       // Pause after the first sample and while editing. An idle vault can
       // drain the remaining queue without a one-second delay per slice.
       if (this.pending) {
@@ -174,6 +176,22 @@ export class SnapshotSession {
         this.schedule(undefined, retry ? 1500 : delay);
       }
     }
+  }
+
+  // One notice per pass, however many notes were edited in two places.
+  private announce() {
+    if (!this.conflicts.size || this.stopped) return;
+    const copies = [...this.conflicts.values()];
+    this.conflicts.clear();
+    const more = copies.length - 5;
+    new Notice(
+      [
+        "Edited on two devices. Your version was saved as:",
+        ...copies.slice(0, 5),
+        ...(more > 0 ? ["and " + more + " more"] : []),
+      ].join("\n"),
+      15000,
+    );
   }
 
   async initialize(c: Config, store: Store) {
@@ -213,6 +231,8 @@ export class SnapshotSession {
       store,
       remote,
       guard,
+      onConflict: (path: string, copy: string) =>
+        this.conflicts.set(path, copy),
       yieldWork,
       sweepBudget: idleBudget,
       mode: this.paired ? "paired" : "author",

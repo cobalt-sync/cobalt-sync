@@ -5,6 +5,7 @@ import { clients } from "../scripts/fixtures.mjs";
 import { attestAuthor, prepareBatch } from "../shared/current-client.mjs";
 import { currentReplica } from "../shared/current-replica.mjs";
 import { hash } from "../shared/current-wire.mjs";
+import { conflictPath, supported } from "../shared/files.mjs";
 import { id } from "../shared/wire.mjs";
 import {
   connectCurrent,
@@ -61,6 +62,7 @@ function lab(t, n = 20) {
   };
 }
 const name = (i) => fixture(i, 0).path;
+const draft = (path, text) => conflictPath(path, hash(Buffer.from(text)));
 test("restart authenticates unchanged disk files and fetches just the changed version", async (t) => {
   const l = lab(t);
   const first = await (await l.create()).sync();
@@ -116,7 +118,7 @@ test("lost write acknowledgement survives restart and a newer local edit", async
   assert.equal(l.view.files.get(l.slots[0]).text, "Second edit");
   assert.equal(l.db.history(l.slots[0]).length, 3);
 });
-test("a competing save, disappearing file and untracked preexisting note stay on their own devices", async (t) => {
+test("a competing save becomes a copy, while a disappearing file and untracked preexisting note wait for review", async (t) => {
   const l = lab(t, 3);
   const replica = await l.create();
   l.files.set("Local.md", Buffer.from("private draft"));
@@ -126,12 +128,13 @@ test("a competing save, disappearing file and untracked preexisting note stay on
   l.edit(0, 9);
   const reopened = await l.create();
   const { review } = await reopened.sync();
-  assert.deepEqual(new Set(review), new Set([name(0), name(1), "Local.md"]));
-  assert.equal(l.view.files.size, 3);
+  assert.deepEqual(new Set(review), new Set([name(1), "Local.md"]));
+  assert.equal(l.view.files.size, 4);
   assert.equal(l.view.files.get(l.slots[0]).text, fixture(0, 9).text);
-  assert.equal(l.files.get(name(0)).toString(), "unsent");
+  assert.equal(l.files.get(name(0)).toString(), fixture(0, 9).text);
+  assert.equal(l.files.get(draft(name(0), "unsent")).toString(), "unsent");
   assert.ok(!l.files.has(name(1)));
-  assert.equal((await reopened.sync(new Set())).review.length, 3);
+  assert.equal((await reopened.sync(new Set())).review.length, 2);
 });
 test("a changed editor at the final write boundary blocks replacement", async (t) => {
   const l = lab(t, 1);
@@ -349,7 +352,7 @@ test("a fresh confirmation is required before inspecting any local files", async
   await assert.rejects(falseMatch.start(), /Unexpected inventory/);
 });
 
-test("remote changes take priority and hidden local conflicts survive a restart", async (t) => {
+test("remote changes take priority and hidden local conflicts are copied after a restart", async (t) => {
   const l = lab(t);
   await (await l.create()).sync();
   l.edit(18, 12);
@@ -366,13 +369,15 @@ test("remote changes take priority and hidden local conflicts survive a restart"
     },
   });
   const first = await r.start(new Set([name(0)]));
-  assert.deepEqual(new Set(reads), new Set([name(0), name(2), name(18)]));
-  assert.equal(first.writes, 1);
-  assert.equal(l.stats.bodies, 22);
-  assert.deepEqual(first.review, [name(2)]);
+  const copy = draft(name(2), "offline draft");
+  assert.deepEqual(new Set(reads), new Set([name(0), name(2), copy, name(18)]));
+  assert.equal(first.writes, 3);
+  assert.equal(l.stats.bodies, 23);
+  assert.deepEqual(first.review, []);
   assert.ok(l.files.get(name(18)).equals(fixture(18, 12).bytes));
-  assert.equal(l.files.get(name(2)).toString(), "offline draft");
-  assert.deepEqual((await r.sync()).review, [name(2)]);
+  assert.equal(l.files.get(name(2)).toString(), fixture(2, 1).text);
+  assert.equal(l.files.get(copy).toString(), "offline draft");
+  assert.deepEqual((await r.sync()).review, []);
 });
 
 test("a concurrent remote publication cannot be hidden by confirming a partial journal", async (t) => {
@@ -484,9 +489,10 @@ test("an audit rechecks a mismatch against the newest remote head and local byte
     return [...l.files.keys()];
   };
   const result = await r.audit();
-  assert.equal(result.published, 1);
-  assert.deepEqual(result.review, [name(1)]);
-  assert.equal(l.files.get(name(1)).toString(), "draft");
+  assert.equal(result.published, 2);
+  assert.deepEqual(result.review, []);
+  assert.equal(l.files.get(draft(name(1), "draft")).toString(), "draft");
+  assert.equal(l.files.get(name(1)).toString(), fixture(1, 9).text);
   assert.equal(l.view.files.get(l.slots[1]).text, fixture(1, 9).text);
   assert.equal(l.view.files.get(l.slots[0]).text, "final");
 });
@@ -1063,11 +1069,15 @@ test("incoming moves verify the copy before trashing the original and remote del
     { slot: l.slots[2], value: null },
   ]);
   l.files.set(name(2), Buffer.from("offline draft"));
-  assert.deepEqual((await r.sync()).review, [name(2)]);
+  assert.deepEqual((await r.sync()).review, []);
   assert.equal(l.files.get(path).toString(), "updated and moved");
   assert.equal(l.files.get(name(2)).toString(), "offline draft");
   assert(trash.has(name(0)) && trash.has(name(1)) && !trash.has(name(2)));
-  assert.deepEqual((await r.sync()).review, [name(2)]);
+  // The edited file outlives the deletion and returns to the other devices.
+  const slot = l.view.files.slotFor(name(2));
+  assert(slot && slot !== l.slots[2]);
+  assert.equal(l.view.files.get(slot).text, "offline draft");
+  assert.equal((await r.sync()).published, 0);
 });
 test("a stale confirmation cannot remove a newer remote revision", async (t) => {
   const l = lab(t, 1);
@@ -1081,4 +1091,129 @@ test("a stale confirmation cannot remove a newer remote revision", async (t) => 
   assert.deepEqual(q.review, [name(0)]);
   assert.equal(q.published, 0);
   assert(l.view.files.has(l.slots[0]));
+});
+
+test("edits on two devices keep the synced note and publish the local one as a copy", async (t) => {
+  const l = lab(t, 2);
+  const saved = [];
+  const r = await l.create({
+    actions: true,
+    onConflict: (...args) => saved.push(args),
+  });
+  await r.sync();
+  l.edit(0, 9);
+  l.files.set(name(0), Buffer.from("offline draft"));
+  const result = await r.sync();
+  const copy = draft(name(0), "offline draft");
+  assert.deepEqual(result.review, []);
+  assert.equal(result.published, 1);
+  assert.deepEqual(saved, [[name(0), copy]]);
+  assert.equal(l.files.get(name(0)).toString(), fixture(0, 9).text);
+  assert.equal(l.files.get(copy).toString(), "offline draft");
+  assert.equal(l.view.files.size, 3);
+  assert.equal(
+    [...l.view.files.values()].find((f) => f.path === copy).text,
+    "offline draft",
+  );
+  const again = await (await l.create({ actions: true })).sync();
+  assert.deepEqual([again.published, again.writes], [0, 0]);
+  assert.equal(l.files.size, 3);
+});
+test("a crash after saving the copy reuses it, and an unsaved editor blocks both writes", async (t) => {
+  const l = lab(t, 1);
+  await (await l.create()).sync();
+  l.edit(0, 9);
+  l.files.set(name(0), Buffer.from("offline draft"));
+  const typing = await l.create({
+    guard: () => {
+      throw Error("Open note has unsaved changes");
+    },
+  });
+  await assert.rejects(typing.sync(), /unsaved/);
+  assert.equal(l.files.size, 1);
+  const crash = await l.create({
+    disk: {
+      ...l.disk,
+      replace: async (path, ...args) => {
+        if (path === name(0)) throw Error("Power loss");
+        return l.disk.replace(path, ...args);
+      },
+    },
+  });
+  await assert.rejects(crash.sync(), /Power loss/);
+  assert.equal(l.files.get(name(0)).toString(), "offline draft");
+  const result = await (await l.create()).sync();
+  assert.deepEqual(result.review, []);
+  assert.equal(l.files.size, 2);
+  assert.equal(l.view.files.size, 2);
+});
+test("a note already held for review by an earlier beta resolves itself", async (t) => {
+  const l = lab(t, 1);
+  const r = await l.create();
+  await r.sync();
+  l.edit(0, 9);
+  l.files.set(name(0), Buffer.from("stuck"));
+  // Beta 19 saved the new root with the old row and listed the path.
+  const { journal } = await import("../shared/current-journal.mjs");
+  const storage = journal(l.config(), l.store);
+  const state = await storage.load();
+  await storage.save({ ...state, held: [name(0)], confirmedBy: undefined });
+  const result = await (await l.create()).sync();
+  assert.deepEqual(result.review, []);
+  assert.equal(l.files.get(name(0)).toString(), fixture(0, 9).text);
+  assert.equal(l.files.get(draft(name(0), "stuck")).toString(), "stuck");
+});
+test("two devices creating the same name keep both notes", async (t) => {
+  const l = lab(t, 1);
+  const r = await l.create();
+  await r.sync();
+  l.write([{ slot: id(), value: { path: "Daily.md", text: "from phone" } }]);
+  l.files.set("Daily.md", Buffer.from("from laptop"));
+  assert.deepEqual((await r.sync()).review, []);
+  assert.equal(l.files.get("Daily.md").toString(), "from phone");
+  const copy = draft("Daily.md", "from laptop");
+  assert.equal(l.files.get(copy).toString(), "from laptop");
+  assert.equal(l.view.files.size, 3);
+});
+test("an edited note survives a remote move, and a recreated note never copies unedited text", async (t) => {
+  const l = lab(t, 2);
+  l.disk.trashVerified = async (path, expected, guard) => {
+    guard();
+    assert.equal(hash(l.files.get(path)), expected);
+    l.files.delete(path);
+  };
+  const r = await l.create({ actions: true });
+  await r.sync();
+  l.write([{ slot: l.slots[0], value: { path: "Moved.md", text: "moved" } }]);
+  l.files.set(name(0), Buffer.from("edited"));
+  assert.deepEqual((await r.sync()).review, []);
+  assert.equal(l.files.get("Moved.md").toString(), "moved");
+  assert(!l.files.has(name(0)));
+  const copy = draft(name(0), "edited");
+  assert.equal(l.files.get(copy).toString(), "edited");
+  // Same path, new handle. One with new text, one with identical text.
+  l.write([{ slot: l.slots[1], value: null }]);
+  const slot = id();
+  l.write([{ slot, value: { path: name(1), text: "recreated" } }]);
+  assert.deepEqual((await r.sync()).review, []);
+  assert.equal(l.files.get(name(1)).toString(), "recreated");
+  l.write([{ slot, value: null }]);
+  l.write([{ slot: id(), value: { path: name(1), text: "recreated" } }]);
+  assert.deepEqual((await r.sync()).review, []);
+  assert.equal(l.files.get(name(1)).toString(), "recreated");
+  assert.deepEqual(
+    new Set(l.files.keys()),
+    new Set(["Moved.md", copy, name(1)]),
+  );
+});
+test("conflict names stay valid for long, nested and non-Latin paths", () => {
+  const digest = "0123456789abcdef".repeat(4);
+  assert.equal(
+    conflictPath("A/b.c.md", digest),
+    "A/b.c (conflict 01234567).md",
+  );
+  for (const path of ["é".repeat(88) + ".md", "🙂".repeat(44) + ".png"]) {
+    assert(supported(path));
+    assert(supported(conflictPath(path, digest, 64)));
+  }
 });

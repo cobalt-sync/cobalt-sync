@@ -18,7 +18,7 @@
 
 ### Get started
 
-Already connected? Keep your existing snapshot vault. The beta 19 plugin works with the beta 18 snapshot server. **Settings → Cobalt Sync → Open dashboard** gives an owner a one-time browser link. Your existing devices keep their identities. On mobile, tap **Open in browser**.
+Already connected? Keep your existing snapshot vault. The beta 20 plugin works with snapshot servers from beta 18 onward. **Settings → Cobalt Sync → Open dashboard** gives an owner a one-time browser link. Your existing devices keep their identities. On mobile, tap **Open in browser**.
 
 1. **Install the plugin.** Enable the plugin files from the [matching release](https://github.com/cobalt-sync/cobalt-sync/releases) in a local Obsidian vault with other sync services turned off.
 2. **For a new server only**, follow [Snapshot server setup](docs/SNAPSHOT-ACCESS.md). Choose **Set up a new server** in Cobalt Sync settings and save a recovery kit outside your vault.
@@ -27,6 +27,10 @@ Already connected? Keep your existing snapshot vault. The beta 19 plugin works w
 5. **Verify sync.** Create a disposable note on one device and edit it on another. Keep a separate backup of your files.
 
 The [snapshot access guide](docs/SNAPSHOT-ACCESS.md) covers setup, security, recovery, backup restore and device removal.
+
+### Edited on two devices?
+
+If a note changed on two devices before they synced, the version that synced first keeps the name. The other is saved beside it as **Note (conflict 1a2b3c4d)** and syncs to every device. Nothing is merged automatically yet. Copy across what you need, then delete the extra note. An edited file also survives a deletion made on another device.
 
 ### What stays private?
 

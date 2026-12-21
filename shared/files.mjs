@@ -52,6 +52,18 @@ export function segment(s) {
     s === s.normalize("NFC")
   );
 }
+// The same draft always gets the same name. A retry or another device
+// holding identical bytes reuses one copy instead of adding more.
+export function conflictPath(path, hash, length = 8) {
+  const slash = path.lastIndexOf("/") + 1,
+    dot = path.lastIndexOf(".");
+  const stem = [...path.slice(slash, dot)];
+  const suffix = " (conflict " + hash.slice(0, length) + ")" + path.slice(dot);
+  for (; stem.length; stem.pop()) {
+    const name = path.slice(0, slash) + stem.join("") + suffix;
+    if (supported(name)) return name;
+  }
+}
 export function supported(name) {
   if (
     typeof name !== "string" ||

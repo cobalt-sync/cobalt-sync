@@ -27,6 +27,8 @@ After adding a sign-in method, open the dashboard from a different owner device.
 
 ## Backups
 
+Automatic backups continue on schedule after a restart. Failed or interrupted copies are removed, and verified copies are kept up to the configured limit. They sit on the same disk as the live vault by default, so keep another copy elsewhere.
+
 Sign-in methods and device blocks are stored in the vault database. Protect server backups accordingly. A backup reflects access as of its creation. Check access before bringing a restored copy online. A rollback to a server without this access policy would ignore device blocks and verification. Never run older builds against a protected vault.
 
 ## Local verification

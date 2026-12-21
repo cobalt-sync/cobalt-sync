@@ -14,7 +14,7 @@ import {
   groupSize,
   mark,
 } from "./current-sweep.mjs";
-import { fold, supported, maxBytes } from "./files.mjs";
+import { conflictPath, fold, supported, maxBytes } from "./files.mjs";
 import {
   check,
   commitment,
@@ -62,6 +62,7 @@ export async function currentReplica(
     store,
     remote,
     guard = (_name, _expected) => {},
+    onConflict = (_path, _copy) => {},
     mode = "author",
     actions = mode === "paired",
     sweepBudget = {},
@@ -349,6 +350,31 @@ export async function currentReplica(
         queue(slot, item.to, content);
       }
     }
+    // Save the local draft beside the note before installing the synced
+    // version. The original is only replaced once its copy is on disk.
+    const copies = new Set();
+    async function preserve(path, bytes) {
+      const local = hash(bytes);
+      guard(path, local);
+      for (const length of [8, 16, 64]) {
+        const copy = conflictPath(path, local, length);
+        if (!copy) return false;
+        const existing = await disk.read(copy);
+        if (existing && hash(existing) !== local) continue;
+        if (!existing) {
+          await disk.replace(copy, undefined, bytes, () =>
+            guard(copy, undefined),
+          );
+          writes++;
+        }
+        paths.add(copy);
+        copies.add(copy);
+        onConflict(path, copy);
+        return true;
+      }
+      return false;
+    }
+    const owners = unchanged ? undefined : new IndexedFiles(prior);
     async function project([slot, file]) {
       if (handled.has(slot)) return;
       const old = prior.get(slot),
@@ -364,15 +390,21 @@ export async function currentReplica(
         const from = await disk.read(old.path),
           incoming = data(file),
           digest = hash(incoming);
-        if (from && hash(from) !== old.digest) return conflict();
+        const edited = from && hash(from) !== old.digest;
         if (fold(old.path) === fold(path)) {
-          if (!disk.recase || !from || digest !== old.digest) return conflict();
+          if (!disk.recase || !from || edited || digest !== old.digest)
+            return conflict();
           guard(old.path, old.digest);
           await disk.recase(old.path, path);
           writes++;
         } else {
           const at = await disk.read(path);
           if (at && hash(at) !== digest) return conflict();
+          if (
+            edited &&
+            (view.files.slotFor(old.path) || !(await preserve(old.path, from)))
+          )
+            return conflict();
           if (!at) {
             if (!from) return conflict();
             guard(path, undefined);
@@ -386,8 +418,9 @@ export async function currentReplica(
               hashOrMissing(await disk.read(path)) === digest,
               "Move target changed",
             );
-            await disk.trashVerified(old.path, old.digest, () =>
-              guard(old.path, old.digest),
+            const expected = hash(from);
+            await disk.trashVerified(old.path, expected, () =>
+              guard(old.path, expected),
             );
             writes++;
           }
@@ -419,7 +452,15 @@ export async function currentReplica(
         incoming = data(file),
         digest = hash(incoming);
       if (local !== digest) {
-        if ((!old && !actual) || (old && local === old.digest)) {
+        // A deleted note may have been recreated under a new handle.
+        const owner = old ? undefined : owners?.slotFor(path);
+        const base = old ?? (owner && prior.get(owner));
+        if ((!base && !actual) || (base && local === base.digest)) {
+          // Its previous owner is still moving away. Finish that first.
+          if (owner && view.files.has(owner)) {
+            review.add(path);
+            return;
+          }
           // In addition to the disk precondition, recheck open editors at
           // the adapter's write boundary. No delete or rename is inferred.
           guard(path, local);
@@ -428,6 +469,13 @@ export async function currentReplica(
         } else if (actual && old?.version === file.version) {
           queue(slot, path, actual);
           return;
+        } else if (
+          actual &&
+          !(owner && view.files.has(owner)) &&
+          (await preserve(path, actual))
+        ) {
+          await disk.replace(path, local, incoming, () => guard(path, local));
+          writes++;
         } else {
           review.add(path);
           return;
@@ -483,10 +531,18 @@ export async function currentReplica(
             review.add(old.path);
             continue;
           }
-          const actual = await disk.read(old.path);
+          const actual = view.files.slotFor(old.path)
+            ? undefined
+            : await disk.read(old.path);
           if (actual) {
             if (hash(actual) !== old.digest) {
-              review.add(old.path);
+              // An edit outlives a deletion made elsewhere. Publish it as
+              // a new file under the same name.
+              installed.delete(slot);
+              seen.delete(fold(old.path));
+              paths.add(old.path);
+              copies.add(old.path);
+              if (intents.has(slot)) done.set(slot, intents.get(slot));
               continue;
             }
             await disk.trashVerified(old.path, old.digest, () =>
@@ -503,7 +559,8 @@ export async function currentReplica(
       const content = await disk.read(path);
       if (!content) continue;
       // Files already on disk at first contact have no trusted ancestor.
-      if (!state.root || held.has(path)) review.add(path);
+      if (!copies.has(path) && (!state.root || held.has(path)))
+        review.add(path);
       else queue(id(), path, content);
     }
     for (const path of held)

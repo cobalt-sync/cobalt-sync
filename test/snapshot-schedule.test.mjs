@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scheduleBackups } from "../server/snapshot-schedule.mjs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+import { lastBackup, scheduleBackups } from "../server/snapshot-schedule.mjs";
 
 function clock() {
   let next,
@@ -77,4 +88,54 @@ test("zero retention or frequency disables automatic copies", () => {
     )();
     assert(!time.pending());
   }
+});
+test("a restart resumes the daily interval instead of adding another copy", () => {
+  const hour = 3600000;
+  for (const [age, wait] of [
+    [2 * hour, 22 * hour],
+    [30 * hour, 60000],
+    [-5 * hour, 24 * hour],
+  ]) {
+    const time = clock();
+    let count = 0;
+    const stop = scheduleBackups(
+      { hours: 24, keep: 7 },
+      () => true,
+      () => count++,
+      time,
+      Date.now() - age,
+    );
+    assert(Math.abs(time.tick() - wait) < 5000);
+    assert.equal(count, 1);
+    stop();
+  }
+});
+test("failed and interrupted copies are removed while verified ones stay", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cobalt-backups-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const out = join(dir, "snapshots");
+  const good = join(out, "snapshot-1700000000000");
+  const partial = join(out, "snapshot-1700000000001");
+  const other = join(out, "my-own-copy");
+  for (const path of [good, partial, other])
+    mkdirSync(path, { recursive: true });
+  writeFileSync(join(good, "verified.json"), "{}");
+  writeFileSync(join(partial, "vault.sqlite"), "partial");
+  assert.equal(lastBackup(out), 1700000000000);
+  assert.equal(lastBackup(join(dir, "missing")), 0);
+  writeFileSync(join(dir, "vault.sqlite"), "damaged");
+  const failure = await new Promise((resolve) => {
+    const worker = new Worker(
+      new URL("../server/snapshot-backup-worker.mjs", import.meta.url),
+      { workerData: { dir, out, keep: 7 } },
+    );
+    worker.once("error", resolve);
+    worker.once("message", () => resolve());
+  });
+  assert(failure);
+  assert.deepEqual(readdirSync(out).sort(), [
+    "my-own-copy",
+    "snapshot-1700000000000",
+  ]);
+  assert(existsSync(join(good, "verified.json")));
 });
