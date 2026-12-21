@@ -1,0 +1,59 @@
+{
+  "count": 100000,
+  "budgets": [
+    300,
+    3000
+  ],
+  "probabilities": [
+    {
+      "changed": 1,
+      "chanceOfAtLeastOne": [
+        0.003,
+        0.03
+      ],
+      "sampleFor95Percent": 95000,
+      "sampleFor99Percent": 99000
+    },
+    {
+      "changed": 10,
+      "chanceOfAtLeastOne": [
+        0.029599537117895532,
+        0.2625861368130328
+      ],
+      "sampleFor95Percent": 25886,
+      "sampleFor99Percent": 36903
+    },
+    {
+      "changed": 100,
+      "chanceOfAtLeastOne": [
+        0.25962609835249284,
+        0.9525202848348311
+      ],
+      "sampleFor95Percent": 2950,
+      "sampleFor99Percent": 4499
+    },
+    {
+      "changed": 1000,
+      "chanceOfAtLeastOne": [
+        0.9511812183770768,
+        0.9999999999999494
+      ],
+      "sampleFor95Percent": 298,
+      "sampleFor99Percent": 458
+    }
+  ],
+  "rotating": [
+    {
+      "draws": 300,
+      "rounds": 334,
+      "onePersistentEditIndependent": 0.6334080904806327,
+      "onePersistentEditWithoutRepeats": 1
+    },
+    {
+      "draws": 3000,
+      "rounds": 34,
+      "onePersistentEditIndependent": 0.6449913254595656,
+      "onePersistentEditWithoutRepeats": 1
+    }
+  ]
+}

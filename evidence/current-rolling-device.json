@@ -1,0 +1,65 @@
+{
+  "device": "iPhone 18 Pro Simulator",
+  "fixture": {
+    "files": 100000,
+    "images": 10000,
+    "rawBytes": 622942226,
+    "historyYears": 0
+  },
+  "measurement": "Unchanged signed snapshot in the isolated XCTest app. The client is recreated on disk. App launch, unpacking and plugin timer delays are excluded. The active note is checked separately on each restart.",
+  "initial": {
+    "count": 100000,
+    "distinct": 100000,
+    "slices": 334,
+    "restarts": [
+      {
+        "after": 0,
+        "ms": 64
+      },
+      {
+        "after": 300,
+        "ms": 10
+      },
+      {
+        "after": 600,
+        "ms": 11
+      },
+      {
+        "after": 49800,
+        "ms": 11
+      }
+    ],
+    "firstSliceMs": 1011,
+    "processingMs": 51595,
+    "elapsedMs": 51705
+  },
+  "final": {
+    "count": 100000,
+    "distinct": 100000,
+    "regularSlices": 329,
+    "medianSliceMs": 140,
+    "p95SliceMs": 185,
+    "slices": 334,
+    "restarts": [
+      {
+        "after": 0,
+        "ms": 42
+      },
+      {
+        "after": 300,
+        "ms": 10
+      },
+      {
+        "after": 600,
+        "ms": 10
+      },
+      {
+        "after": 49800,
+        "ms": 11
+      }
+    ],
+    "firstSliceMs": 2519,
+    "processingMs": 53328,
+    "elapsedMs": 53403
+  }
+}

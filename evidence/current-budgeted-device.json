@@ -1,0 +1,84 @@
+{
+  "device": "iPhone 18 Pro Simulator, iOS 27.0",
+  "images": 10000,
+  "scope": "Two sequential WebKit XCTest runs on the same fresh synthetic vault. Includes checkpointing and idle yields. No plugin timer pauses, app launch, setup, network or Obsidian index hints. Ordinary slices exclude the first after each open and the final walk. The first run had no time reserve.",
+  "runs": [
+    {
+      "count": 100000,
+      "distinct": 100000,
+      "totalBytes": 622942226,
+      "maxSliceBytes": 12582912,
+      "budget": {
+        "recentMs": 604800000,
+        "maxBytes": 4194304,
+        "maxMs": 100
+      },
+      "oversized": 1,
+      "regularOverTarget": 439,
+      "regularSlices": 461,
+      "medianSliceMs": 104,
+      "p95SliceMs": 121,
+      "slices": 466,
+      "restarts": [
+        {
+          "after": 0,
+          "ms": 47
+        },
+        {
+          "after": 176,
+          "ms": 11
+        },
+        {
+          "after": 424,
+          "ms": 22
+        },
+        {
+          "after": 50253,
+          "ms": 9
+        }
+      ],
+      "firstSliceMs": 965,
+      "processingMs": 51964,
+      "elapsedMs": 52056
+    },
+    {
+      "count": 100000,
+      "distinct": 100000,
+      "totalBytes": 622942226,
+      "maxSliceBytes": 12582912,
+      "budget": {
+        "recentMs": 604800000,
+        "maxBytes": 4194304,
+        "maxMs": 100,
+        "reserveMs": 25
+      },
+      "oversized": 1,
+      "regularOverTarget": 19,
+      "regularSlices": 608,
+      "medianSliceMs": 79,
+      "p95SliceMs": 95,
+      "slices": 613,
+      "restarts": [
+        {
+          "after": 0,
+          "ms": 68
+        },
+        {
+          "after": 112,
+          "ms": 11
+        },
+        {
+          "after": 264,
+          "ms": 9
+        },
+        {
+          "after": 50143,
+          "ms": 10
+        }
+      ],
+      "firstSliceMs": 980,
+      "processingMs": 52797,
+      "elapsedMs": 52899
+    }
+  ]
+}

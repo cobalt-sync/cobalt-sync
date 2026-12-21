@@ -1,0 +1,294 @@
+{
+  "device": "iPhone 18 Pro Max",
+  "runtime": "Isolated iOS WebKit XCTest host",
+  "wifiPeer": {
+    "uploaded": true,
+    "bodies": 1001
+  },
+  "full10k": {
+    "files": 10000,
+    "images": 1000,
+    "priorEdits": 100,
+    "joinMs": 6363,
+    "initialPages": 42,
+    "refreshMs": 111,
+    "refreshBodies": 1,
+    "byteChecks": 10000,
+    "restart": true,
+    "saves": [
+      {
+        "deliveredMs": 8,
+        "atDelivery": 64,
+        "compared": 10000,
+        "totalMs": 3081
+      },
+      {
+        "deliveredMs": 7,
+        "atDelivery": 64,
+        "compared": 10000,
+        "totalMs": 3113
+      },
+      {
+        "deliveredMs": 7,
+        "atDelivery": 64,
+        "compared": 10000,
+        "totalMs": 3124
+      }
+    ],
+    "nativeJournal": true,
+    "unchanged": [
+      {
+        "loadMs": 4,
+        "firstMs": 5,
+        "firstCalls": {
+          "exists": 1,
+          "list": 2,
+          "stat": 2,
+          "read": 1,
+          "binary": 1
+        },
+        "reopenCalls": {
+          "exists": 1,
+          "list": 101,
+          "stat": 10002,
+          "read": 54,
+          "binary": 10001
+        },
+        "reopenMs": 2720,
+        "reopenBodies": 0
+      },
+      {
+        "loadMs": 2,
+        "firstMs": 3,
+        "firstCalls": {
+          "exists": 1,
+          "list": 2,
+          "stat": 2,
+          "read": 1,
+          "binary": 1
+        },
+        "reopenCalls": {
+          "exists": 1,
+          "list": 101,
+          "stat": 10002,
+          "read": 54,
+          "binary": 10001
+        },
+        "reopenMs": 2961,
+        "reopenBodies": 0
+      },
+      {
+        "loadMs": 2,
+        "firstMs": 3,
+        "firstCalls": {
+          "exists": 1,
+          "list": 2,
+          "stat": 2,
+          "read": 1,
+          "binary": 1
+        },
+        "reopenCalls": {
+          "exists": 1,
+          "list": 101,
+          "stat": 10002,
+          "read": 54,
+          "binary": 10001
+        },
+        "reopenMs": 2976,
+        "reopenBodies": 0
+      }
+    ],
+    "changed": {
+      "loadMs": 4,
+      "firstMs": 149,
+      "firstCalls": {
+        "exists": 2,
+        "list": 2,
+        "stat": 7,
+        "read": 54,
+        "binary": 2,
+        "replace": 1,
+        "write": 1,
+        "remove": 1,
+        "rename": 1
+      },
+      "reopenCalls": {
+        "exists": 2,
+        "list": 101,
+        "stat": 10007,
+        "read": 54,
+        "binary": 10002,
+        "replace": 1,
+        "write": 1,
+        "remove": 1,
+        "rename": 1
+      },
+      "reopenMs": 3090,
+      "reopenBodies": 1
+    },
+    "upload": true
+  },
+  "localWifi": {
+    "localNetwork": true,
+    "count": 1000,
+    "joinMs": 1693,
+    "reconnectAndSaveMs": 319,
+    "offlineUpload": true,
+    "startMs": [
+      11,
+      11,
+      10,
+      10,
+      10
+    ]
+  },
+  "indexOnly": {
+    "activeNoteOnly": true,
+    "report": [
+      {
+        "count": 100000,
+        "startMs": [
+          26,
+          13,
+          7,
+          8,
+          6,
+          7,
+          6,
+          6,
+          8
+        ],
+        "calls": {
+          "exists": 1,
+          "list": 2,
+          "stat": 2,
+          "read": 2,
+          "binary": 1
+        }
+      },
+      {
+        "count": 50000,
+        "startMs": [
+          12,
+          4,
+          4,
+          5,
+          5,
+          5,
+          4,
+          3,
+          4
+        ],
+        "calls": {
+          "exists": 1,
+          "list": 2,
+          "stat": 2,
+          "read": 2,
+          "binary": 1
+        }
+      }
+    ]
+  },
+  "duringLock": {
+    "activeNoteOnly": false,
+    "report": [
+      {
+        "count": 100000,
+        "startMs": [
+          27,
+          7,
+          6,
+          6,
+          7,
+          5,
+          6,
+          6,
+          5
+        ],
+        "calls": {
+          "exists": 1,
+          "list": 2,
+          "stat": 2,
+          "read": 2,
+          "binary": 1
+        },
+        "auditMs": 122455,
+        "audited": 100000
+      },
+      {
+        "count": 50000,
+        "startMs": [
+          8,
+          5,
+          5,
+          7,
+          4,
+          4,
+          4,
+          5,
+          4
+        ],
+        "calls": {
+          "exists": 1,
+          "list": 2,
+          "stat": 2,
+          "read": 2,
+          "binary": 1
+        },
+        "auditMs": 44806,
+        "audited": 50000
+      }
+    ]
+  },
+  "fullVaults": {
+    "activeNoteOnly": false,
+    "report": [
+      {
+        "count": 100000,
+        "startMs": [
+          22,
+          8,
+          6,
+          6,
+          5,
+          6,
+          5,
+          5,
+          5
+        ],
+        "calls": {
+          "exists": 1,
+          "list": 2,
+          "stat": 2,
+          "read": 2,
+          "binary": 1
+        },
+        "auditMs": 65328,
+        "audited": 100000
+      },
+      {
+        "count": 50000,
+        "startMs": [
+          7,
+          6,
+          5,
+          5,
+          4,
+          4,
+          4,
+          3,
+          4
+        ],
+        "calls": {
+          "exists": 1,
+          "list": 2,
+          "stat": 2,
+          "read": 2,
+          "binary": 1
+        },
+        "auditMs": 32204,
+        "audited": 50000
+      }
+    ]
+  }
+}

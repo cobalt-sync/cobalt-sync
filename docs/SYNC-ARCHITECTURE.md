@@ -1,6 +1,8 @@
 # Cobalt Sync architecture plan: flat cost over years
 
-Status: draft, 2026-12-19.
+Status: historical design, 2026-12-19.
+
+> The [clean alpha design](CURRENT-STATE-SYNC.md) supersedes the periodic snapshot, cutover frame and build sequence below. This document preserves the original constraints, alternatives and validation scenarios. Beta.11 still uses the original feed.
 
 This plan comes from four independent reviews: server, device data path, convergence, and an adversarial review of what grows over time. A fifth reviewer critiqued the combined plan, and its fixes are folded in below (marked †).
 
@@ -169,6 +171,86 @@ Each of these becomes: anchor at the latest confirmed root's `(seq, chain)` and 
 
 - **Timeline and version history:** fetched from the server, paged, for one file at a time. Never built from local state.
 - **Sync details:** use running counters instead of loops over every file.
+
+## Fast join: snapshots plus history on demand (next milestone, revised 2026-12-20)
+
+> **Review outcome (2026-12-20): do not build this on the current engine.**
+>
+> Three reviews agree. With the current engine:
+> - Receivers still read a file's whole history in `fork`/`mergeHeads` (`merge.mjs:12-20`) and in first sync's `older()`.
+> - Backfill hops are unbounded for devices that sync rarely.
+> - Deleted and renamed files need their full name history.
+>
+> The fix is to ship stage 1's current-state rules first: `base` on frames, author-side merges, deterministic conflict copies, and no history-dependent merging. Join then becomes "load root and pull", and history on demand is needed only for the timeline UI.
+>
+> New order: stage 1, then server (stage 3), then join from root (stage 4). Generations (stage 2) can follow.
+>
+> Kept from the server and trust review:
+> - Roots, confirms and cursors live outside the log, as signed object envelopes, so beta.11 devices don't stop.
+> - Confirm compares text hashes, not Yjs bytes.
+> - FeedGuard is anchored with H(S-1) and H(S).
+> - Pruning waits until every member is on v2.
+> - Pieces are copied into objects before pruning.
+> - Object keys are added to the blob keep set.
+
+**Requirement (owner):** a new device loads current state and never replays the log from frame 1. Join time must not grow with years.
+
+**Superseded design.** The first design, "snapshot at a stable point T" (cursor frames, minimum over members, detachment), was reviewed and found unsound:
+
+- A device can sequence an edit after T that names a parent older than T's heads. Every device that joined from the snapshot would then stop for good.
+- The fixes it needed were per-row verified seqs, detaching authors, rollback, and format changes. That is too much machinery.
+
+**Design: any seq can be a snapshot, and history stays on the server.** Revisions live on the server. A device that lacks one fetches it when needed, bounded by the snapshot interval. This is the owner's model: devices hold what they have, and the server is the source of truth.
+
+**Snapshot at S** is written by a caught-up desktop about every 2,000 frames or 32 MiB, under a 10-minute lease. It holds:
+
+- Per live file: name heads and body heads at S, with full revision metadata (id, file, path, kind, parents, patch, imported, text, hash, size, device, at, seq, plus inline bytes or the piece list).
+- Notes: the `packNote` state of each body head, stored as its own content-addressed object. It already includes effects.
+- Pieces at or before S that no op at or before S references yet.
+- Profiles.
+- Tombstones (folded path → file, deleted seq), so that first sync into a stale folder doesn't bring deleted files back. Also a few recent body hashes per file, so `older()` still recognises stale copies.
+- `S`, `H(S-1)` and `H(S)`, which anchor FeedGuard.
+
+Records go into 256 buckets keyed by file id. Only changed buckets and changed note objects are uploaded again.
+
+**Confirm.** A second device that has caught up with S downloads the root through the joiner's own load path. It compares (id, heads, size, text hash) per file, never Yjs bytes, and posts `confirm` or `dispute`. A vault with a single device self-confirms after a full recompute.
+
+**Join:**
+
+1. Ask for the newest confirmed, undisputed root.
+2. Load its buckets: head revisions become revisions with `order = seq` and pinned anchors.
+3. Write `feed.json {S, H(S), prev H(S-1)}`.
+4. Pull from S-1, checking that frame S reproduces H(S).
+
+**History on demand.** A frame after S can name a parent, other or piece that the device doesn't have. This happens rarely, for example when an offline device edits a stale version. The apply pauses, and the device:
+
+1. Asks the server for the missing revision's frame by id, which gives its seq q.
+2. Takes the newest root R with R.S < q, loads the needed file's heads from R, and fetches frames (R.S, q] to replay just that file. This is bounded by the snapshot interval. A stale hop repeats this.
+3. Adds those revisions as historical only. They get `order = seq` and anchors. Current heads and the projection are not touched.
+
+Everything stays a pure function of the log and the roots, so receivers still agree. There are no cursors and no member bookkeeping, and no frame format changes. Old devices are unaffected because roots live outside the log.
+
+**Engine changes:**
+
+- `order` is the frame seq.
+- Historical add mode.
+- Revisions without a source frame: `bytes`, `loadBytes` and `warm` use the snapshot record.
+- Snapshot anchors are pinned. They are exempt from `keep()` pruning and from deletion on build error, and are downloaded again on failure.
+- Count offset by S, and receipts at or below S are treated as known.
+- A missing parent becomes a backfill request instead of a throw.
+
+**Forgetting (bounded device storage)** comes later, on the same mechanism. A device may drop frames older than the newest confirmed root, because anything it needs again can be fetched on demand.
+
+**Server (one redeploy):**
+
+- Separate signed object envelopes: `object`, `root`, `confirm`, `dispute`.
+- `put`, `get {ids}`. `get` also serves log frames by id with their seq.
+- `range {after, until}`.
+- `root` (the newest confirmed root, cached).
+- Lease through `records.add`.
+- `head` adds `{root, due}` for v2 sessions only.
+- Object keys are added to the startup blob keep set.
+- No pruning in this milestone.
 
 ## Build order
 

@@ -1,0 +1,848 @@
+{
+  "node": "v26.13.1",
+  "scope": "Warm in-process metadata, author update and receiver verification. JSON payloads plus binary signature packet. Excludes connection, requests, framing, file bodies, persistence and initial tree builds. Timings for one edit are medians after two warmups. Larger windows are single trials with the net updates applied together.",
+  "results": [
+    {
+      "count": 1000,
+      "buildMs": 12.457,
+      "trials": [
+        {
+          "changed": 1,
+          "repeats": 11,
+          "flat": {
+            "ms": 4.062,
+            "bytes": 242913,
+            "rows": 1000
+          },
+          "tree": {
+            "ms": 1.186,
+            "nodes": 5,
+            "bytes": 7753,
+            "rows": 1,
+            "levels": 5,
+            "rehashed": 5
+          },
+          "observations": [
+            {
+              "flat": {
+                "ms": 3.859,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 1.396,
+                "nodes": 5,
+                "bytes": 7691,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 4.062,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 1.472,
+                "nodes": 5,
+                "bytes": 8001,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 3.781,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 1.277,
+                "nodes": 5,
+                "bytes": 7753,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 4.144,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 1.084,
+                "nodes": 5,
+                "bytes": 7877,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 3.854,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 1.089,
+                "nodes": 5,
+                "bytes": 7691,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 3.799,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 1.186,
+                "nodes": 5,
+                "bytes": 7753,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 5.133,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 1.096,
+                "nodes": 5,
+                "bytes": 7691,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 4.218,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 1.31,
+                "nodes": 5,
+                "bytes": 7939,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 4.699,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 1.061,
+                "nodes": 5,
+                "bytes": 7629,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 4.194,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 2.36,
+                "nodes": 5,
+                "bytes": 7753,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 3.735,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 1.169,
+                "nodes": 5,
+                "bytes": 7877,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            }
+          ]
+        },
+        {
+          "changed": 100,
+          "repeats": 1,
+          "flat": {
+            "ms": 3.594,
+            "bytes": 242913,
+            "rows": 1000
+          },
+          "tree": {
+            "ms": 4.553,
+            "nodes": 296,
+            "bytes": 89654,
+            "rows": 103,
+            "levels": 5,
+            "rehashed": 296
+          },
+          "observations": [
+            {
+              "flat": {
+                "ms": 3.594,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 4.553,
+                "nodes": 296,
+                "bytes": 89654,
+                "rows": 103,
+                "levels": 5,
+                "rehashed": 296
+              }
+            }
+          ]
+        },
+        {
+          "changed": 1000,
+          "repeats": 1,
+          "flat": {
+            "ms": 4.131,
+            "bytes": 242913,
+            "rows": 1000
+          },
+          "tree": {
+            "ms": 21.807,
+            "nodes": 2144,
+            "bytes": 470146,
+            "rows": 1000,
+            "levels": 5,
+            "rehashed": 2144
+          },
+          "observations": [
+            {
+              "flat": {
+                "ms": 4.131,
+                "bytes": 242913,
+                "rows": 1000
+              },
+              "tree": {
+                "ms": 21.807,
+                "nodes": 2144,
+                "bytes": 470146,
+                "rows": 1000,
+                "levels": 5,
+                "rehashed": 2144
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "count": 10000,
+      "buildMs": 64.905,
+      "trials": [
+        {
+          "changed": 1,
+          "repeats": 11,
+          "flat": {
+            "ms": 27.059,
+            "bytes": 2384915,
+            "rows": 10000
+          },
+          "tree": {
+            "ms": 1.423,
+            "nodes": 5,
+            "bytes": 8561,
+            "rows": 1,
+            "levels": 5,
+            "rehashed": 5
+          },
+          "observations": [
+            {
+              "flat": {
+                "ms": 38.239,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 1.098,
+                "nodes": 5,
+                "bytes": 8499,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 26.364,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 2.158,
+                "nodes": 5,
+                "bytes": 8685,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 26.41,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 1.074,
+                "nodes": 5,
+                "bytes": 8685,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 26.816,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 1.275,
+                "nodes": 5,
+                "bytes": 8737,
+                "rows": 2,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 27.232,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 1.619,
+                "nodes": 5,
+                "bytes": 8623,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 27.039,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 2.731,
+                "nodes": 5,
+                "bytes": 8561,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 27.059,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 0.997,
+                "nodes": 5,
+                "bytes": 8561,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 27.211,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 1.423,
+                "nodes": 5,
+                "bytes": 8375,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 28.8,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 1.658,
+                "nodes": 5,
+                "bytes": 8613,
+                "rows": 2,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 27.218,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 1.984,
+                "nodes": 5,
+                "bytes": 8561,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 25.87,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 1.122,
+                "nodes": 5,
+                "bytes": 8437,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            }
+          ]
+        },
+        {
+          "changed": 100,
+          "repeats": 1,
+          "flat": {
+            "ms": 25.705,
+            "bytes": 2384915,
+            "rows": 10000
+          },
+          "tree": {
+            "ms": 6.108,
+            "nodes": 301,
+            "bytes": 161293,
+            "rows": 116,
+            "levels": 5,
+            "rehashed": 301
+          },
+          "observations": [
+            {
+              "flat": {
+                "ms": 25.705,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 6.108,
+                "nodes": 301,
+                "bytes": 161293,
+                "rows": 116,
+                "levels": 5,
+                "rehashed": 301
+              }
+            }
+          ]
+        },
+        {
+          "changed": 1000,
+          "repeats": 1,
+          "flat": {
+            "ms": 25.924,
+            "bytes": 2384915,
+            "rows": 10000
+          },
+          "tree": {
+            "ms": 29.29,
+            "nodes": 2138,
+            "bytes": 778252,
+            "rows": 1133,
+            "levels": 5,
+            "rehashed": 2138
+          },
+          "observations": [
+            {
+              "flat": {
+                "ms": 25.924,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 29.29,
+                "nodes": 2138,
+                "bytes": 778252,
+                "rows": 1133,
+                "levels": 5,
+                "rehashed": 2138
+              }
+            }
+          ]
+        },
+        {
+          "changed": 10000,
+          "repeats": 1,
+          "flat": {
+            "ms": 25.578,
+            "bytes": 2384915,
+            "rows": 10000
+          },
+          "tree": {
+            "ms": 128.096,
+            "nodes": 13282,
+            "bytes": 3542962,
+            "rows": 10000,
+            "levels": 5,
+            "rehashed": 13282
+          },
+          "observations": [
+            {
+              "flat": {
+                "ms": 25.578,
+                "bytes": 2384915,
+                "rows": 10000
+              },
+              "tree": {
+                "ms": 128.096,
+                "nodes": 13282,
+                "bytes": 3542962,
+                "rows": 10000,
+                "levels": 5,
+                "rehashed": 13282
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "count": 100000,
+      "buildMs": 424.886,
+      "trials": [
+        {
+          "changed": 1,
+          "repeats": 11,
+          "flat": {
+            "ms": 307.698,
+            "bytes": 23804917,
+            "rows": 100000
+          },
+          "tree": {
+            "ms": 1.384,
+            "nodes": 5,
+            "bytes": 9421,
+            "rows": 2,
+            "levels": 5,
+            "rehashed": 5
+          },
+          "observations": [
+            {
+              "flat": {
+                "ms": 298.481,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 1.089,
+                "nodes": 5,
+                "bytes": 9411,
+                "rows": 3,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 319.643,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 1.203,
+                "nodes": 5,
+                "bytes": 9369,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 304.841,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 1.583,
+                "nodes": 5,
+                "bytes": 9431,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 306.512,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 1.46,
+                "nodes": 5,
+                "bytes": 9545,
+                "rows": 2,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 314.236,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 1.739,
+                "nodes": 5,
+                "bytes": 9421,
+                "rows": 2,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 318.096,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 1.384,
+                "nodes": 5,
+                "bytes": 9245,
+                "rows": 1,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 313.409,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 1.423,
+                "nodes": 5,
+                "bytes": 9897,
+                "rows": 4,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 314.582,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 1.383,
+                "nodes": 5,
+                "bytes": 9959,
+                "rows": 4,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 307.698,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 1.36,
+                "nodes": 5,
+                "bytes": 9421,
+                "rows": 2,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 306.941,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 1.556,
+                "nodes": 5,
+                "bytes": 10373,
+                "rows": 6,
+                "levels": 5,
+                "rehashed": 5
+              }
+            },
+            {
+              "flat": {
+                "ms": 307.092,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 1.322,
+                "nodes": 5,
+                "bytes": 9297,
+                "rows": 2,
+                "levels": 5,
+                "rehashed": 5
+              }
+            }
+          ]
+        },
+        {
+          "changed": 100,
+          "repeats": 1,
+          "flat": {
+            "ms": 304.544,
+            "bytes": 23804917,
+            "rows": 100000
+          },
+          "tree": {
+            "ms": 8.672,
+            "nodes": 297,
+            "bytes": 258913,
+            "rows": 256,
+            "levels": 5,
+            "rehashed": 297
+          },
+          "observations": [
+            {
+              "flat": {
+                "ms": 304.544,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 8.672,
+                "nodes": 297,
+                "bytes": 258913,
+                "rows": 256,
+                "levels": 5,
+                "rehashed": 297
+              }
+            }
+          ]
+        },
+        {
+          "changed": 10000,
+          "repeats": 1,
+          "flat": {
+            "ms": 309.258,
+            "bytes": 23804917,
+            "rows": 100000
+          },
+          "tree": {
+            "ms": 250.465,
+            "nodes": 13304,
+            "bytes": 8949178,
+            "rows": 22827,
+            "levels": 5,
+            "rehashed": 13304
+          },
+          "observations": [
+            {
+              "flat": {
+                "ms": 309.258,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 250.465,
+                "nodes": 13304,
+                "bytes": 8949178,
+                "rows": 22827,
+                "levels": 5,
+                "rehashed": 13304
+              }
+            }
+          ]
+        },
+        {
+          "changed": 100000,
+          "repeats": 1,
+          "flat": {
+            "ms": 333.648,
+            "bytes": 23804917,
+            "rows": 100000
+          },
+          "tree": {
+            "ms": 876.905,
+            "nodes": 55623,
+            "bytes": 27658607,
+            "rows": 100000,
+            "levels": 5,
+            "rehashed": 55623
+          },
+          "observations": [
+            {
+              "flat": {
+                "ms": 333.648,
+                "bytes": 23804917,
+                "rows": 100000
+              },
+              "tree": {
+                "ms": 876.905,
+                "nodes": 55623,
+                "bytes": 27658607,
+                "rows": 100000,
+                "levels": 5,
+                "rehashed": 55623
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "textBytes": 1151,
+  "daysPerYear": 365,
+  "editsPerDay": 50,
+  "years": [
+    {
+      "year": 1,
+      "serial": 18250,
+      "resets": 62,
+      "peakBytes": 8700,
+      "p50Ms": 0.4079,
+      "p95Ms": 0.762,
+      "p99Ms": 0.8569
+    },
+    {
+      "year": 2,
+      "serial": 36500,
+      "resets": 62,
+      "peakBytes": 8700,
+      "p50Ms": 0.4099,
+      "p95Ms": 0.757,
+      "p99Ms": 0.829
+    },
+    {
+      "year": 3,
+      "serial": 54750,
+      "resets": 63,
+      "peakBytes": 8700,
+      "p50Ms": 0.4082,
+      "p95Ms": 0.7592,
+      "p99Ms": 0.8358
+    },
+    {
+      "year": 4,
+      "serial": 73000,
+      "resets": 62,
+      "peakBytes": 8699,
+      "p50Ms": 0.4087,
+      "p95Ms": 0.7594,
+      "p99Ms": 0.8376
+    },
+    {
+      "year": 5,
+      "serial": 91250,
+      "resets": 62,
+      "peakBytes": 8700,
+      "p50Ms": 0.4101,
+      "p95Ms": 0.7608,
+      "p99Ms": 0.8364
+    }
+  ]
+}
