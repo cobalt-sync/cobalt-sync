@@ -14,7 +14,13 @@ import {
   groupSize,
   mark,
 } from "./current-sweep.mjs";
-import { conflictPath, fold, supported, maxBytes } from "./files.mjs";
+import {
+  conflictPath,
+  fold,
+  isConflictCopy,
+  supported,
+  maxBytes,
+} from "./files.mjs";
 import {
   check,
   commitment,
@@ -531,11 +537,23 @@ export async function currentReplica(
             review.add(old.path);
             continue;
           }
-          const actual = view.files.slotFor(old.path)
-            ? undefined
-            : await disk.read(old.path);
+          // The name may already belong to another file. Leave that one alone
+          // once installed. Otherwise clear the way for it on the next pass.
+          const next = view.files.slotFor(old.path);
+          const placed = next && installed.get(next);
+          const actual =
+            placed && fold(placed.path) === fold(old.path)
+              ? undefined
+              : await disk.read(old.path);
           if (actual) {
-            if (hash(actual) !== old.digest) {
+            const local = hash(actual);
+            if (next) {
+              if (local !== old.digest && !(await preserve(old.path, actual))) {
+                review.add(old.path);
+                continue;
+              }
+              more = true;
+            } else if (local !== old.digest) {
               // An edit outlives a deletion made elsewhere. Publish it as
               // a new file under the same name.
               installed.delete(slot);
@@ -545,8 +563,8 @@ export async function currentReplica(
               if (intents.has(slot)) done.set(slot, intents.get(slot));
               continue;
             }
-            await disk.trashVerified(old.path, old.digest, () =>
-              guard(old.path, old.digest),
+            await disk.trashVerified(old.path, local, () =>
+              guard(old.path, local),
             );
             writes++;
           }
@@ -559,7 +577,11 @@ export async function currentReplica(
       const content = await disk.read(path);
       if (!content) continue;
       // Files already on disk at first contact have no trusted ancestor.
-      if (!copies.has(path) && (!state.root || held.has(path)))
+      if (
+        !copies.has(path) &&
+        (!state.root || held.has(path)) &&
+        !isConflictCopy(path, hash(content))
+      )
         review.add(path);
       else queue(id(), path, content);
     }

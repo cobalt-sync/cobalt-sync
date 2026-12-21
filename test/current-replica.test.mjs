@@ -1217,3 +1217,60 @@ test("conflict names stay valid for long, nested and non-Latin paths", () => {
     assert(supported(conflictPath(path, digest, 64)));
   }
 });
+
+test("a rename onto a deleted name reaches an offline device, edited or not", async (t) => {
+  for (const edited of [[], [0], [1], [0, 1]])
+    for (const reopen of [false, true]) {
+      const l = lab(t, 2);
+      l.disk.trashVerified = async (path, expected, guard) => {
+        guard();
+        assert.equal(hash(l.files.get(path)), expected);
+        l.files.delete(path);
+      };
+      let r = await l.create({ actions: true });
+      await r.sync();
+      const text = fixture(1, 0).text;
+      l.write([{ slot: l.slots[0], value: null }]);
+      l.write([{ slot: l.slots[1], value: { path: name(0), text } }]);
+      for (const i of edited) l.files.set(name(i), Buffer.from("draft " + i));
+      let result;
+      for (let i = 0; i < 4; i++) {
+        if (reopen) r = await l.create({ actions: true });
+        result = await r.sync();
+        if (!result.more && !result.review.length) break;
+      }
+      assert.deepEqual(result.review, []);
+      assert.equal(l.files.get(name(0)).toString(), text);
+      assert(!l.files.has(name(1)));
+      for (const i of edited)
+        assert.equal(
+          l.files.get(draft(name(i), "draft " + i)).toString(),
+          "draft " + i,
+        );
+      assert.equal(l.files.size, 1 + edited.length);
+      assert.equal(l.view.files.size, 1 + edited.length);
+      l.write([{ slot: l.slots[1], value: { path: name(0), text: "later" } }]);
+      await r.sync();
+      assert.equal(l.files.get(name(0)).toString(), "later");
+    }
+});
+test("an interrupted first sync still publishes the copies it saved", async (t) => {
+  const l = lab(t, 2);
+  for (const i of [0, 1]) l.files.set(name(i), Buffer.from("mine " + i));
+  l.files.set("Notes (conflict 12345678).md", Buffer.from("not a saved copy"));
+  const first = await l.create({
+    disk: {
+      ...l.disk,
+      replace: async (path, ...args) => {
+        if (path === name(1)) throw Error("Closed");
+        return l.disk.replace(path, ...args);
+      },
+    },
+  });
+  await assert.rejects(first.sync(), /Closed/);
+  const result = await (await l.create()).sync();
+  assert.deepEqual(result.review, ["Notes (conflict 12345678).md"]);
+  const published = [...l.view.files.values()].map((f) => f.path);
+  for (const i of [0, 1])
+    assert(published.includes(draft(name(i), "mine " + i)));
+});

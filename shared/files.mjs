@@ -64,6 +64,11 @@ export function conflictPath(path, hash, length = 8) {
     if (supported(name)) return name;
   }
 }
+// Recognize an untouched copy, for example after an interrupted first sync.
+export function isConflictCopy(path, hash) {
+  const token = / \(conflict ([0-9a-f]{8,64})\)\.[^./]+$/.exec(path)?.[1];
+  return !!token && hash.startsWith(token);
+}
 export function supported(name) {
   if (
     typeof name !== "string" ||
