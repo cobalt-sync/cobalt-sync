@@ -20,7 +20,12 @@ export class AdapterStore implements Store {
   private writing = new Map<string, number>();
   get storageBytes() {
     let total = 0;
-    for (const size of this.sizes.values()) if (size > 0) total += size;
+    // A cold store has only listed some files. Omit the size in Sync details
+    // until it is known, without requesting extra stats at startup.
+    for (const size of this.sizes.values()) {
+      if (size < 0) return undefined;
+      total += size;
+    }
     return total;
   }
   private chain: Promise<void> = Promise.resolve();

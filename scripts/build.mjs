@@ -24,6 +24,9 @@ if (
     "Use the same release or beta version in package.json and manifest.json.",
   );
 
+// Only the universal private beta includes the read-only upgrade preview.
+const preview =
+  !fixtures && !desktopRecovery && manifest.version.includes("-beta.");
 const result = await build({
   entryPoints: ["plugin/main.ts"],
   bundle: true,
@@ -33,6 +36,7 @@ const result = await build({
   inject: ["plugin/buffer-shim.ts"],
   external: ["obsidian", "electron", "@codemirror/*", "fs", "path", "node:*"],
   define: {
+    __UPGRADE_PREVIEW__: String(preview),
     __COBALT_FIXTURES__: String(fixtures),
     __DESKTOP_RECOVERY__: String(desktopRecovery),
   },
@@ -42,6 +46,14 @@ const result = await build({
 });
 
 const code = result.outputFiles[0].text;
+for (const marker of [
+  "cobalt/upgrade/1/",
+  "Sync upgrade preview",
+  "Check files",
+]) {
+  if (code.includes(marker) !== preview)
+    throw Error("Unexpected upgrade preview contents in " + out);
+}
 if (!fixtures && !desktopRecovery) {
   for (const output of Object.values(result.metafile.outputs)) {
     for (const { path, kind } of output.imports) {

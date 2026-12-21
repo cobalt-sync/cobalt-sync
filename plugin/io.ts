@@ -33,6 +33,7 @@ export interface Store {
 export interface Disk {
   read(name: string): Promise<Buffer | undefined>;
   scan(): Promise<string[]>;
+  listForUpgrade?(pause: () => Promise<void>): Promise<string[]>;
   stat?(name: string): Promise<{ size: number; mtime: number } | undefined>;
   // Size and time from an index already in memory, for the startup check.
   // May lag the disk; a mismatch only costs a read.
@@ -131,6 +132,11 @@ export class ObsidianDisk implements Disk {
   }
   async scan() {
     if (this.native) return this.native.scan();
+    return this.listForUpgrade();
+  }
+  async listForUpgrade(betweenFolders?: () => Promise<void>) {
+    // The normal desktop scan also completes interrupted replacements.
+    if (this.native) return this.native.scan(true, betweenFolders);
     const found: string[] = [];
     const visit = async (dir: string, depth: number) => {
       const { files, folders } = await this.adapter.list(dir);
@@ -138,6 +144,7 @@ export class ObsidianDisk implements Disk {
         const name = file.replace(/^\/+/, "");
         if (supported(name)) found.push(name);
       }
+      if (betweenFolders) await betweenFolders();
       for (const folder of folders) {
         const name = folder.replace(/^\/+/, "");
         const last = name.split("/").at(-1)!;

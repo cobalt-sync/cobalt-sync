@@ -38,6 +38,7 @@ import { VaultSync } from "../shared/vault.mjs";
 import { supported } from "../shared/files.mjs";
 import { seedRoom } from "../test/seed-room";
 import { preflight } from "../shared/preflight.mjs";
+import { UpgradePreview } from "./upgrade";
 
 export default class CobaltSync extends Plugin {
   c!: Config;
@@ -72,6 +73,7 @@ export default class CobaltSync extends Plugin {
   private checkAt = 0;
   private initial = true;
   firstSync?: FirstSync;
+  upgrade?: UpgradePreview;
   private get issue() {
     if (this.firstSync?.waiting) return "Review files";
     if (!this.files) return "";
@@ -456,6 +458,14 @@ export default class CobaltSync extends Plugin {
       name: "Rescan vault",
       callback: () => this.rescan(),
     });
+    if (__UPGRADE_PREVIEW__) {
+      this.upgrade = new UpgradePreview(this, disk);
+      this.registerEvent(
+        this.app.workspace.on("editor-change", () =>
+          this.upgrade?.invalidate(),
+        ),
+      );
+    }
     this.loaded = true;
     installHistoryPane(this);
     this.registerEditorExtension(this.books.extension());
@@ -471,6 +481,7 @@ export default class CobaltSync extends Plugin {
       const stage = (path: string) => {
         path = path.normalize("NFC");
         if (!supported(path)) return;
+        this.upgrade?.invalidate();
         if (this.books.edits.pending?.op.path === path)
           this.books.edits.flush();
         this.dirty.add(path);
@@ -527,6 +538,7 @@ export default class CobaltSync extends Plugin {
         window.setInterval(() => {
           this.channel.heartbeat();
           this.books.tick();
+          this.upgrade?.tick();
           this.draw();
         }, 450),
       );
@@ -631,6 +643,7 @@ export default class CobaltSync extends Plugin {
   }
   onunload() {
     this.loaded = false;
+    this.upgrade?.stop();
     this.tab?.hide();
     this.updateRequest();
     this.firstSync?.dispose();

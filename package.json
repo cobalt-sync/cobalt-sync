@@ -1,6 +1,6 @@
 {
   "name": "cobalt-sync",
-  "version": "0.1.1-beta.11",
+  "version": "0.1.1-beta.12",
   "type": "module",
   "private": true,
   "engines": {
@@ -18,6 +18,7 @@
     "lab:docker": "npm run demo:docker --",
     "e2e": "npm run build:fixtures && node test/desktop.mjs",
     "test:pair": "npm run build:fixtures && node test/pair.mjs",
+    "e2e:upgrade": "npm run build && node test/upgrade-obsidian.mjs",
     "e2e:phone": "npm run build && node test/phone.mjs",
     "e2e:mobile": "npm run build:fixtures && node test/mobile.mjs",
     "e2e:recovery": "npm run build && node scripts/build.mjs --desktop-recovery && node test/setup.mjs --desktop-recovery",

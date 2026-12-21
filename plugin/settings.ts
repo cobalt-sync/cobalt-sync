@@ -18,6 +18,8 @@ export class Preferences extends PluginSettingTab {
   private stopDashboard?: () => void;
   private last = "";
   private button?: HTMLButtonElement;
+  private upgradeStatus?: HTMLElement;
+  private checkFiles?: ButtonComponent;
   constructor(private host: CobaltSync) {
     super(host.app, host);
     this.icon = "cloud-check";
@@ -130,6 +132,21 @@ export class Preferences extends PluginSettingTab {
       .setName("File history")
       .setDesc("Review missing files and recover earlier versions.")
       .addButton((b) => b.setButtonText("Review").onClick(() => p.review()));
+    if (__UPGRADE_PREVIEW__ && p.upgrade) {
+      const preview = p.upgrade;
+      const setting = new Setting(el)
+        .setName("Sync upgrade preview")
+        .setDesc(
+          "Compare synced files on this device with the encrypted index. Your current sync service stays active.",
+        )
+        .addButton((b) => {
+          this.checkFiles = b;
+          b.setButtonText("Check files").onClick(() => preview.run(true));
+        });
+      this.upgradeStatus = setting.descEl.createDiv({
+        attr: { "aria-live": "polite" },
+      });
+    }
     if (p.c.server) {
       new Setting(el).setName("Devices").setHeading();
       this.devices = el.createDiv();
@@ -173,6 +190,11 @@ export class Preferences extends PluginSettingTab {
   refreshStatus() {
     if (!this.badge?.isConnected || !this.button) return;
     const p = this.host;
+    if (__UPGRADE_PREVIEW__ && p.upgrade && this.upgradeStatus?.isConnected) {
+      if (this.upgradeStatus.textContent !== p.upgrade.message)
+        this.upgradeStatus.setText(p.upgrade.message);
+      this.checkFiles?.setDisabled(!p.upgrade.available);
+    }
     const key = p.label + p.channel.paused;
     if (key === this.last) return;
     this.last = key;

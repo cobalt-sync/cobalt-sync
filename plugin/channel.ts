@@ -183,6 +183,18 @@ export class Channel {
   get pending() {
     return this.filenames.size;
   }
+  get confirmedFeed() {
+    if (
+      !this.current ||
+      this.paused ||
+      this.disposed ||
+      this.guard.cursor !== this.guard.size ||
+      this.cursor !== this.guard.cursor ||
+      this.guard.hash !== this.guard.expected
+    )
+      return;
+    return { size: this.guard.size, hash: this.guard.hash };
+  }
   get caughtUp() {
     return (
       this.online &&
