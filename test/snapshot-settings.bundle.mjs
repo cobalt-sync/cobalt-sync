@@ -93,7 +93,7 @@ class Element {
 class Plugin {
   manifest = { dir: ".obsidian/plugins/cobalt-sync" };
   app = {
-    workspace: { onLayoutReady() {} },
+    workspace: { onLayoutReady: (ready) => ready() },
     vault: {
       getFiles: () => [{}],
       configDir: ".obsidian",
@@ -236,6 +236,47 @@ async function until(fn) {
   }
   throw Error("Timed out waiting for " + fn.toString());
 }
+test("an invite received during load waits for a confirmed empty device", async () => {
+  for (const state of ["new", "existing", "unreadable"]) {
+    const p = new out.exports.default();
+    let ready, resolveProbe;
+    const probe = new Promise((resolve) => (resolveProbe = resolve));
+    let probes = 0;
+    p.app.workspace.onLayoutReady = (fn) => {
+      ready = fn;
+    };
+    p.app.vault.adapter.exists = async () => {
+      probes++;
+      await probe;
+      if (state === "unreadable") throw Error("Cannot read folder");
+      return state === "existing";
+    };
+    assert.equal(p.onload(), undefined);
+    p.tab.display();
+    p.protocol({
+      server: "https://vault.example.test",
+      invite: "a".repeat(48) + "." + "A".repeat(43),
+      pair: "b".repeat(64),
+      until: String(Date.now() + 60_000),
+    });
+    assert.equal(probes, 0);
+    assert.equal(ready(), undefined);
+    assert.equal(probes, 0);
+    await until(() => probes);
+    assert(p.tab.containerEl.find("Checking this device…"));
+    assert(!p.app.modal);
+    resolveProbe();
+    await until(() => !p.tab.containerEl.find("Checking this device…"));
+    if (state === "new") {
+      assert(p.app.modal.contentEl.find("Show pairing code"));
+      p.app.modal.close();
+    } else {
+      assert(!p.app.modal);
+      assert(!p.tab.containerEl.find("Scan QR code"));
+      assert.match(p.label, /could not verify snapshot/);
+    }
+  }
+});
 test("packaged settings create the first device, open the dashboard, export a kit and verify a restore", async (t) => {
   const dir = temp(t);
   const server = await startPairedServer({ dir, setup: true });
@@ -245,6 +286,7 @@ test("packaged settings create the first device, open the dashboard, export a ki
   await p.onload();
   p.tab.display();
   const el = p.tab.containerEl;
+  await until(() => el.find("Scan QR code"));
   const modal = () => p.app.modal?.contentEl;
   assert(
     !el.find("Open dashboard") &&
@@ -305,6 +347,7 @@ test("packaged settings create the first device, open the dashboard, export a ki
   const other = new out.exports.default();
   await other.onload();
   other.tab.display();
+  await until(() => other.tab.containerEl.find("Use recovery kit"));
   other.tab.containerEl.find("Use recovery kit").click();
   const dialog = () => other.app.modal?.contentEl;
   const picker = dialog()

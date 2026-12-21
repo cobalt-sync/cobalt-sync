@@ -5,6 +5,7 @@ import {
   type Plugin,
 } from "obsidian";
 import { checkDevice } from "../shared/device.mjs";
+import { verifyDevice } from "./verify-device";
 import { connectPaired, pairedEndpoint } from "../shared/current-socket.mjs";
 import {
   pairedConfig,
@@ -32,8 +33,9 @@ export async function installRecovered(
     throw Error("Use the recovery kit for a snapshot vault.");
   pairedEndpoint(c);
   await checkNewVault(plugin);
+  const paused = await readPaused(plugin);
   saveDevice(plugin, joined);
-  return resumePaired(plugin);
+  return resumePaired(plugin, { raw: JSON.stringify(joined), paused });
 }
 
 export async function checkNewVault(plugin: Plugin) {
@@ -53,7 +55,7 @@ export async function checkNewVault(plugin: Plugin) {
 export class SnapshotSettings extends PluginSettingTab {
   constructor(
     private plugin: Plugin,
-    private session: () => SnapshotSession | undefined,
+    private session: () => SnapshotSession | null | undefined,
     private restore: () => void,
     private pair: (mode: PairMode) => void,
     private add: () => void,
@@ -68,6 +70,10 @@ export class SnapshotSettings extends PluginSettingTab {
     el.empty();
     el.addClass("cobalt-sync-ui", "cobalt-sync-settings");
     const current = this.session();
+    if (current === undefined) {
+      new Setting(el).setName("Checking this device…");
+      return;
+    }
     if (!current) {
       new Setting(el)
         .setName("Connect this device")
@@ -168,40 +174,74 @@ export class SnapshotSettings extends PluginSettingTab {
   }
 }
 
-export async function resumePaired(plugin: Plugin) {
+async function readPaused(plugin: Plugin) {
+  const preferences = (await plugin.loadData()) as Record<
+    string,
+    unknown
+  > | null;
+  if (preferences && typeof preferences.sharing === "boolean") {
+    delete preferences.sharing;
+    await plugin.saveData(preferences).catch(() => undefined);
+  }
+  return !!preferences?.paused;
+}
+
+type Device = { raw: string; paused: boolean };
+
+// Unknown or unreadable state must never enable setup over an existing vault.
+export async function detectDevice(
+  plugin: Plugin,
+): Promise<Device | null | undefined> {
+  try {
+    const raw = loadDevice(plugin);
+    if (raw) return { raw, paused: await readPaused(plugin) };
+    if (
+      !(await plugin.app.vault.adapter.exists(plugin.manifest.dir! + "/writer"))
+    )
+      return null;
+  } catch {
+    // Stay disconnected until the next successful load.
+  }
+  return undefined;
+}
+
+export function resumePaired(plugin: Plugin, device: Device | undefined) {
   const vault = plugin.app.vault;
   const adapter = vault.adapter;
   const dir = plugin.manifest.dir!;
   const location = dir + "/writer";
   const session = new SnapshotSession(plugin, connectPaired, true);
   let stopped = false;
-  let timer: number | undefined;
+  const controller = new AbortController();
   plugin.register(() => {
     stopped = true;
-    window.clearTimeout(timer);
+    controller.abort();
   });
-  async function resume() {
-    if (stopped) return;
+  async function resume(identity: Device | undefined) {
     try {
-      const raw = loadDevice(plugin);
-      if (!raw) throw Error("Missing device");
-      const c = JSON.parse(raw) as Config & { recovered?: { token: string } };
-      if (checkDevice(c) || c.seed !== undefined || c.note !== undefined)
+      if (!identity) throw Error("Missing device");
+      if (identity.paused) {
+        session.set("Sync paused on this device");
+        return;
+      }
+      const c = JSON.parse(identity.raw) as Config & {
+        recovered?: { token: string };
+      };
+      if (
+        c.seed !== undefined ||
+        c.note !== undefined ||
+        !(await verifyDevice(c, controller.signal))
+      )
         throw Error("Invalid device");
+      if (stopped) return;
       pairedEndpoint(c);
       const conflict = await checkProviders(
         plugin,
         adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "",
       );
+      if (stopped) return;
       if (conflict) {
         session.set("Sync held · " + conflict);
-        return;
-      }
-      const preferences = (await plugin.loadData()) as {
-        paused?: boolean;
-      } | null;
-      if (preferences?.paused) {
-        session.set("Sync paused on this device");
         return;
       }
       if (!(await adapter.exists(location)) && !c.recovered)
@@ -226,8 +266,6 @@ export async function resumePaired(plugin: Plugin) {
       if (!stopped) session.set("Sync paused · could not verify snapshot");
     }
   }
-  plugin.app.workspace.onLayoutReady(() => {
-    if (!stopped) timer = window.setTimeout(() => void resume(), 0);
-  });
+  void resume(device);
   return session;
 }

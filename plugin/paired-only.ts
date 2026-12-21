@@ -6,10 +6,10 @@ import {
 import { SnapshotSetup, SnapshotOwner } from "./snapshot-owner";
 import { productId } from "../shared/product.mjs";
 import { Plugin, Notice, type Modal } from "obsidian";
-import { loadDevice } from "./boot";
 import { RestoreModal, type Joined } from "./connect";
 import {
   checkNewVault,
+  detectDevice,
   installRecovered,
   SnapshotSettings,
   resumePaired,
@@ -17,23 +17,20 @@ import {
 import type { SnapshotSession } from "./snapshot-session";
 
 export default class PairedPlugin extends Plugin {
-  private session?: SnapshotSession;
+  // Undefined while checking storage, null only for a verified fresh vault.
+  private session?: SnapshotSession | null;
   get label() {
     return this.session?.label;
   }
-  async onload() {
-    const preferences = (await this.loadData()) as Record<
-      string,
-      unknown
-    > | null;
-    if (preferences && typeof preferences.sharing === "boolean") {
-      delete preferences.sharing;
-      await this.saveData(preferences).catch(() => undefined);
-    }
+  onload() {
     let modal: Modal | undefined;
+    let pendingInvite: PairMode | undefined;
+    let timer: number | undefined;
     let unloaded = false;
     this.register(() => {
       unloaded = true;
+      window.clearTimeout(timer);
+      pendingInvite = undefined;
       modal?.close();
     });
     const show = (next: Modal) => {
@@ -41,11 +38,14 @@ export default class PairedPlugin extends Plugin {
       modal = next;
       next.open();
     };
+    const refresh = () => {
+      if (!unloaded && tab.containerEl.isConnected) tab.display();
+    };
     const finish = async (config: Joined) => {
-      if (unloaded || this.session)
+      if (unloaded || this.session !== null)
         throw Error("This vault cannot connect again.");
       this.session = await installRecovered(this, config);
-      if (tab.containerEl.isConnected) tab.display();
+      refresh();
     };
     const restore = () =>
       show(
@@ -58,6 +58,10 @@ export default class PairedPlugin extends Plugin {
     const owner = (purpose: "dashboard" | "kit") =>
       show(new SnapshotOwner(this, purpose));
     const pair = (mode: PairMode) => {
+      if (this.session === undefined) {
+        pendingInvite = mode;
+        return;
+      }
       if (this.session) {
         new Notice(
           "This vault is already connected. Open an empty vault on the new device.",
@@ -68,12 +72,7 @@ export default class PairedPlugin extends Plugin {
         new JoinSnapshotDevice(this, mode, () => checkNewVault(this), finish),
       );
     };
-    const add = () =>
-      show(
-        new AddSnapshotDevice(this, () => {
-          if (tab.containerEl.isConnected) tab.display();
-        }),
-      );
+    const add = () => show(new AddSnapshotDevice(this, refresh));
     const tab = new SnapshotSettings(
       this,
       () => this.session,
@@ -109,20 +108,29 @@ export default class PairedPlugin extends Plugin {
         return true;
       },
     });
-    if (
-      loadDevice(this) ||
-      (await this.app.vault.adapter.exists(this.manifest.dir! + "/writer"))
-    )
-      this.session = await resumePaired(this);
-    else
-      this.addCommand({
-        id: "restore",
-        name: "Restore from recovery kit",
-        checkCallback: (checking) => {
-          if (this.session) return false;
-          if (!checking) restore();
-          return true;
-        },
-      });
+    this.addCommand({
+      id: "restore",
+      name: "Restore from recovery kit",
+      checkCallback: (checking) => {
+        if (this.session !== null) return false;
+        if (!checking) restore();
+        return true;
+      },
+    });
+    const start = async () => {
+      if (unloaded) return;
+      const device = await detectDevice(this);
+      if (unloaded) return;
+      this.session = device === null ? null : resumePaired(this, device);
+      refresh();
+      if (pendingInvite) {
+        pair(pendingInvite);
+        pendingInvite = undefined;
+      }
+    };
+    // Obsidian awaits both onload and any promise returned by this callback.
+    this.app.workspace.onLayoutReady(() => {
+      if (!unloaded) timer = window.setTimeout(() => void start(), 0);
+    });
   }
 }
