@@ -1,7 +1,9 @@
-Private snapshot beta for desktop and mobile. Keep your existing snapshot vault, server address and device pairing. Save a separate backup and keep your latest recovery kit outside the vault.
+**Edited on two devices?** Notes no longer get stuck on “Review files”. The version that synced first keeps the name. The other is saved beside it as **Note (conflict 1a2b3c4d)** and syncs to every device, with a notice on the device that made the edit. Notes already stuck that way resolve when this version opens. Nothing is merged automatically yet.
 
-- Sync notes and attachments with your self-hosted snapshot server.
-- Open **Settings → Cobalt Sync** to manage devices and access the dashboard as an owner.
-- To join another device, start with an empty local vault and scan the invitation or paste its link. Confirm the numbers on both screens.
+An edited note also survives a deletion made on another device. Files deleted outside Obsidian’s single-file prompt still wait for review.
 
-See the [setup guide](https://github.com/cobalt-sync/cobalt-sync/blob/main/SELF-HOSTING.md) for a new server. For manual installation, verify the three plugin downloads against `SHA256SUMS` and place them in `.obsidian/plugins/cobalt-sync/`. This beta has not had an independent security review.
+**Existing snapshot devices** keep their vault, pairing, recovery kit and server address. Snapshot servers from beta 18 onward are compatible. Let BRAT update Cobalt and reopen the vault normally. For the best results, update every device.
+
+**Server operators** can update separately. Automatic backups now keep their daily schedule across restarts, so restarts no longer replace older copies. Failed and interrupted copies are removed. Keep the existing data mount and a separate verified backup. Leave first setup disabled on existing servers.
+
+[Snapshot setup and recovery](https://github.com/cobalt-sync/cobalt-sync/blob/0.1.1-beta.20/docs/SNAPSHOT-ACCESS.md)
