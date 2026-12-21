@@ -43,6 +43,8 @@ export class SnapshotSession {
   writes = 0;
   published = 0;
   remaining?: number;
+  // Runs once, after every file matched the server with nothing to review.
+  onSettled?: () => Promise<unknown>;
   private status!: HTMLElement;
   private dirty = new Set<string>();
   private full = true;
@@ -151,6 +153,11 @@ export class SnapshotSession {
       if (result.more || this.checking) this.pending = true;
       if (!this.pending)
         this.set(this.review.length ? "Review files" : "Up to date");
+      if (!this.pending && !this.review.length && this.onSettled) {
+        const settled = this.onSettled;
+        this.onSettled = undefined;
+        void settled().catch(() => undefined); // Tried again next time.
+      }
     } catch (error) {
       if (!this.stopped) {
         // Retry a broken background pass from its last durable checkpoint.

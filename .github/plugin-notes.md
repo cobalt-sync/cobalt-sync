@@ -1,3 +1,5 @@
+**Frees up space.** Versions before beta 15 left their old edit history in the plugin folder. Once a device is fully up to date, that folder is deleted. Your notes aren’t touched. It stays if it still holds an edit that was never sent.
+
 **Edited on two devices?** Edits to different parts of a note now combine by themselves. If both devices changed the same words, the version that synced first keeps the name and the other is saved beside it as **Note (conflict 1a2b3c4d)**. Combining needs the matching server. With an older server you get the extra note as before.
 
 An edited note also survives a deletion made on another device. Files deleted outside Obsidian’s single-file prompt still wait for review.
@@ -6,6 +8,6 @@ An edited note also survives a deletion made on another device. Files deleted ou
 
 **Less to download.** Each sync now transfers only the list of files that changed, instead of the whole vault’s file list. Renaming a folder sends its notes together.
 
-**Server operators** can update separately, before or after the plugin. Combining edits and the smaller downloads need the server from this release. No data is converted. Keep the existing data mount and a separate verified backup. Leave first setup disabled on existing servers.
+**Server operators** can update separately, before or after the plugin. Combining edits and the smaller downloads need the server from beta 21 or later. No data is converted. Keep the existing data mount and a separate verified backup. Leave first setup disabled on existing servers.
 
-[Snapshot setup and recovery](https://github.com/cobalt-sync/cobalt-sync/blob/0.1.1-beta.21/docs/SNAPSHOT-ACCESS.md)
+[Snapshot setup and recovery](https://github.com/cobalt-sync/cobalt-sync/blob/0.1.1-beta.22/docs/SNAPSHOT-ACCESS.md)

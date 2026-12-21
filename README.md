@@ -18,7 +18,7 @@
 
 ### Get started
 
-Already connected? Keep your existing snapshot vault. The beta 21 plugin works with snapshot servers from beta 18 onward. **Settings → Cobalt Sync → Open dashboard** gives an owner a one-time browser link. Your existing devices keep their identities. On mobile, tap **Open in browser**.
+Already connected? Keep your existing snapshot vault. The beta 22 plugin works with snapshot servers from beta 18 onward. **Settings → Cobalt Sync → Open dashboard** gives an owner a one-time browser link. Your existing devices keep their identities. On mobile, tap **Open in browser**.
 
 1. **Install the plugin.** Enable the plugin files from the [matching release](https://github.com/cobalt-sync/cobalt-sync/releases) in a local Obsidian vault with other sync services turned off.
 2. **For a new server only**, follow [Snapshot server setup](docs/SNAPSHOT-ACCESS.md). Choose **Set up a new server** in Cobalt Sync settings and save a recovery kit outside your vault.

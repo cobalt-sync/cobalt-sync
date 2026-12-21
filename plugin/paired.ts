@@ -12,6 +12,7 @@ import {
   readWriter,
   restoreWriter,
 } from "../shared/paired-state.mjs";
+import { removeOldArchive } from "../shared/old-archive.mjs";
 import { AdapterStore } from "./adapter-store";
 import { checkProviders, loadDevice, saveDevice } from "./boot";
 import type { Config } from "./channel";
@@ -214,6 +215,7 @@ export function resumePaired(plugin: Plugin, device: Device | undefined) {
   const dir = plugin.manifest.dir!;
   const location = dir + "/writer";
   const session = new SnapshotSession(plugin, connectPaired, true);
+  session.onSettled = () => removeOldArchive(adapter, dir);
   const { signal } = session;
   async function resume(identity: Device | undefined) {
     try {
