@@ -1475,6 +1475,65 @@ test("a note renamed elsewhere waits for unsaved typing, then merges", async (t)
     }
 });
 
+test("an interrupted move never loses an edit, whatever takes the old name", async (t) => {
+  // Notes are handled in the order of their random handles, so try several.
+  for (let i = 0; i < 24; i++) {
+    const l = await together(t);
+    const slot = id();
+    l.write([{ slot, value: { path: "C.md", text: "c" } }]);
+    await l.r.sync();
+    let stopped = false;
+    const r = await l.reopen({
+      store: {
+        ...l.store,
+        write(name, text) {
+          if (stopped) throw Error("Closed");
+          return l.store.write(name, text);
+        },
+      },
+      disk: {
+        ...l.disk,
+        async trashVerified(...args) {
+          await l.disk.trashVerified(...args);
+          stopped = true;
+        },
+      },
+    });
+    l.put("Day.md", mine);
+    l.theirs(i % 2 ? shared : other, "Today.md");
+    await assert.rejects(r.sync(), /Closed/);
+    // Another synced note, a new local note or an empty one.
+    if (i % 3 === 0) l.write([{ slot, value: { path: "Day.md", text: "c" } }]);
+    else l.put("Day.md", i % 3 === 1 ? "a new note" : "");
+    const again = await l.reopen();
+    for (let n = 0; n < 6; n++) await again.sync();
+    const texts = [...l.files.values()].map(String);
+    assert(texts.some((text) => text.includes("one mine")));
+    if (i % 3 === 1) assert(texts.some((text) => text.includes("a new note")));
+  }
+});
+
+test("a failed action save does not stop sync until a restart", async (t) => {
+  const l = await together(t);
+  let fail = true;
+  const r = await l.reopen({
+    store: {
+      ...l.store,
+      write(name, text) {
+        if (name === "actions.json" && fail) throw Error("Disk full");
+        return l.store.write(name, text);
+      },
+    },
+  });
+  const row = await r.capture("Day.md");
+  l.files.delete("Day.md");
+  await assert.rejects(r.record(row, null), /Disk full/);
+  await assert.rejects(r.sync(), /Disk full/);
+  fail = false;
+  await r.sync();
+  l.same({});
+});
+
 test("a pass stopped while removing a note remembers what it installed", async (t) => {
   const l = await together(t);
   const gone = id();

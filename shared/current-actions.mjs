@@ -12,12 +12,13 @@ export function fileActions(c, store) {
   let saved = Promise.resolve();
   function persist() {
     const text = sealLocal(c, name, [...pending]);
-    saved = saved.then(() => store.write(name, text));
+    // One failed write must not block the ones after it.
+    saved = saved.catch(() => {}).then(() => store.write(name, text));
     return saved;
   }
   return {
     async list() {
-      await saved;
+      await saved.catch(persist);
       return new Map(pending);
     },
     async record(row, to) {
