@@ -1,9 +1,3 @@
-// Loopback by default. Only the standalone phone test binds a private LAN IP.
-// The caller supplies a synthetic enrollment peer that approves its own
-// independently verified view.
-import { isIPv4 } from "node:net";
-import { privateHost } from "../shared/pairing.mjs";
-import { once } from "node:events";
 import { WebSocketServer } from "ws";
 import { id, validId } from "../shared/wire.mjs";
 import {
@@ -13,56 +7,39 @@ import {
   maxUpload,
   publication,
 } from "../shared/current-wire.mjs";
-import { decodeWrite, decodePairedWrite } from "../shared/current-socket.mjs";
+import { decodePairedWrite } from "../shared/current-socket.mjs";
 import { packPage } from "../shared/current-pack.mjs";
-import { migrationRoster } from "../shared/migration-wire.mjs";
+import { vaultRoster } from "../shared/activation-identity.mjs";
 
-export async function pairedHandler(migration) {
-  const db = migration.openActive();
+export async function pairedHandler(vault) {
+  const db = vault.openActive();
   try {
-    // Refuse to serve an offline lab import or an incomplete cutover.
-    const { root } = migration.transfer.certificate();
-    const probe = db.pairedSnapshot(root, 60000);
-    if (probe.snapshot) db.release(probe.snapshot.lease);
-    const roster = migrationRoster(migration.plan);
+    const roster = vaultRoster(vault.plan);
     for (const m of db.enrollments()) roster.keys[m.device] = m.key;
-    const handler = await currentRelay(
-      roster,
-      {
-        enrollments: db.enrollments,
-        decision: (token) => {
-          check(token === migration.plan.token, "Wrong activation");
-          return migration.transfer
-            .certificate()
-            .ready.map((p) => p.toString("base64"));
-        },
-        snapshot: (_challenge, knownRoot) =>
-          db.pairedSnapshot(knownRoot, 60000),
-        read: (items) => packPage(db.read, items),
-        release: db.release,
-        publish: db.publish,
-      },
-      0,
-      "127.0.0.1",
-      true,
-    );
+    const handler = await currentRelay(roster, {
+      enrollments: db.enrollments,
+      snapshot: (_challenge, knownRoot) => db.pairedSnapshot(knownRoot, 60000),
+      read: (items) => packPage(db.read, items),
+      release: db.release,
+      publish: db.publish,
+    });
     return {
       upgrade: handler.upgrade,
       enroll(auth, member) {
-        migration.checkRecovery(auth);
+        vault.checkRecovery(auth);
         check(
-          !migration.plan.members.some(
+          !vault.plan.members.some(
             (x) => x.device === member.device || x.key === member.key,
           ),
           "Existing or retired device",
         );
-        const { ready } = migration.transfer.certificate();
+        const { ready } = vault;
         const saved = db.enroll(member);
         roster.keys[saved.device] = saved.key;
         return {
-          epoch: migration.plan.epoch,
+          epoch: vault.plan.epoch,
           paired: {
-            plan: migration.plan,
+            plan: vault.plan,
             ready: ready.map((p) => p.toString("base64")),
             added: db.enrollments(),
           },
@@ -81,17 +58,10 @@ export async function pairedHandler(migration) {
     throw error;
   }
 }
-export async function currentRelay(
-  roster,
-  remote,
-  port = 0,
-  host = "127.0.0.1",
-  paired = false,
-) {
-  check(isIPv4(host) && privateHost(host), "Expected a private test address");
+function currentRelay(roster, remote) {
   const server = new WebSocketServer({
-    ...(paired ? { noServer: true } : { host, port, path: "/current" }),
-    maxPayload: maxUpload + (paired ? 66000 : 65536),
+    noServer: true,
+    maxPayload: maxUpload + 66000,
     perMessageDeflate: false,
   });
   const online = new Set();
@@ -119,11 +89,7 @@ export async function currentRelay(
       try {
         if (!device) {
           check(binary);
-          const auth = inspect(
-            roster,
-            paired ? "paired-connect" : "connect",
-            bytes,
-          );
+          const auth = inspect(roster, "paired-connect", bytes);
           check(
             Array.isArray(auth.data) &&
               auth.data.length === 1 &&
@@ -137,7 +103,7 @@ export async function currentRelay(
         }
         if (binary) {
           check(!lease);
-          const write = paired ? decodePairedWrite(bytes) : decodeWrite(bytes);
+          const write = decodePairedWrite(bytes);
           check(publication(roster, write.packet).device === device);
           const sequence = remote.publish(write);
           send({ sequence });
@@ -146,10 +112,7 @@ export async function currentRelay(
         }
         check(bytes.length <= 32768);
         const query = JSON.parse(bytes.toString());
-        if (paired && validId(query.decision)) {
-          check(!lease);
-          send({ ready: remote.decision(query.decision) });
-        } else if (validId(query.challenge)) {
+        if (validId(query.challenge)) {
           check(!lease);
           check(query.knownRoot === undefined || isHash(query.knownRoot));
           const { snapshot, proof, unchanged } = remote.snapshot(
@@ -188,11 +151,9 @@ export async function currentRelay(
     });
     send({ nonce });
   });
-  if (!paired) await once(server, "listening");
   return {
-    port: paired ? undefined : server.address().port,
     upgrade(req, socket, head) {
-      if (!paired || req.url !== "/v1/current" || server.clients.size >= 64)
+      if (req.url !== "/v1/current" || server.clients.size >= 64)
         return socket.destroy();
       server.handleUpgrade(req, socket, head, (ws) =>
         server.emit("connection", ws, req),

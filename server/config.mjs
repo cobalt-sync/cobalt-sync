@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { serverAllowed } from "../shared/pairing.mjs";
 
 // Every setting comes from the environment so Docker and Unraid templates can
@@ -54,22 +54,6 @@ export function config(env = process.env) {
   const blobUrl = env.BLOB_URL || undefined;
   if (blobUrl && !blobUrl.startsWith("s3://"))
     throw Error("BLOB_URL must start with s3://");
-  const owner = env.COBALT_REHEARSAL_OWNER;
-  const token = env.COBALT_TRANSITION_RECEIPT;
-  if (token && (!owner || !/^[a-f0-9]{48}$/.test(token)))
-    throw Error("A transition requires an owner and a rehearsal receipt");
-  if (
-    owner &&
-    (!/^[a-f0-9]{48}$/.test(owner) ||
-      databaseUrl ||
-      blobUrl ||
-      env.ROSTER ||
-      (env.BLOB_DIR && resolve(env.BLOB_DIR) !== resolve(data, "blobs")) ||
-      !publicUrl?.startsWith("https://"))
-  )
-    throw Error(
-      "Rehearsal requires an owner device ID, HTTPS, built-in SQLite and default local file storage",
-    );
   const s3 = blobUrl && {
     endpoint: env.S3_ENDPOINT || undefined,
     region: env.S3_REGION || "us-east-1",
@@ -79,11 +63,6 @@ export function config(env = process.env) {
   if (s3 && (!s3.accessKeyId || !s3.secretAccessKey))
     throw Error("BLOB_URL needs S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY");
   return {
-    ...(token
-      ? { transition: { owner, token } }
-      : owner
-        ? { rehearsal: { dir: data, owner } }
-        : {}),
     databaseUrl,
     blobUrl,
     s3,

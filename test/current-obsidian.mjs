@@ -12,7 +12,7 @@ import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { setup } from "../scripts/fixtures.mjs";
 import { launch } from "../scripts/desktop.mjs";
-import { currentRelay } from "../server/current-relay.mjs";
+import { currentRelay } from "./lab-relay.mjs";
 import { createLab } from "./current-lab.mjs";
 import { fixture } from "./bench/current-fixture.mjs";
 const users = setup(3);

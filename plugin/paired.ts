@@ -5,13 +5,8 @@ import {
   type Plugin,
 } from "obsidian";
 import { checkDevice } from "../shared/device.mjs";
+import { connectPaired, pairedEndpoint } from "../shared/current-socket.mjs";
 import {
-  connectPaired,
-  pairedEndpoint,
-  recoverDecision,
-} from "../shared/current-socket.mjs";
-import {
-  commitWriter,
   pairedConfig,
   readWriter,
   restoreWriter,
@@ -24,7 +19,7 @@ import { SnapshotSession } from "./snapshot-session";
 type Route = {
   keys: Config["keys"];
   token: string;
-  phase: "pending" | "active";
+  phase: "active";
 };
 
 export async function installRecovered(
@@ -44,7 +39,7 @@ export async function installRecovered(
   if (await adapter.exists(plugin.manifest.dir! + "/writer"))
     throw Error("This vault has a previous writer decision.");
   saveDevice(plugin, joined);
-  return resumePaired(plugin, true);
+  return resumePaired(plugin);
 }
 
 export class SnapshotSettings extends PluginSettingTab {
@@ -99,17 +94,11 @@ export class SnapshotSettings extends PluginSettingTab {
   }
 }
 
-// An unreadable or incomplete decision must never select the previous writer.
-// In the snapshot-only build a missing decision is also a hard stop.
-export async function resumePaired(plugin: Plugin, required = false) {
+export async function resumePaired(plugin: Plugin) {
   const vault = plugin.app.vault;
   const adapter = vault.adapter;
   const dir = plugin.manifest.dir!;
   const location = dir + "/writer";
-  if (!required && !(await adapter.exists(location))) {
-    const raw = loadDevice(plugin);
-    if (!raw || !(JSON.parse(raw) as { recovered?: unknown }).recovered) return;
-  }
   const session = new SnapshotSession(plugin, connectPaired, true);
   let stopped = false;
   let timer: number | undefined;
@@ -157,21 +146,6 @@ export async function resumePaired(plugin: Plugin, required = false) {
       if (!(await adapter.exists(home))) throw Error("Missing snapshot");
       const projection = await AdapterStore.load(adapter, home);
       if (!projection.has("projection.json")) throw Error("Missing snapshot");
-      if (route.phase === "pending") {
-        session.set("Waiting for signed activation");
-        let votes: Uint8Array[];
-        try {
-          votes = (await recoverDecision(
-            { ...c, keys: route.keys },
-            route.token,
-          )) as Uint8Array[];
-        } catch {
-          if (!stopped) timer = window.setTimeout(() => void resume(), 5000);
-          return;
-        }
-        if (stopped) return;
-        route = (await commitWriter(c, routing, projection, votes)) as Route;
-      }
       if (!stopped)
         await session.initialize(pairedConfig(c, route) as Config, projection);
     } catch {

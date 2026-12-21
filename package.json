@@ -1,6 +1,6 @@
 {
   "name": "cobalt-sync",
-  "version": "0.1.1-beta.15",
+  "version": "0.1.1-beta.16",
   "type": "module",
   "private": true,
   "engines": {
@@ -11,26 +11,7 @@
     "build": "tsc --noEmit && node scripts/build.mjs",
     "test": "node --test test/*.test.mjs",
     "test:conflicts": "node --test test/*.conflict.test.mjs",
-    "test:schedules": "node --test test/schedules.conflict.test.mjs",
-    "demo": "npm run build:fixtures && node scripts/demo.mjs",
-    "demo:docker": "npm run build:fixtures && node scripts/demo.mjs --docker",
-    "lab": "npm run demo --",
-    "lab:docker": "npm run demo:docker --",
-    "e2e": "npm run build:fixtures && node test/desktop.mjs",
-    "test:handoff": "node --test --test-name-pattern='headless handoff' test/migration.test.mjs",
-    "test:migration": "node --test test/upgrade-index.test.mjs test/upgrade-presence.test.mjs test/migration.test.mjs",
-    "test:pair": "npm run build:fixtures && node test/pair.mjs",
-    "e2e:current": "tsc --noEmit && node scripts/build.mjs --current && node test/current-obsidian.mjs",
-    "build:upgrade": "tsc --noEmit && node scripts/build.mjs --upgrade-preview",
-    "e2e:paired": "npm run build:upgrade && node scripts/build.mjs --paired && node test/compare-obsidian.mjs --paired",
-    "e2e:upgrade": "npm run build:upgrade && node test/upgrade-obsidian.mjs",
-    "e2e:phone": "npm run build && node test/phone.mjs",
-    "e2e:mobile": "npm run build:fixtures && node test/mobile.mjs",
-    "e2e:recovery": "npm run build && node scripts/build.mjs --desktop-recovery && node test/setup.mjs --desktop-recovery",
-    "e2e:setup": "npm run build && node test/setup.mjs",
-    "e2e:docker": "npm run build:fixtures && node test/desktop.mjs --docker",
-    "build:desktop-recovery": "tsc --noEmit && node scripts/build.mjs --desktop-recovery",
-    "build:fixtures": "tsc --noEmit && node scripts/build.mjs --fixtures"
+    "test:schedules": "node --test test/schedules.conflict.test.mjs"
   },
   "dependencies": {
     "@noble/ciphers": "2.4.0",

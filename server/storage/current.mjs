@@ -1,5 +1,4 @@
-// Isolated alpha SQLite storage. No filesystem, network or key access beyond
-// this database and the caller's fixed public roster. All times are server ms.
+// Signed snapshot storage. All writes must extend this vault’s current inventory.
 import { memberShape, publicMember } from "../../shared/pairing.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { id, validId } from "../../shared/wire.mjs";
@@ -8,54 +7,14 @@ import {
   commitment,
   count,
   hash,
-  inspect,
   inspectHead,
   maxUpload,
   publication,
 } from "../../shared/current-wire.mjs";
 
-const schema = `
-CREATE TABLE IF NOT EXISTS alpha (
-  singleton INTEGER PRIMARY KEY CHECK(singleton=1), space TEXT, epoch INTEGER,
-  sequence INTEGER, names INTEGER, approved INTEGER, cutoff INTEGER, window INTEGER
-);
-CREATE TABLE IF NOT EXISTS publications (
-  seq INTEGER PRIMARY KEY, digest TEXT NOT NULL UNIQUE, packet BLOB NOT NULL
-);
-CREATE TABLE IF NOT EXISTS objects (
-  digest TEXT PRIMARY KEY, slot TEXT NOT NULL, body BLOB NOT NULL,
-  created INTEGER NOT NULL REFERENCES publications(seq),
-  removed INTEGER REFERENCES publications(seq), retired INTEGER
-);
-CREATE INDEX IF NOT EXISTS obsolete ON objects(retired,removed) WHERE removed IS NOT NULL;
-CREATE INDEX IF NOT EXISTS superseded ON objects(removed);
-CREATE INDEX IF NOT EXISTS original ON objects(created);
-CREATE INDEX IF NOT EXISTS timeline ON objects(slot,created DESC);
-CREATE TABLE IF NOT EXISTS current (
-  slot TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE REFERENCES objects(digest), batch TEXT NOT NULL, author TEXT NOT NULL
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS transfer ON current(batch,slot,digest,author);
-CREATE TABLE IF NOT EXISTS receipts (
-  device TEXT PRIMARY KEY, counter INTEGER NOT NULL, request TEXT NOT NULL, seq INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS holds (token TEXT PRIMARY KEY, seq INTEGER, expires INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS expiry ON holds(expires);
-CREATE TABLE IF NOT EXISTS paired_members (
-  device TEXT PRIMARY KEY, member TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS signed_head (
-  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-  token TEXT NOT NULL, root TEXT NOT NULL, proof BLOB NOT NULL
-);
-`;
-
-export function openCurrent(
-  path,
-  roster,
-  { now = Date.now, retentionMs = null, importToken } = {},
-) {
-  check(validId(roster.space) && count(roster.epoch ?? 0));
-  check(retentionMs === null || (count(retentionMs) && retentionMs > 0));
+export function openCurrent(path, roster, token) {
+  const now = Date.now;
+  check(validId(token) && validId(roster.space) && count(roster.epoch));
   const db = new DatabaseSync(path);
   function transaction(fn, begin = "BEGIN IMMEDIATE") {
     db.exec(begin);
@@ -70,59 +29,18 @@ export function openCurrent(
   }
   try {
     db.exec("PRAGMA busy_timeout=15000; PRAGMA foreign_keys=ON;");
-    const tables = db
-      .prepare("SELECT name FROM sqlite_master WHERE type='table'")
-      .all();
-    check(
-      !tables.length || tables.some((t) => t.name === "alpha"),
-      "Expected a separate alpha database",
-    );
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
-    transaction(() => {
-      db.exec(schema);
-      db.prepare(
-        "INSERT OR IGNORE INTO alpha VALUES (1,?,?,0,0,0,NULL,NULL)",
-      ).run(roster.space, roster.epoch ?? 0);
-      const row = db.prepare("SELECT space,epoch FROM alpha").get();
-      check(
-        row.space === roster.space && row.epoch === (roster.epoch ?? 0),
-        "Wrong vault",
-      );
-    });
+    check(
+      db.prepare("SELECT token FROM signed_head").get()?.token === token,
+      "Wrong vault",
+    );
+    roster = { ...roster, keys: { ...roster.keys } };
   } catch (error) {
     db.close();
     throw error;
   }
-  // A staged database may outlive its importer. Check the persisted writer
-  // role inside each commit, including on already open connections.
-  const gate = db
-    .prepare(
-      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='handoff'",
-    )
-    .get()
-    ? db.prepare("SELECT token,phase,owner,keys FROM handoff WHERE singleton=1")
-    : undefined;
-  if (gate || importToken !== undefined) {
-    try {
-      const row = gate?.get();
-      check(
-        row &&
-          (importToken === undefined || row.token === importToken) &&
-          row.keys === JSON.stringify(Object.entries(roster.keys).sort()),
-        "Wrong migration roster",
-      );
-      roster = {
-        space: roster.space,
-        epoch: roster.epoch,
-        keys: { ...roster.keys },
-      };
-    } catch (error) {
-      db.close();
-      throw error;
-    }
-  }
   const enrolled = [];
-  if (gate && !importToken) {
+  {
     try {
       for (const row of db.prepare("SELECT * FROM paired_members").iterate()) {
         const m = JSON.parse(row.member);
@@ -199,26 +117,13 @@ export function openCurrent(
     check(i === write.bodies.length);
     const request = hash(write.packet);
     return transaction(() => {
-      if (gate) {
-        const migration = gate.get();
-        if (importToken === undefined)
-          check(migration?.phase === "active", "Current writes are disabled");
-        else
-          check(
-            migration?.phase === "staging" &&
-              migration.token === importToken &&
-              migration.owner === device &&
-              ops.every(([, old, next]) => old === null && next !== null),
-            "Migration is closed or unauthorized",
-          );
-      }
       const last = prior.get(device);
-      const head = gate ? signed.get() : undefined;
+      const head = signed.get();
       check(
-        !!head === (write.head !== undefined),
-        "Unexpected snapshot publication mode",
+        head?.token === token && write.head instanceof Uint8Array,
+        "Missing signed publication",
       );
-      const nextHead = head && inspectHead(roster, write.head, head.token);
+      const nextHead = inspectHead(roster, write.head, head.token);
       if (nextHead)
         check(
           nextHead.device === device && nextHead.request === request,
@@ -271,24 +176,10 @@ export function openCurrent(
     db.prepare("INSERT INTO holds VALUES (?,?,?)").run(token, seq, expiry);
     return token;
   }
-  function snapshot(ttl = 0) {
-    return transaction(
-      () => {
-        const result = view();
-        if (ttl !== 0) result.lease = hold(result.sequence, ttl);
-        return result;
-      },
-      ttl === 0 ? "BEGIN" : "BEGIN IMMEDIATE",
-    );
-  }
   function pairedSnapshot(knownRoot, ttl) {
     return transaction(() => {
-      const current = gate?.get(),
-        head = signed.get();
-      check(
-        current?.phase === "active" && head && current.token === head.token,
-        "No active signed snapshot",
-      );
+      const head = signed.get();
+      check(head?.token === token, "Missing signed inventory");
       const proof = Buffer.from(head.proof);
       if (knownRoot === head.root) return { unchanged: true, proof };
       const snapshot = view();
@@ -298,95 +189,12 @@ export function openCurrent(
     });
   }
 
-  // Both active devices must approve this exact inventory and recovery
-  // window. Never advance the time boundary by replaying an old approval.
-  function confirm(proofs) {
-    check(
-      retentionMs !== null && proofs.length === 2,
-      "Retention disabled or unconfirmed",
-    );
-    const votes = proofs.map((p) => inspect(roster, "retention", p));
-    check(
-      votes[0].device !== votes[1].device &&
-        roster.keys[votes[0].device] !== roster.keys[votes[1].device],
-      "Need independent confirmations",
-    );
-    return transaction(() => {
-      const snapshot = view(),
-        root = commitment(snapshot);
-      const asOf = votes[0].data?.[1];
-      check(count(asOf) && asOf <= now(), "Invalid confirmation time");
-      for (const { data } of votes)
-        check(
-          Array.isArray(data) &&
-            data.length === 3 &&
-            data[0] === retentionMs &&
-            data[1] === asOf &&
-            data[2] === root,
-          "Retention checkpoint mismatch",
-        );
-      const old = state.get();
-      const cutoff = asOf - retentionMs;
-      check(
-        snapshot.sequence > old.approved ||
-          old.cutoff === null ||
-          cutoff > old.cutoff,
-        "Checkpoint already confirmed",
-      );
-      db.prepare("UPDATE alpha SET approved=?,cutoff=?,window=?").run(
-        snapshot.sequence,
-        cutoff,
-        retentionMs,
-      );
-      return snapshot.sequence;
-    });
-  }
-
-  const candidates = db.prepare(`
-    SELECT digest,created,removed FROM objects AS o
-    WHERE removed IS NOT NULL AND removed<=? AND retired<=?
-      AND NOT EXISTS (SELECT 1 FROM current WHERE digest=o.digest)
-      AND NOT EXISTS (SELECT 1 FROM holds WHERE seq>=o.created AND seq<o.removed)
-    ORDER BY retired,removed LIMIT ?
-  `);
-  const discard = db.prepare("DELETE FROM objects WHERE digest=?");
-  const discardProof = db.prepare(`DELETE FROM publications WHERE seq=?
-    AND NOT EXISTS(SELECT 1 FROM objects WHERE created=publications.seq)
-    AND NOT EXISTS(SELECT 1 FROM objects WHERE removed=publications.seq)`);
-  function collect(limit = 256) {
-    check(count(limit) && limit > 0 && limit <= 1024);
-    if (retentionMs === null) return 0;
-    return transaction(() => {
-      const meta = state.get();
-      if (meta.window !== retentionMs || meta.cutoff === null) return 0;
-      const at = now();
-      check(count(at));
-      expire.run(at);
-      if (db.prepare("SELECT 1 FROM holds WHERE seq IS NULL").get()) return 0;
-      const rows = candidates.all(
-        meta.approved,
-        Math.min(meta.cutoff, at - retentionMs),
-        limit,
-      );
-      const proofs = new Set();
-      for (const row of rows) {
-        discard.run(row.digest);
-        proofs.add(row.created);
-        proofs.add(row.removed);
-      }
-      for (const seq of proofs) discardProof.run(seq);
-      return rows.length;
-    });
-  }
-
   return {
     close: () => db.close(),
     enrollments: () => enrolled.map((m) => ({ ...m })),
     enroll(member) {
       check(
-        gate &&
-          !importToken &&
-          memberShape(member) &&
+        memberShape(member) &&
           !member.removed &&
           member.role === "owner" &&
           enrolled.length < 32 &&
@@ -396,7 +204,7 @@ export function openCurrent(
       );
       const m = publicMember({ ...member, added: Date.now(), seen: undefined });
       transaction(() => {
-        check(gate.get().phase === "active" && signed.get(), "Inactive writer");
+        check(signed.get()?.token === token, "Inactive writer");
         db.prepare("INSERT INTO paired_members VALUES(?,?)").run(
           m.device,
           JSON.stringify(m),
@@ -407,10 +215,7 @@ export function openCurrent(
       return m;
     },
     publish,
-    snapshot,
     pairedSnapshot,
-    confirm,
-    collect,
     holdHistory: (ttl) => transaction(() => hold(null, ttl)),
     release: (token) =>
       db.prepare("DELETE FROM holds WHERE token=?").run(token).changes === 1,

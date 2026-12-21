@@ -1,7 +1,7 @@
 import { validId } from "./wire.mjs";
 import { memberShape } from "./pairing.mjs";
 import { check, count, hash, json } from "./current-wire.mjs";
-export function migrationRoster(plan) {
+export function vaultRoster(plan) {
   const { token, space, epoch, head, members, owner } = plan;
   check(
     validId(token) &&
@@ -10,7 +10,7 @@ export function migrationRoster(plan) {
       count(head) &&
       Array.isArray(members) &&
       members.length,
-    "Invalid migration plan",
+    "Invalid vault plan",
   );
   const keys = {},
     seen = new Set(),
@@ -18,7 +18,7 @@ export function migrationRoster(plan) {
   for (const m of members) {
     check(
       memberShape(m) && !seen.has(m.device) && !publicKeys.has(m.key),
-      "Invalid migration member",
+      "Invalid vault member",
     );
     seen.add(m.device);
     publicKeys.add(m.key);
@@ -26,23 +26,15 @@ export function migrationRoster(plan) {
   }
   check(
     members.some((m) => !m.removed && m.device === owner && m.role === "owner"),
-    "An active owner must export the snapshot",
+    "Missing original owner",
   );
   return { space, epoch, keys };
 }
 
-export function planId({
-  token,
-  space,
-  epoch,
-  head,
-  members,
-  owner,
-  rehearsal,
-}) {
+export function certificateId({ token, space, epoch, head, members, owner }) {
   return hash(
     json([
-      rehearsal === true ? "cobalt/rehearsal/1" : "cobalt/migration/1",
+      "cobalt/migration/1",
       token,
       space,
       epoch,

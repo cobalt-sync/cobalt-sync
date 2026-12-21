@@ -37,10 +37,7 @@ import { installHistoryPane } from "./timeline";
 import { VaultSync } from "../shared/vault.mjs";
 import { supported } from "../shared/files.mjs";
 import { seedRoom } from "../test/seed-room";
-import { checkProviders } from "./boot";
-import { installRecovered, resumePaired, SnapshotSettings } from "./paired";
-import { isComparison } from "../shared/upgrade-presence.mjs";
-import { UpgradePreview } from "./upgrade";
+import { preflight } from "../shared/preflight.mjs";
 
 export default class CobaltSync extends Plugin {
   c!: Config;
@@ -75,8 +72,6 @@ export default class CobaltSync extends Plugin {
   private checkAt = 0;
   private initial = true;
   firstSync?: FirstSync;
-  upgrade?: UpgradePreview;
-  upgradeRoster = "";
   private get issue() {
     if (this.firstSync?.waiting) return "Review files";
     if (!this.files) return "";
@@ -161,15 +156,7 @@ export default class CobaltSync extends Plugin {
   setUp = false;
   private setupStatus?: HTMLElement;
 
-  private paired?: Awaited<ReturnType<typeof resumePaired>>;
   async onload() {
-    if (__UPGRADE_PREVIEW__) {
-      this.paired = await resumePaired(this);
-      if (this.paired) {
-        this.addSettingTab(new SnapshotSettings(this, () => this.paired));
-        return;
-      }
-    }
     this.tab = new Preferences(this);
     this.addSettingTab(this.tab);
     // QR codes and links open obsidian://cobalt-sync?server=…&setup|invite=…
@@ -261,17 +248,6 @@ export default class CobaltSync extends Plugin {
   }
   private async finishConnect(config: Joined, first = false) {
     if (this.setUp) throw Error("This vault is already connected.");
-    if (__UPGRADE_PREVIEW__ && config.recovered) {
-      this.paired = await installRecovered(this, config);
-      this.setUp = true;
-      this.setupStatus?.remove();
-      this.tab?.hide();
-      this.settingsWindow?.close();
-      new Notice(
-        "Restoring the snapshot. Reopen the vault to refresh settings.",
-      );
-      return;
-    }
     saveDevice(this, config);
     const booted = await boot(this);
     if (typeof booted === "string") throw Error(booted);
@@ -298,18 +274,6 @@ export default class CobaltSync extends Plugin {
   private applyRoster(list: unknown[], live: boolean) {
     const result = applyMembers(this.c, list);
     this.members = result.members as Member[];
-    if (__UPGRADE_PREVIEW__) {
-      const roster =
-        result.untrusted || result.removed
-          ? ""
-          : this.members
-              .filter((m) => !m.removed)
-              .map((m) => m.device)
-              .sort()
-              .join(",");
-      if (this.upgradeRoster !== roster) this.upgrade?.invalidate();
-      this.upgradeRoster = roster;
-    }
     if (live) {
       void this.store.write("members.json", JSON.stringify(list));
       if (result.removed)
@@ -324,7 +288,24 @@ export default class CobaltSync extends Plugin {
     const { c, store, disk, root } = booted;
     this.c = c;
     this.store = store;
-    const check = () => checkProviders(this, root);
+    // The built-in Sync plugin can be enabled without a remote vault.
+    const check = async () => {
+      try {
+        const community: unknown = JSON.parse(
+          await this.app.vault.adapter.read(
+            this.app.vault.configDir + "/community-plugins.json",
+          ),
+        );
+        return preflight({
+          community,
+          root,
+          isolated: true,
+          coreEnabled: undefined,
+        }).reason;
+      } catch {
+        return "Could not verify enabled plugins";
+      }
+    };
     const conflict = await check();
     if (conflict) {
       this.blockedReason = conflict;
@@ -386,10 +367,7 @@ export default class CobaltSync extends Plugin {
       c,
       store,
       {
-        state: () => {
-          if (this.upgrade && !this.channel?.online) this.upgrade.invalidate();
-          this.draw();
-        },
+        state: () => this.draw(),
         mark: (step) => this.mark(step),
         known: (id) => this.files.history.seen.has(id),
         saveEpoch: (next) => {
@@ -426,17 +404,12 @@ export default class CobaltSync extends Plugin {
             this.files.accept(frame);
           } else throw Error("Unknown update");
         },
-        presence: (p, device) => {
-          if (__UPGRADE_PREVIEW__ && isComparison(p)) {
-            this.upgrade?.receive(device, p);
-            return;
-          }
+        presence: (p, device) =>
           (p.file ? this.books.get(p.file) : this.room)?.see(
             device,
             c.people[device],
             p,
-          );
-        },
+          ),
       },
       history.count,
     );
@@ -483,14 +456,6 @@ export default class CobaltSync extends Plugin {
       name: "Rescan vault",
       callback: () => this.rescan(),
     });
-    if (__UPGRADE_PREVIEW__) {
-      this.upgrade = new UpgradePreview(this, disk);
-      this.registerEvent(
-        this.app.workspace.on("editor-change", () =>
-          this.upgrade?.invalidate(),
-        ),
-      );
-    }
     this.loaded = true;
     installHistoryPane(this);
     this.registerEditorExtension(this.books.extension());
@@ -506,7 +471,6 @@ export default class CobaltSync extends Plugin {
       const stage = (path: string) => {
         path = path.normalize("NFC");
         if (!supported(path)) return;
-        this.upgrade?.invalidate();
         if (this.books.edits.pending?.op.path === path)
           this.books.edits.flush();
         this.dirty.add(path);
@@ -563,7 +527,6 @@ export default class CobaltSync extends Plugin {
         window.setInterval(() => {
           this.channel.heartbeat();
           this.books.tick();
-          this.upgrade?.tick();
           this.draw();
         }, 450),
       );
@@ -667,9 +630,7 @@ export default class CobaltSync extends Plugin {
     }
   }
   onunload() {
-    if (this.paired) return;
     this.loaded = false;
-    this.upgrade?.stop();
     this.tab?.hide();
     this.updateRequest();
     this.firstSync?.dispose();
@@ -711,7 +672,6 @@ export default class CobaltSync extends Plugin {
     }
   }
   get label() {
-    if (this.paired) return this.paired.label;
     const ch = this.channel;
     if (ch.error || this.issue) return ch.error || this.issue;
     if (ch.rotating) return "Updating vault key";

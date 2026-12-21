@@ -1,6 +1,4 @@
-// Preserve the recovery-kit flow without reopening the old history service.
-// No setup codes, invitations, administrative actions or beta writes.
-export function pairedRecovery(migration, handler) {
+export function pairedRecovery(vault, handler) {
   let start = 0,
     attempts = 0;
   return async function recovery(req, res) {
@@ -12,7 +10,7 @@ export function pairedRecovery(migration, handler) {
       !["/v1/vault", "/v1/recover"].includes(req.url)
     )
       return respond(404, {});
-    if (migration.phase !== "active") return respond(503, {});
+
     const origin = req.headers.origin;
     if (
       origin &&
@@ -45,8 +43,8 @@ export function pairedRecovery(migration, handler) {
         return respond(400, { error: "Use the current recovery kit." });
       if (req.url === "/v1/vault")
         return respond(200, {
-          space: migration.plan.space,
-          epoch: migration.plan.epoch,
+          space: vault.plan.space,
+          epoch: vault.plan.epoch,
           paired: true,
         });
       return respond(200, handler.enroll(data.auth, data.member));

@@ -1,10 +1,8 @@
-// Write a local decision fence before releasing the last device vote.
-// A dropped response is not permission to go back to the old writer.
+// Device-local encrypted identity for an existing vault.
 import { openLocal, sealLocal } from "./local.mjs";
-import { check, commitment, isHash, unanimous } from "./current-wire.mjs";
+import { check, isHash } from "./current-wire.mjs";
 import { validId } from "./wire.mjs";
 import { journal } from "./current-journal.mjs";
-import { inventory } from "./current-client.mjs";
 
 const file = "writer.json";
 export function readWriter(c, store) {
@@ -21,7 +19,7 @@ export function readWriter(c, store) {
       isHash(route.initial) &&
       route.keys?.[c.device] === c.keys[c.device] &&
       !!route.keys[c.device] &&
-      ["pending", "active"].includes(route.phase),
+      route.phase === "active",
     "Wrong writer state",
   );
   return route;
@@ -38,46 +36,8 @@ async function save(c, store, value) {
   return copy;
 }
 
-async function checkProjection(c, store, initial) {
-  check(store.has("projection.json"), "Missing snapshot journal");
-  const state = await journal(c, store).load();
-  check(
-    !state.pending &&
-      !state.held.length &&
-      state.root === initial &&
-      commitment(inventory({ ...state, files: new Map(state.rows) })) ===
-        initial,
-    "Snapshot journal changed",
-  );
-}
-
-export async function stageWriter(c, routing, projection, plan, roster, data) {
-  const device = c.device;
-  await checkProjection(c, projection, data[3]);
-  return save(c, routing, {
-    phase: "pending",
-    token: plan.token,
-    initial: data[3],
-    target: data,
-    device,
-    space: c.space,
-    server: c.server,
-    epoch: plan.epoch,
-    keys: roster.keys,
-  });
-}
-
-export async function commitWriter(c, routing, projection, votes) {
-  const record = readWriter(c, routing);
-  check(record?.phase === "pending", "Expected a pending transition");
-  unanimous(record, "migration-ready", votes, record.target);
-  await checkProjection(c, projection, record.initial);
-  const { target, ...route } = record;
-  return save(c, routing, { ...route, phase: "active" });
-}
-
 export function pairedConfig(c, route) {
-  check(route?.phase === "active", "Waiting for signed activation");
+  check(route?.phase === "active", "Missing signed vault identity");
   return {
     ...c,
     keys: route.keys,

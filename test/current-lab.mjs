@@ -1,6 +1,6 @@
 // Separate synthetic writer and verifying peer for fixture enrollment. Neither
 // role is provided by a real relay. The peer signs only its own projection.
-import { openCurrent } from "../server/storage/current.mjs";
+import { openCurrent } from "./lab-store.mjs";
 import {
   applyPublication,
   authorSource,

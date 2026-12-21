@@ -21,7 +21,7 @@ import {
   receive,
 } from "../shared/current-client.mjs";
 import { download, packPage, openDownload } from "../shared/current-pages.mjs";
-import { openCurrent } from "../server/storage/current.mjs";
+import { openCurrent } from "./lab-store.mjs";
 
 const DAY = 86400000;
 const empty = () => ({ sequence: 0, names: 0, files: new IndexedFiles() });

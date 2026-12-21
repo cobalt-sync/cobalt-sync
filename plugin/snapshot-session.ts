@@ -1,3 +1,4 @@
+import { retireCaches } from "../shared/obsolete-caches.mjs";
 import { MarkdownView, Notice, type Plugin, TFile } from "obsidian";
 import { watchDeletions } from "./deletions";
 import { currentReplica } from "../shared/current-replica.mjs";
@@ -51,6 +52,7 @@ export class SnapshotSession {
   private pending = false;
   private remoteChanged = false;
   private stopped = false;
+  private checkedCaches = false;
   private lastInput = 0;
   private timer?: number;
   private link?: Link;
@@ -144,6 +146,19 @@ export class SnapshotSession {
       if (result.more || this.checking) this.pending = true;
       if (!this.pending)
         this.set(this.review.length ? "Review files" : "Up to date");
+      if (
+        this.paired &&
+        !this.pending &&
+        !this.review.length &&
+        !this.checkedCaches
+      ) {
+        this.checkedCaches = true;
+        void retireCaches(this.app.vault.adapter, this.host.manifest.dir).catch(
+          () => {
+            // Read-only storage can retry on a later launch.
+          },
+        );
+      }
     } catch (error) {
       if (!this.stopped) {
         // Retry a broken background pass from its last durable checkpoint.

@@ -18,10 +18,6 @@ export class Preferences extends PluginSettingTab {
   private stopDashboard?: () => void;
   private last = "";
   private button?: HTMLButtonElement;
-  private upgradeStatus?: HTMLElement;
-  private checkFiles?: ButtonComponent;
-  private rehearsal?: ButtonComponent;
-  private transition?: ButtonComponent;
   constructor(private host: CobaltSync) {
     super(host.app, host);
     this.icon = "cloud-check";
@@ -134,45 +130,6 @@ export class Preferences extends PluginSettingTab {
       .setName("File history")
       .setDesc("Review missing files and recover earlier versions.")
       .addButton((b) => b.setButtonText("Review").onClick(() => p.review()));
-    if (__UPGRADE_PREVIEW__ && p.upgrade) {
-      const preview = p.upgrade;
-      const setting = new Setting(el)
-        .setName("Sync upgrade preview")
-        .setDesc(
-          "Check files on each device and leave Obsidian open. Checked devices compare encrypted checkpoints for 10 minutes. Beta sync stays active.",
-        )
-        .addButton((b) => {
-          this.checkFiles = b;
-          b.setButtonText("Check files").onClick(() => preview.run(true));
-        });
-      if (p.channel.rehearsal) {
-        new Setting(el)
-          .setName("Server rehearsal")
-          .setDesc(
-            "Run this on every device and keep Obsidian open. It checks your files and verifies a separate encrypted copy. Sync stays on beta.",
-          )
-          .addButton((b) => {
-            this.rehearsal = b;
-            b.setButtonText("Run rehearsal").onClick(() => preview.rehearse());
-          });
-      }
-      if (p.channel.transition && p.c.server) {
-        new Setting(el)
-          .setName("Switch to snapshot sync")
-          .setDesc(
-            "Approve on every device to freeze beta and start snapshot sync. Stop editing and keep Obsidian open until all devices confirm.",
-          )
-          .addButton((b) => {
-            this.transition = b;
-            b.setButtonText("Approve switch").onClick(() =>
-              preview.switchVault(),
-            );
-          });
-      }
-      this.upgradeStatus = setting.descEl.createDiv({
-        attr: { "aria-live": "polite" },
-      });
-    }
     if (p.c.server) {
       new Setting(el).setName("Devices").setHeading();
       this.devices = el.createDiv();
@@ -216,16 +173,6 @@ export class Preferences extends PluginSettingTab {
   refreshStatus() {
     if (!this.badge?.isConnected || !this.button) return;
     const p = this.host;
-    if (__UPGRADE_PREVIEW__ && p.upgrade && this.upgradeStatus?.isConnected) {
-      const status = [p.upgrade.message, p.upgrade.peerStatus]
-        .filter(Boolean)
-        .join(" · ");
-      if (this.upgradeStatus.textContent !== status)
-        this.upgradeStatus.setText(status);
-      this.checkFiles?.setDisabled(!p.upgrade.available);
-      this.rehearsal?.setDisabled(!p.upgrade.canRehearse);
-      this.transition?.setDisabled(!p.upgrade.canSwitch);
-    }
     const key = p.label + p.channel.paused;
     if (key === this.last) return;
     this.last = key;

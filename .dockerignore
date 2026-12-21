@@ -26,7 +26,7 @@ shared/preflight.mjs
 !shared/recovery.mjs
 !shared/current-socket.mjs
 !shared/current-wire.mjs
-!shared/migration-wire.mjs
 !shared/current-pack.mjs
 !shared/activation-identity.mjs
 !shared/paired-enrollment.mjs
+!server/storage/current.mjs

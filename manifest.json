@@ -1,9 +1,9 @@
 {
   "id": "cobalt-sync",
   "name": "Cobalt Sync",
-  "version": "0.1.1-beta.15",
+  "version": "0.1.1-beta.16",
   "minAppVersion": "1.13.0",
-  "description": "Sync your vault across devices and edit notes together with end-to-end encryption on your own server.",
+  "description": "Sync notes and attachments across your devices with encrypted snapshots on your own server.",
   "author": "Cobalt",
   "isDesktopOnly": false
 }

@@ -124,7 +124,7 @@ export function unanimous(roster, role, proofs, expected) {
     check(missing.delete(device), "Duplicate device approval");
     check(
       JSON.stringify(data) === JSON.stringify(expected),
-      "Devices disagree on the migration checkpoint",
+      "Devices disagree on the initial inventory",
     );
   }
   check(!missing.size, "Waiting for every active device");

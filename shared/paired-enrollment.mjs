@@ -3,7 +3,7 @@
 // extend the public keys, never substitute an existing key.
 import { trustedAtEpoch, memberTrusted } from "./pairing.mjs";
 import { check, inspect, unanimous, isHash } from "./current-wire.mjs";
-import { migrationRoster, planId } from "./activation-identity.mjs";
+import { vaultRoster, certificateId } from "./activation-identity.mjs";
 
 export function acceptAdded(c, added) {
   check(
@@ -23,10 +23,9 @@ export function acceptAdded(c, added) {
   Object.assign(c.keys, keys);
 }
 export function recoveryPin(c, { plan, ready, added }) {
-  const roster = migrationRoster(plan);
+  const roster = vaultRoster(plan);
   check(
-    !plan.rehearsal &&
-      plan.space === c.space &&
+    plan.space === c.space &&
       plan.epoch === (c.epoch ?? 0) &&
       plan.members.every((m) => trustedAtEpoch(c, m)),
     "Wrong recovery roster",
@@ -39,7 +38,7 @@ export function recoveryPin(c, { plan, ready, added }) {
   check(
     Array.isArray(data) &&
       data.length === 5 &&
-      data[0] === planId(plan) &&
+      data[0] === certificateId(plan) &&
       isHash(data[3]),
     "Invalid initial checkpoint",
   );

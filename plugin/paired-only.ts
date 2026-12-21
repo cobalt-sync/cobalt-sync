@@ -10,6 +10,14 @@ export default class PairedPlugin extends Plugin {
     return this.session?.label;
   }
   async onload() {
+    const preferences = (await this.loadData()) as Record<
+      string,
+      unknown
+    > | null;
+    if (preferences && typeof preferences.sharing === "boolean") {
+      delete preferences.sharing;
+      await this.saveData(preferences).catch(() => undefined);
+    }
     const restore = () =>
       new RestoreModal(this.app, async (config) => {
         this.session = await installRecovered(this, config);
@@ -21,7 +29,7 @@ export default class PairedPlugin extends Plugin {
       loadDevice(this) ||
       (await this.app.vault.adapter.exists(this.manifest.dir! + "/writer"))
     )
-      this.session = await resumePaired(this, true);
+      this.session = await resumePaired(this);
     else
       this.addCommand({
         id: "restore",

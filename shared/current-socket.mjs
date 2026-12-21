@@ -66,29 +66,6 @@ export function connectPaired(c, changed, disconnected) {
   return authenticateCurrent(socket, c, changed, disconnected, true);
 }
 
-export async function recoverDecision(c, token) {
-  check(validId(token));
-  const socket = new WebSocket(pairedEndpoint(c) + "/current");
-  const { request, close } = await requestChannel(
-    socket,
-    c,
-    "paired-connect",
-    () => {},
-    () => {},
-  );
-  try {
-    const { ready } = await request({ decision: token });
-    check(
-      Array.isArray(ready) &&
-        ready.length > 0 &&
-        ready.length <= Object.keys(c.keys).length,
-    );
-    return ready.map((text) => Buffer.from(text, "base64"));
-  } finally {
-    close();
-  }
-}
-
 export async function connectCurrent(c, changed, disconnected) {
   // This lab adapter deliberately has no path to a configured live server.
   check(Number.isInteger(c.port) && c.port >= 1 && c.port <= 65535);

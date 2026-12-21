@@ -11,7 +11,7 @@ import {
   encodeWrite,
   decodeWrite,
 } from "../shared/current-socket.mjs";
-import { currentRelay } from "../server/current-relay.mjs";
+import { currentRelay } from "./lab-relay.mjs";
 import { createLab } from "./current-lab.mjs";
 import { fixture } from "./bench/current-fixture.mjs";
 

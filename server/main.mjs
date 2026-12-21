@@ -1,121 +1,65 @@
-import { productName, commandName } from "../shared/product.mjs";
-import { config, describe, loadRoster } from "./config.mjs";
+import { Worker } from "node:worker_threads";
+import { join } from "node:path";
+import { startPairedServer } from "./paired-host.mjs";
 import { checkDatabaseDir } from "./filesystem.mjs";
-import { openStorage } from "./storage/index.mjs";
-import { scheduleBackups } from "./backups.mjs";
-import { startSyncServer } from "./sync-server.mjs";
-import { setupMessage } from "./announce.mjs";
-import { setupMinutes } from "./core/vault.mjs";
 
-const settings = config();
-const where = describe(settings);
-console.log("Database:", where.database);
-console.log("File pieces:", where.blobs);
-
-// SQLite needs a local disk; a network share can corrupt it.
-if (!settings.databaseUrl) {
-  const disk = checkDatabaseDir(settings.data);
-  if (disk.level === "refuse" && !settings.allowNetworkDatabase) {
-    console.error(disk.reason);
-    process.exit(78);
-  }
-  if (disk.level !== "ok") console.warn("Warning:", disk.reason);
+function setting(name, fallback, low, high) {
+  const value = Number(process.env[name] || fallback);
+  if (!Number.isSafeInteger(value) || value < low || value > high)
+    throw Error("Invalid " + name);
+  return value;
 }
-
-if (settings.transition) {
-  const { startTransitionServer } = await import("./transition-host.mjs");
-  const server = await startTransitionServer({
-    ...settings,
-    dir: settings.data,
-    backups: {
-      dir: settings.backups,
-      hours: settings.backupHours,
-      keep: settings.backupKeep,
-    },
-  });
-  console.log(productName, "listening on port", server.port);
-  for (const sig of ["SIGINT", "SIGTERM"])
-    process.once(sig, () => server.close());
-} else await startBeta();
-async function startBeta() {
-  const storage = await openStorage({
-    dir: settings.data,
-    blobs: settings.blobs,
-    databaseUrl: settings.databaseUrl,
-    blobUrl: settings.blobUrl,
-    s3: settings.s3,
-  });
-  if (storage.health.removed)
-    console.warn(
-      "Removed",
-      storage.health.removed,
-      "unfinished file(s) from an earlier crash",
+const dir = process.env.DATA_DIR || "/data";
+const disk = checkDatabaseDir(dir);
+if (disk.level === "refuse") throw Error(disk.reason);
+const backups = {
+  dir: process.env.BACKUP_DIR || join(dir, "backups"),
+  hours: setting("BACKUP_HOURS", 24, 0, 720),
+  keep: setting("BACKUP_KEEP", 7, 0, 365),
+};
+const server = await startPairedServer({
+  dir,
+  host:
+    process.env.HOST ||
+    (process.env.CONTAINER === "1" ? "0.0.0.0" : "127.0.0.1"),
+  port: setting("PORT", 8787, 1, 65535),
+});
+console.log("Snapshot sync listening on port", server.port);
+let stopBackups = () => {},
+  stopped = false;
+const log = console;
+if (backups?.hours && backups.keep) {
+  let busy = false;
+  const save = () => {
+    if (busy || stopped) return;
+    busy = true;
+    const worker = new Worker(
+      new URL("./snapshot-backup-worker.mjs", import.meta.url),
+      {
+        workerData: {
+          dir,
+          out: join(backups.dir, "snapshots"),
+          keep: backups.keep,
+        },
+      },
     );
-  if (storage.health.missing)
-    console.error(
-      storage.health.missing,
-      "stored file piece(s) are missing. Restore the blobs folder from backup.",
-    );
-  const stopBackups = storage.backup
-    ? scheduleBackups(storage, {
-        dir: settings.backups,
-        hours: settings.backupHours,
-        keep: settings.backupKeep,
-      })
-    : () => {};
-  if (!storage.backup)
-    console.log("Built-in backups are off: back up PostgreSQL with pg_dump.");
-  const server = await startSyncServer({
-    roster: settings.roster && loadRoster(settings.roster),
-    storage,
-    rehearsal: settings.rehearsal,
-    port: settings.port,
-    host: settings.host,
-    publicUrl: settings.publicUrl,
-    trustProxy: settings.trustProxy,
-    tailscaleSetup: settings.tailscaleSetup,
-  });
-  console.log(`${productName} server listening on port`, server.port);
-
-  // Until someone claims this server, keep a fresh setup code in the log.
-  async function announce() {
-    const vault = server.vault;
-    if (vault.fixed || vault.claimed) return clearInterval(renew);
-    if (settings.tailscaleSetup) {
-      clearInterval(renew);
-      console.log(
-        "Open",
-        settings.publicUrl,
-        "with the configured Tailscale account to finish setup.",
-      );
-      return;
-    }
-    if (!settings.setupLog) {
-      console.log(
-        `Not set up yet. Run: docker exec ${commandName} ${commandName} setup`,
-      );
-      return;
-    }
-    const { code, expires } = await vault.newSetupCode();
-    console.log(
-      setupMessage({
-        code,
-        expires,
-        publicUrl: settings.publicUrl,
-        port: settings.port,
-      }),
-    );
-  }
-  const renew = setInterval(
-    () => announce().catch(() => {}),
-    setupMinutes * 60_000,
-  );
-  renew.unref();
-  await announce();
-  for (const sig of ["SIGINT", "SIGTERM"])
-    process.once(sig, async () => {
-      stopBackups();
-      await server.close();
-      await storage.close();
+    worker.once("message", () => log.info("Snapshot backup verified"));
+    worker.once("error", (e) => log.error("Snapshot backup failed", e.message));
+    worker.once("exit", () => {
+      busy = false;
     });
+  };
+  const first = setTimeout(save, 60000);
+  const interval = setInterval(save, backups.hours * 3600000);
+  stopBackups = () => {
+    clearTimeout(first);
+    clearInterval(interval);
+  };
 }
+for (const signal of ["SIGINT", "SIGTERM"])
+  process.once(signal, async () => {
+    if (stopped) return;
+    stopped = true;
+    stopBackups();
+    await server.close();
+  });

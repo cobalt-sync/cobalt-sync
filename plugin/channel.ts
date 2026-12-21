@@ -83,8 +83,6 @@ type Incoming =
     }
   | {
       type: "members";
-      rehearsal?: boolean;
-      transition?: string;
       members: Member[];
       request?: string;
       rotations?: unknown[];
@@ -184,20 +182,6 @@ export class Channel {
   }
   get pending() {
     return this.filenames.size;
-  }
-  rehearsal = false;
-  transition?: string;
-  get confirmedFeed() {
-    if (
-      !this.current ||
-      this.paused ||
-      this.disposed ||
-      this.guard.cursor !== this.guard.size ||
-      this.cursor !== this.guard.cursor ||
-      this.guard.hash !== this.guard.expected
-    )
-      return;
-    return { size: this.guard.size, hash: this.guard.hash };
   }
   get caughtUp() {
     return (
@@ -455,8 +439,6 @@ export class Channel {
             this.hooks.saveEpoch(next);
             Object.assign(this.c, next);
           }
-          this.rehearsal = m.rehearsal === true;
-          this.transition = validId(m.transition) ? m.transition : undefined;
           this.hooks.members(m.members, m.request);
           if (
             m.pending &&
