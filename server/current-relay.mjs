@@ -1,3 +1,4 @@
+import { snapshotDevices } from "./snapshot-devices.mjs";
 import { WebSocketServer } from "ws";
 import { id, validId } from "../shared/wire.mjs";
 import {
@@ -16,7 +17,28 @@ export async function pairedHandler(vault) {
   try {
     const roster = vaultRoster(vault.plan);
     for (const m of db.enrollments()) roster.keys[m.device] = m.key;
+    function enroll(member) {
+      check(
+        !vault.plan.members.some(
+          (x) => x.device === member.device || x.key === member.key,
+        ),
+        "Existing or retired device",
+      );
+      const { ready } = vault;
+      const saved = db.enroll(member);
+      roster.keys[saved.device] = saved.key;
+      return {
+        epoch: vault.plan.epoch,
+        paired: {
+          plan: vault.plan,
+          ready: ready.map((p) => p.toString("base64")),
+          added: db.enrollments(),
+        },
+      };
+    }
+    const devices = snapshotDevices(vault.plan, db.enrollments, enroll);
     const handler = await currentRelay(roster, {
+      devices,
       enrollments: db.enrollments,
       snapshot: (_challenge, knownRoot) => db.pairedSnapshot(knownRoot, 60000),
       read: (items) => packPage(db.read, items),
@@ -25,25 +47,10 @@ export async function pairedHandler(vault) {
     });
     return {
       upgrade: handler.upgrade,
+      receivePair: devices.receive,
       enroll(auth, member) {
         vault.checkRecovery(auth);
-        check(
-          !vault.plan.members.some(
-            (x) => x.device === member.device || x.key === member.key,
-          ),
-          "Existing or retired device",
-        );
-        const { ready } = vault;
-        const saved = db.enroll(member);
-        roster.keys[saved.device] = saved.key;
-        return {
-          epoch: vault.plan.epoch,
-          paired: {
-            plan: vault.plan,
-            ready: ready.map((p) => p.toString("base64")),
-            added: db.enrollments(),
-          },
-        };
+        return enroll(member);
       },
       async close() {
         try {
@@ -72,7 +79,7 @@ function currentRelay(roster, remote) {
   }
   server.on("connection", (socket) => {
     const nonce = id();
-    let device, lease, allowed;
+    let device, lease, allowed, controls;
     const send = (reply) => socket.send(JSON.stringify(reply));
     const timer = setTimeout(() => socket.terminate(), 10000);
     const release = () => {
@@ -82,6 +89,7 @@ function currentRelay(roster, remote) {
     socket.on("close", () => {
       clearTimeout(timer);
       online.delete(socket);
+      controls?.close();
       release();
     });
     socket.on("error", () => socket.terminate());
@@ -112,7 +120,11 @@ function currentRelay(roster, remote) {
         }
         check(bytes.length <= 32768);
         const query = JSON.parse(bytes.toString());
-        if (validId(query.challenge)) {
+        if (query.devices) {
+          check(!lease);
+          controls ??= remote.devices.open(device);
+          send(controls.request(query));
+        } else if (validId(query.challenge)) {
           check(!lease);
           check(query.knownRoot === undefined || isHash(query.knownRoot));
           const { snapshot, proof, unchanged } = remote.snapshot(
@@ -120,7 +132,11 @@ function currentRelay(roster, remote) {
             query.knownRoot,
           );
           if (unchanged) {
-            send({ unchanged: true, proof: proof.toString("base64") });
+            send({
+              unchanged: true,
+              proof: proof.toString("base64"),
+              added: remote.enrollments(),
+            });
             return;
           }
           lease = snapshot.lease;

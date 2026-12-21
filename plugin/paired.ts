@@ -15,6 +15,7 @@ import { AdapterStore } from "./adapter-store";
 import { checkProviders, loadDevice, saveDevice } from "./boot";
 import type { Config } from "./channel";
 import { SnapshotSession } from "./snapshot-session";
+import { listDevices, type PairMode } from "./snapshot-devices";
 
 type Route = {
   keys: Config["keys"];
@@ -30,6 +31,13 @@ export async function installRecovered(
   if (!joined.recovered || checkDevice(c))
     throw Error("Use the recovery kit for a snapshot vault.");
   pairedEndpoint(c);
+  await checkNewVault(plugin);
+  saveDevice(plugin, joined);
+  return resumePaired(plugin);
+}
+
+export async function checkNewVault(plugin: Plugin) {
+  if (loadDevice(plugin)) throw Error("This vault is already connected.");
   const adapter = plugin.app.vault.adapter;
   const conflict = await checkProviders(
     plugin,
@@ -37,29 +45,47 @@ export async function installRecovered(
   );
   if (conflict) throw Error(conflict);
   if (await adapter.exists(plugin.manifest.dir! + "/writer"))
-    throw Error("This vault has a previous writer decision.");
-  saveDevice(plugin, joined);
-  return resumePaired(plugin);
+    throw Error(
+      "This vault is already configured. Open a new vault to connect another device.",
+    );
 }
 
 export class SnapshotSettings extends PluginSettingTab {
   constructor(
     private plugin: Plugin,
     private session: () => SnapshotSession | undefined,
-    private restore?: () => void,
+    private restore: () => void,
+    private pair: (mode: PairMode) => void,
+    private add: () => void,
   ) {
     super(plugin.app, plugin);
+    this.icon = "cloud-check";
   }
   display() {
     const el = this.containerEl;
     el.empty();
+    el.addClass("cobalt-sync-ui", "cobalt-sync-settings");
     const current = this.session();
     if (!current) {
+      new Setting(el)
+        .setName("Connect this device")
+        .setDesc(
+          "On a connected device, open Settings → Cobalt Sync → Add a device.",
+        )
+        .addButton((b) =>
+          b
+            .setCta()
+            .setButtonText("Scan QR code")
+            .onClick(() => this.pair("scan")),
+        )
+        .addButton((b) =>
+          b.setButtonText("Paste link").onClick(() => this.pair("paste")),
+        );
       new Setting(el)
         .setName("Restore this device")
         .setDesc("Use the latest recovery kit to download the current vault.")
         .addButton((b) =>
-          b.setButtonText("Use recovery kit").onClick(() => this.restore?.()),
+          b.setButtonText("Use recovery kit").onClick(() => this.restore()),
         );
       return;
     }
@@ -72,6 +98,7 @@ export class SnapshotSettings extends PluginSettingTab {
     status.addButton((b) =>
       b.setButtonText("Refresh").onClick(() => {
         update();
+        refreshDevices();
       }),
     );
     new Setting(el)
@@ -91,6 +118,29 @@ export class SnapshotSettings extends PluginSettingTab {
             });
           });
       });
+    let server = "",
+      canInvite = false;
+    try {
+      const config = JSON.parse(loadDevice(this.plugin) ?? "null") as Config;
+      server = new URL(config.server!).host;
+      canInvite = !!config.ownerRoot;
+    } catch {
+      /* Keep the sync error visible if the local identity is unavailable. */
+    }
+    const devices = new Setting(el).setName("Devices");
+    if (server) devices.setDesc(server);
+    if (canInvite)
+      devices.addButton((b) =>
+        b.setCta().setButtonText("Add a device").onClick(this.add),
+      );
+    else devices.setDesc("Use a connected owner device to add another device.");
+    const list = el.createDiv({ cls: "cobalt-sync-devices" });
+    const refreshDevices = () => {
+      list.empty();
+      const target = list.createDiv({ text: "Loading devices…" });
+      void listDevices(this.plugin, target);
+    };
+    refreshDevices();
   }
 }
 

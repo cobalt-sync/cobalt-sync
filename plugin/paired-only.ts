@@ -1,7 +1,18 @@
-import { Plugin } from "obsidian";
+import {
+  AddSnapshotDevice,
+  JoinSnapshotDevice,
+  type PairMode,
+} from "./snapshot-devices";
+import { productId } from "../shared/product.mjs";
+import { Plugin, Notice, type Modal } from "obsidian";
 import { loadDevice } from "./boot";
-import { RestoreModal } from "./connect";
-import { installRecovered, SnapshotSettings, resumePaired } from "./paired";
+import { RestoreModal, type Joined } from "./connect";
+import {
+  checkNewVault,
+  installRecovered,
+  SnapshotSettings,
+  resumePaired,
+} from "./paired";
 import type { SnapshotSession } from "./snapshot-session";
 
 export default class PairedPlugin extends Plugin {
@@ -18,13 +29,65 @@ export default class PairedPlugin extends Plugin {
       delete preferences.sharing;
       await this.saveData(preferences).catch(() => undefined);
     }
-    const restore = () =>
-      new RestoreModal(this.app, async (config) => {
-        this.session = await installRecovered(this, config);
-        tab.display();
-      }).open();
-    const tab = new SnapshotSettings(this, () => this.session, restore);
+    let modal: Modal | undefined;
+    let unloaded = false;
+    this.register(() => {
+      unloaded = true;
+      modal?.close();
+    });
+    const show = (next: Modal) => {
+      modal?.close();
+      modal = next;
+      next.open();
+    };
+    const finish = async (config: Joined) => {
+      if (unloaded || this.session)
+        throw Error("This vault cannot connect again.");
+      this.session = await installRecovered(this, config);
+      if (tab.containerEl.isConnected) tab.display();
+    };
+    const restore = () => show(new RestoreModal(this.app, finish));
+    const pair = (mode: PairMode) => {
+      if (this.session) {
+        new Notice(
+          "This vault is already connected. Open an empty vault on the new device.",
+        );
+        return;
+      }
+      show(
+        new JoinSnapshotDevice(this, mode, () => checkNewVault(this), finish),
+      );
+    };
+    const add = () =>
+      show(
+        new AddSnapshotDevice(this, () => {
+          if (tab.containerEl.isConnected) tab.display();
+        }),
+      );
+    const tab = new SnapshotSettings(
+      this,
+      () => this.session,
+      restore,
+      pair,
+      add,
+    );
+    this.registerObsidianProtocolHandler(productId, (params) => {
+      if (params.invite && params.pair && params.until) pair({ input: params });
+      else
+        new Notice(
+          "Create a new link in Cobalt Sync settings on a connected device.",
+        );
+    });
     this.addSettingTab(tab);
+    this.addCommand({
+      id: "add-device",
+      name: "Add a device",
+      checkCallback: (checking) => {
+        if (!this.session) return false;
+        if (!checking) add();
+        return true;
+      },
+    });
     if (
       loadDevice(this) ||
       (await this.app.vault.adapter.exists(this.manifest.dir! + "/writer"))

@@ -1,6 +1,6 @@
 import { recoveryPin } from "./paired-enrollment.mjs";
 import { productName } from "./product.mjs";
-import { randomBytes, generateKeyPair } from "./crypto.mjs";
+import { randomBytes, generateKeyPair, sha256Hex } from "./crypto.mjs";
 import {
   deviceInvite,
   scanner,
@@ -167,7 +167,7 @@ export async function join(
     sig: signature(me.privateKey, enrollment(p.id, member)),
     member,
   });
-  return config({
+  const device = config({
     space: grant.space,
     secret: grant.secret,
     ownerRoot: grant.ownerRoot,
@@ -177,6 +177,17 @@ export async function join(
     epoch: grant.epoch,
     history: joined.history,
   });
+  if (joined.paired) {
+    const pin = recoveryPin(device, joined.paired);
+    if (
+      !p.pair ||
+      !pin.keys[grant.by] ||
+      sha256Hex(pin.keys[grant.by]) !== p.pair
+    )
+      throw Error("This invitation does not match the vault owner.");
+    return { ...device, recovered: pin };
+  }
+  return device;
 }
 
 /** @param {string} server @param {Function} http

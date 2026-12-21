@@ -1,13 +1,15 @@
 export function pairedRecovery(vault, handler) {
   let start = 0,
-    attempts = 0;
+    attempts = 0,
+    scans = 0;
   return async function recovery(req, res) {
     res.setHeader("Content-Type", "application/json");
     const respond = (code, value) =>
       res.writeHead(code).end(JSON.stringify(value));
+    const pairing = ["/v1/devices/scan", "/v1/devices/join"].includes(req.url);
     if (
       req.method !== "POST" ||
-      !["/v1/vault", "/v1/recover"].includes(req.url)
+      (!pairing && !["/v1/vault", "/v1/recover"].includes(req.url))
     )
       return respond(404, {});
 
@@ -23,9 +25,9 @@ export function pairedRecovery(vault, handler) {
       return respond(403, {});
     if (Date.now() - start >= 60000) {
       start = Date.now();
-      attempts = 0;
+      attempts = scans = 0;
     }
-    if (++attempts > 24)
+    if (pairing ? ++scans > 180 : ++attempts > 24)
       return respond(429, { error: "Wait a minute before trying again." });
     try {
       let n = 0;
@@ -41,6 +43,7 @@ export function pairedRecovery(vault, handler) {
         data.passkey
       )
         return respond(400, { error: "Use the current recovery kit." });
+      if (pairing) return respond(200, handler.receivePair(req.url, data));
       if (req.url === "/v1/vault")
         return respond(200, {
           space: vault.plan.space,
@@ -50,7 +53,9 @@ export function pairedRecovery(vault, handler) {
       return respond(200, handler.enroll(data.auth, data.member));
     } catch {
       return respond(403, {
-        error: "Could not enroll this device. Check your latest recovery kit.",
+        error: pairing
+          ? "Pairing ended. Create a new code on the other device."
+          : "Could not enroll this device. Check your latest recovery kit.",
       });
     }
   };
