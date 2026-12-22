@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkDevice, socketAllowed } from "../shared/device.mjs";
-import { toneOf, ago, Settle } from "../shared/status.mjs";
+import { toneOf, toneOfLabel, ago, Settle } from "../shared/status.mjs";
 import { clients } from "../scripts/fixtures.mjs";
 
 const device = () => ({
@@ -104,4 +104,25 @@ test("relative times read naturally", () => {
   assert.equal(ago(0 + 1, 30_001), "30 seconds ago");
   assert.equal(ago(1, 60_001 + 20_000), "a minute ago");
   assert.equal(ago(1, 5 * 60_000 + 1), "5 minutes ago");
+});
+
+test("the phone indicator names every state of a snapshot session", () => {
+  const shown = (label, failing) => {
+    const tone = toneOfLabel(label, failing);
+    assert.equal(tone.detail, label);
+    return tone.kind + " " + tone.short;
+  };
+  assert.equal(shown("Up to date"), "ok Synced");
+  assert.equal(shown("Review files"), "issue Review");
+  for (const label of ["Starting", "Syncing", "Checking local files"])
+    assert.equal(shown(label), "busy Syncing");
+  assert.equal(shown("Sync paused on this device"), "paused Paused");
+  for (const label of [
+    "Sync paused · could not verify snapshot",
+    "Sync held · Turn off Obsidian Sync",
+  ])
+    assert.equal(shown(label), "issue Sync paused");
+  // Retrying a lost connection must not look like progress.
+  assert.equal(shown("Sync paused", true), "off Not syncing");
+  assert.equal(shown("Syncing", true), "off Not syncing");
 });

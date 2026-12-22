@@ -85,6 +85,7 @@ async function boot({ source, raw, mode }) {
       containerEl = document.createElement("div");
     },
     Modal: class {},
+    Platform: {},
     FileSystemAdapter: class {},
   };
   const out = { exports: {} };

@@ -1,3 +1,7 @@
+**Phones reconnect at once.** After Obsidian had been in the background, a phone could keep a dead connection. Changes from other devices then never appeared, and its own edits took half a minute to leave. Cobalt now reconnects as soon as you come back, and after a computer wakes from sleep.
+
+**The sync indicator is back on phones,** at the top right of a note. Tap it to see the status.
+
 **Frees up space.** Versions before beta 15 left their old edit history in the plugin folder. Once a device is fully up to date, that folder is deleted. Your notes aren’t touched. It stays if it still holds an edit that was never sent.
 
 **Edited on two devices?** Edits to different parts of a note now combine by themselves. If both devices changed the same words, the version that synced first keeps the name and the other is saved beside it as **Note (conflict 1a2b3c4d)**. Combining needs the matching server. With an older server you get the extra note as before.
@@ -10,4 +14,4 @@ An edited note also survives a deletion made on another device. Files deleted ou
 
 **Server operators** can update separately, before or after the plugin. Combining edits and the smaller downloads need the server from beta 21 or later. No data is converted. Keep the existing data mount and a separate verified backup. Leave first setup disabled on existing servers.
 
-[Snapshot setup and recovery](https://github.com/cobalt-sync/cobalt-sync/blob/0.1.1-beta.22/docs/SNAPSHOT-ACCESS.md)
+[Snapshot setup and recovery](https://github.com/cobalt-sync/cobalt-sync/blob/0.1.1-beta.23/docs/SNAPSHOT-ACCESS.md)

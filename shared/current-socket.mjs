@@ -60,21 +60,31 @@ export function pairedEndpoint(c) {
   return c.relay;
 }
 
-export function connectPaired(c, changed, disconnected) {
+/** @param {AbortSignal} [signal] Gives up on a connection still being opened. */
+export function connectPaired(c, changed, disconnected, signal) {
   check(validId(c.activation?.token));
   const socket = new WebSocket(pairedEndpoint(c) + "/current");
-  return authenticateCurrent(socket, c, changed, disconnected, true);
+  return authenticateCurrent(socket, c, changed, disconnected, true, signal);
 }
 
-export async function connectCurrent(c, changed, disconnected) {
+/** @param {AbortSignal} [signal] */
+export async function connectCurrent(c, changed, disconnected, signal) {
   // This lab adapter deliberately has no path to a configured live server.
   check(Number.isInteger(c.port) && c.port >= 1 && c.port <= 65535);
   const socket = new WebSocket("ws://127.0.0.1:" + c.port + "/current");
-  return authenticateCurrent(socket, c, changed, disconnected);
+  return authenticateCurrent(socket, c, changed, disconnected, false, signal);
 }
 
 // The isolated device harness can also supply its own local Wi-Fi socket.
-export async function requestChannel(socket, c, role, changed, disconnected) {
+/** @param {AbortSignal} [signal] */
+export async function requestChannel(
+  socket,
+  c,
+  role,
+  changed,
+  disconnected,
+  signal,
+) {
   socket.binaryType = "arraybuffer";
   let pending,
     history = false,
@@ -92,6 +102,8 @@ export async function requestChannel(socket, c, role, changed, disconnected) {
     if (ready) disconnected();
   }
   socket.onclose = socket.onerror = close;
+  const cancel = () => ready || close();
+  signal?.addEventListener("abort", cancel, { once: true });
   /** @param {{data:string | ArrayBuffer}} message */
   socket.onmessage = ({ data }) => {
     try {
@@ -127,6 +139,7 @@ export async function requestChannel(socket, c, role, changed, disconnected) {
     check(validId(nonce));
     const result = await request(stamp(c, role, [nonce]));
     check(result.ready === true);
+    check(!ended);
     history = result.history === true;
     ready = true;
   } catch (error) {
@@ -142,6 +155,7 @@ export async function authenticateCurrent(
   changed,
   disconnected,
   paired = false,
+  signal,
 ) {
   const { close, request, history } = await requestChannel(
     socket,
@@ -149,6 +163,7 @@ export async function authenticateCurrent(
     paired ? "paired-connect" : "connect",
     changed,
     disconnected,
+    signal,
   );
   return {
     close,

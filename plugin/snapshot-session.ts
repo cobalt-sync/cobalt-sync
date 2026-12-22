@@ -1,4 +1,4 @@
-import { MarkdownView, Notice, type Plugin, TFile } from "obsidian";
+import { MarkdownView, Notice, Platform, type Plugin, TFile } from "obsidian";
 import { watchDeletions } from "./deletions";
 import { currentReplica } from "../shared/current-replica.mjs";
 import { idleBudget } from "../shared/current-sweep.mjs";
@@ -7,6 +7,8 @@ import { supported, digest } from "../shared/files.mjs";
 import { idleChecks } from "./current-idle";
 import { ObsidianDisk, type Store } from "./io";
 import type { Config } from "./channel";
+import { SyncChip } from "./status";
+import { toneOfLabel } from "../shared/status.mjs";
 
 type Link = Awaited<ReturnType<typeof connectCurrent>>;
 // Both entry points use this scheduler. Credentials and the transport come
@@ -18,18 +20,31 @@ export class SnapshotSession {
     private paired: boolean,
   ) {
     this.status = host.addStatusBarItem();
+    const show = () => {
+      const status =
+        this.remaining === undefined
+          ? this.label
+          : this.label + " · " + this.remaining.toLocaleString() + " left";
+      new Notice([status, ...this.review.slice(0, 8)].join("\n"));
+    };
+    // Obsidian hides the status bar on phones.
+    if (Platform.isMobile) {
+      this.chip = new SyncChip(show);
+      const move = () => this.drawChip();
+      host.registerEvent(this.app.workspace.on("active-leaf-change", move));
+      host.registerEvent(this.app.workspace.on("layout-change", move));
+    }
     this.set("Starting");
-    host.register(() => this.stop());
+    host.register(() => {
+      this.stop();
+      window.clearTimeout(this.chipTimer);
+      this.chip?.remove();
+      this.chip = undefined;
+    });
     host.addCommand({
       id: "snapshot-status",
       name: "Show sync status",
-      callback: () => {
-        const status =
-          this.remaining === undefined
-            ? this.label
-            : this.label + " · " + this.remaining.toLocaleString() + " left";
-        new Notice([status, ...this.review.slice(0, 8)].join("\n"));
-      },
+      callback: show,
     });
   }
   private get app() {
@@ -46,6 +61,11 @@ export class SnapshotSession {
   // Runs once, after every file matched the server with nothing to review.
   onSettled?: () => Promise<unknown>;
   private status!: HTMLElement;
+  private chip?: SyncChip;
+  private chipTimer?: number;
+  private failing = false;
+  private renewing = false;
+  private opening?: AbortController;
   private dirty = new Set<string>();
   private full = true;
   private starting = true;
@@ -74,6 +94,22 @@ export class SnapshotSession {
     this.status.setText(
       (this.paired ? "Cobalt · " : "Cobalt Lab · ") + text + progress,
     );
+    if (!this.chip) return;
+    // A save that syncs at once should not make the header flicker.
+    if (toneOfLabel(text, this.failing).kind === "busy")
+      this.chipTimer ??= window.setTimeout(() => this.drawChip(), 400);
+    else this.drawChip();
+  }
+  private drawChip() {
+    window.clearTimeout(this.chipTimer);
+    this.chipTimer = undefined;
+    const tone = toneOfLabel(this.label, this.failing);
+    const view = this.app.workspace.getMostRecentLeaf()?.view;
+    this.chip?.update(
+      view?.containerEl.querySelector<HTMLElement>(".view-actions") ?? null,
+      tone,
+      tone.kind,
+    );
   }
   private schedule(path?: string, ms = 200) {
     if (this.stopped) return;
@@ -82,6 +118,28 @@ export class SnapshotSession {
     if (this.busy) return;
     window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => void this.run(), ms);
+  }
+  private async open() {
+    let link: Link | undefined;
+    let lost = false;
+    this.opening = new AbortController();
+    link = await this.connect(
+      this.config,
+      () => {
+        this.remoteChanged = true;
+        this.schedule();
+      },
+      () => {
+        lost = true;
+        if (!link || this.link !== link) return;
+        this.link = undefined;
+        this.schedule(undefined, 1000);
+      },
+      this.opening.signal,
+    );
+    if (lost) throw Error("Snapshot connection closed");
+    this.link = link;
+    return link;
   }
   private async run() {
     if (this.busy || this.stopped || !this.replica) return;
@@ -100,22 +158,11 @@ export class SnapshotSession {
     try {
       this.set(this.checking ? "Checking local files" : "Syncing");
       if (!this.link) {
-        const link = await this.connect(
-          this.config,
-          () => {
-            this.remoteChanged = true;
-            this.schedule();
-          },
-          () => {
-            this.link = undefined;
-            this.schedule(undefined, 1000);
-          },
-        );
+        const link = await this.open();
         if (this.stopped) {
           link.close();
           return;
         }
-        this.link = link;
         if (audit) this.remoteChanged = true;
       }
       const active = this.app.workspace.getActiveFile()?.path;
@@ -141,6 +188,7 @@ export class SnapshotSession {
           : await this.replica.sync(paths);
       if (this.stopped) return;
       this.starting = false;
+      this.failing = false;
       this.checking = result.checking;
       this.remaining = result.remaining;
       idleSlice = audit && this.checking && !this.pending && !this.full;
@@ -166,6 +214,8 @@ export class SnapshotSession {
         if (audit && !full && !this.full) this.starting = true;
         else this.full = true;
         this.pending = retry = true;
+        // Replacing the connection on purpose is not a problem to report.
+        this.failing = !this.renewing;
         this.set("Sync paused");
         console.warn(
           "Cobalt Sync",
@@ -174,6 +224,8 @@ export class SnapshotSession {
       }
     } finally {
       this.busy = false;
+      if (this.renewing) retry = false;
+      this.renewing = false;
       this.announce();
       // Pause after the first sample and while editing. An idle vault can
       // drain the remaining queue without a one-second delay per slice.
@@ -318,7 +370,37 @@ export class SnapshotSession {
         60 * 60 * 1000,
       ),
     );
+    this.watchResume();
     this.schedule(undefined, 0);
+  }
+  // A phone in the background, or a computer asleep, can lose its connection
+  // without being told. It would then miss every change from other devices.
+  private watchResume() {
+    let last = Date.now();
+    const reconnect = () => {
+      last = Date.now();
+      if (this.stopped) return;
+      this.renewing = this.busy;
+      // An attempt made before the app was suspended may never finish.
+      this.opening?.abort();
+      this.link?.close();
+      this.schedule(undefined, 0);
+    };
+    this.host.registerDomEvent(window, "online", reconnect);
+    let hidden = 0;
+    if (Platform.isMobile)
+      this.host.registerDomEvent(activeDocument, "visibilitychange", () => {
+        if (activeDocument.hidden) hidden = Date.now();
+        else if (hidden && Date.now() - hidden > 3000) reconnect();
+      });
+    // Hidden windows may run timers only once a minute. A longer gap is sleep.
+    this.host.registerInterval(
+      window.setInterval(() => {
+        const gap = Date.now() - last;
+        last = Date.now();
+        if (gap > 100_000) reconnect();
+      }, 20_000),
+    );
   }
   stop() {
     if (this.stopped) return;
