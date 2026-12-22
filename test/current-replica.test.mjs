@@ -1993,3 +1993,31 @@ test("names differing only by case never stop sync on a disk that keeps the old 
     assert(![...saved.values()].some((f) => f.path.includes("conflict")));
   }
 });
+test("a rename recorded after its new name was uploaded finishes by itself", async (t) => {
+  for (const later of ["", "typed since"]) {
+    const l = lab(t, 2);
+    trashing(l);
+    const r = await l.create({ actions: true });
+    await r.sync();
+    const row = await r.capture(name(0));
+    const text = l.files.get(name(0));
+    l.files.set("test.md", text);
+    l.files.delete(name(0));
+    // The new name goes out first, as if it were another note.
+    await r.sync(new Set(["test.md"]));
+    const slot = l.view.files.slotFor("test.md");
+    assert(slot && slot !== l.slots[0]);
+    await r.record(row, "test.md");
+    if (later) l.files.set("test.md", Buffer.from(later));
+    // A device that was already stuck also recovers after an update.
+    const next = await l.create({ actions: true });
+    for (let i = 0; i < 3; i++) await next.sync();
+    const result = await next.sync();
+    assert.deepEqual([result.review, result.published], [[], 0]);
+    assert(!l.view.files.has(l.slots[0]));
+    const expected = later || text.toString();
+    assert.equal(l.files.get("test.md").toString(), expected);
+    assert.equal(l.view.files.get(slot).text, expected);
+    assert.deepEqual([l.files.size, l.view.files.size], [2, 2]);
+  }
+});

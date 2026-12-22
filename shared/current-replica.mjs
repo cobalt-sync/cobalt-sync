@@ -531,6 +531,19 @@ export async function currentReplica(
       else {
         const owner = view.files.slotFor(item.to);
         const leaving = changes.some((change) => change.slot === owner);
+        // The new name was uploaded before this rename was recorded. That
+        // file holds the text now, so only the old name is left to remove.
+        if (
+          content &&
+          owner &&
+          owner !== slot &&
+          !leaving &&
+          !intents.has(owner) &&
+          fold(prior.get(owner)?.path ?? "") === fold(item.to)
+        ) {
+          changes.push({ slot, value: null });
+          continue;
+        }
         if (
           !content ||
           size > maxBytes ||
@@ -642,7 +655,7 @@ export async function currentReplica(
           digest,
           mtime: disk.quickStat?.(path)?.mtime,
         });
-        live?.renamed(old.path, path);
+        live?.renamed(source, path);
         if (hash(content) !== digest) queue(slot, path, content);
         return;
       }
