@@ -222,6 +222,7 @@ new Function(
   out,
   out.exports,
   (n) => {
+    if (n.startsWith("@codemirror/")) return { Annotation: { define() {} } };
     assert.equal(n, "obsidian");
     return obsidian;
   },

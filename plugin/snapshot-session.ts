@@ -8,9 +8,13 @@ import { idleChecks } from "./current-idle";
 import { ObsidianDisk, type Store } from "./io";
 import type { Config } from "./channel";
 import { SyncChip } from "./status";
+import { LiveEditor } from "./live-editor";
 import { toneOfLabel } from "../shared/status.mjs";
 
 type Link = Awaited<ReturnType<typeof connectCurrent>>;
+// Someone is typing. The next attempt sees the saved text.
+const unsaved = "Open note has unsaved changes";
+
 // Both entry points use this scheduler. Credentials and the transport come
 // from the caller. The session cannot fall back to a different protocol.
 export class SnapshotSession {
@@ -83,6 +87,7 @@ export class SnapshotSession {
   private lastInput = 0;
   private timer?: number;
   private link?: Link;
+  private live?: LiveEditor;
   private replica?: Awaited<ReturnType<typeof currentReplica>>;
   private config!: Config;
   set(text: string) {
@@ -136,9 +141,12 @@ export class SnapshotSession {
         this.schedule(undefined, 1000);
       },
       this.opening.signal,
+      (from, box) => this.live?.receive(from, box),
     );
     if (lost) throw Error("Snapshot connection closed");
     this.link = link;
+    const { type } = link;
+    this.live?.connect(type);
     return link;
   }
   private async run() {
@@ -179,6 +187,7 @@ export class SnapshotSession {
         this.pending = this.full;
         return changed;
       };
+      await this.live?.flush();
       const result = this.starting
         ? await this.replica.start(paths)
         : audit
@@ -215,7 +224,9 @@ export class SnapshotSession {
         else this.full = true;
         this.pending = retry = true;
         // Replacing the connection on purpose is not a problem to report.
-        this.failing = !this.renewing;
+        this.failing =
+          !this.renewing &&
+          !(error instanceof Error && error.message === unsaved);
         this.set("Sync paused");
         console.warn(
           "Cobalt Sync",
@@ -279,7 +290,7 @@ export class SnapshotSession {
           view.getMode() === "source" &&
           digest(Buffer.from(view.editor.getValue())) !== expected
         )
-          throw Error("Open note has unsaved changes");
+          throw Error(unsaved);
       }
     };
     const yieldWork = idleChecks(() => {
@@ -296,8 +307,32 @@ export class SnapshotSession {
       yieldWork,
       sweepBudget: idleBudget,
       mode: this.paired ? "paired" : "author",
+      live: {
+        relate: (path: string, local: string, incoming: string) =>
+          this.live?.notes.relate(path, local, incoming),
+        renamed: (from: string, to: string) =>
+          this.live?.notes.renamed(from, to),
+        borrowed: (path: string, name: string) =>
+          !!this.live?.notes.borrowed(path, name),
+        hold: (path: string, name: string) =>
+          !!this.live?.notes.hold(path, name),
+        publishing: (path: string, name: string) =>
+          this.live?.notes.publishing(path, name),
+        synced: (path: string, name: string, slot: string) =>
+          this.live?.notes.synced(path, name, slot),
+        wrote: (path: string, name: string) =>
+          this.live?.notes.wrote(path, name),
+      },
     });
     if (this.stopped) return;
+    const { replica: files } = this;
+    this.live = new LiveEditor(
+      this.host,
+      c,
+      store,
+      (path) => files.installed(path),
+      (path) => this.schedule(path, 0),
+    );
     const onChange = (file: unknown) => {
       if (file instanceof TFile && supported(file.path))
         this.schedule(file.path);
@@ -309,7 +344,11 @@ export class SnapshotSession {
     );
     this.host.registerEvent(this.app.workspace.on("file-open", onChange));
     this.host.registerEvent(vault.on("create", onChange));
-    this.host.registerEvent(vault.on("modify", onChange));
+    this.host.registerEvent(
+      vault.on("modify", (file) => {
+        if (!this.live?.later(file.path)) onChange(file);
+      }),
+    );
     this.host.registerEvent(vault.on("delete", onChange));
     const replica = this.replica;
     const capture = (path: string) =>
@@ -390,8 +429,10 @@ export class SnapshotSession {
     let hidden = 0;
     if (Platform.isMobile)
       this.host.registerDomEvent(activeDocument, "visibilitychange", () => {
-        if (activeDocument.hidden) hidden = Date.now();
-        else if (hidden && Date.now() - hidden > 3000) reconnect();
+        if (activeDocument.hidden) {
+          hidden = Date.now();
+          this.live?.hidden();
+        } else if (hidden && Date.now() - hidden > 3000) reconnect();
       });
     // Hidden windows may run timers only once a minute. A longer gap is sleep.
     this.host.registerInterval(
@@ -406,6 +447,7 @@ export class SnapshotSession {
     if (this.stopped) return;
     this.lifetime.abort();
     window.clearTimeout(this.timer);
+    this.opening?.abort();
     this.link?.close();
   }
 }

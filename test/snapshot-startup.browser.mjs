@@ -91,6 +91,8 @@ async function boot({ source, raw, mode }) {
   const out = { exports: {} };
   new Function("require", "module", "exports", source)(
     (n) => {
+      // Obsidian hands plugins its own copy of the editor library.
+      if (n.startsWith("@codemirror/")) return { Annotation: { define() {} } };
       if (n !== "obsidian") throw Error(n);
       return api;
     },

@@ -66,6 +66,14 @@ async function grouped(rows, work, afterGroup) {
   }
 }
 
+/**
+ * Knowledge of text typed live, by path and content digest.
+ * @typedef {{ relate(path: string, local: string, incoming: string): "local" | "incoming" | "wait" | undefined,
+ *   renamed(from: string, to: string): void,
+ *   borrowed(path: string, digest: string): boolean,
+ *   hold(path: string, digest: string): boolean, publishing(path: string, digest: string): void,
+ *   synced(path: string, digest: string, slot: string): void, wrote(path: string, digest: string): void }} Live
+ */
 /** @typedef {{sequence:number,files:number,writes:number,published:number,review:string[],more:boolean,checking:boolean,remaining?:number}} SyncResult */
 export async function currentReplica(
   c,
@@ -75,6 +83,7 @@ export async function currentReplica(
     remote,
     guard = (_name, _expected) => {},
     onConflict = (_path, _copy) => {},
+    live = /** @type {Live | undefined} */ (undefined),
     mode = "author",
     actions = mode === "paired",
     sweepBudget = {},
@@ -249,6 +258,8 @@ export async function currentReplica(
       rows: [...rows],
       pending: undefined,
     });
+    for (const [slot, file] of entries)
+      if (file) live?.synced(file.path, file.digest, slot);
     return true;
   }
 
@@ -317,6 +328,7 @@ export async function currentReplica(
       const expected = hashOrMissing(from);
       if (expected === hash(to)) return;
       guard(path, expected);
+      live?.wrote(path, hash(to));
       await disk.replace(path, expected, to, () => guard(path, expected));
       writes++;
     }
@@ -337,6 +349,9 @@ export async function currentReplica(
         more = true;
         return;
       }
+      const name = live && hash(content);
+      if (live?.hold(path, name)) return;
+      live?.publishing(path, name);
       changes.push({ slot, value: localValue(path, content) });
       bytes += content.length;
     }
@@ -388,6 +403,14 @@ export async function currentReplica(
       if (old && left?.edited === edited) old = left.row;
       if (!old || hash(incoming) === old.digest) return old && local;
       if (edited === old.digest) return incoming;
+      // Text typed live on another device is already part of this note.
+      const digest = hash(incoming);
+      const typed =
+        live?.relate(path, edited, digest) ??
+        live?.relate(old.path, edited, digest);
+      if (typed === "local") return local;
+      if (typed === "incoming") return incoming;
+      check(!typed, "Open note has unsaved changes");
       if (
         !remote.base ||
         !mergeable(path) ||
@@ -484,6 +507,7 @@ export async function currentReplica(
         handled.add(slot);
         seen.add(fold(old.path));
         claimed.add(fold(item.to));
+        live?.publishing(item.to, hash(content));
         changes.push({ slot, value: localValue(item.to, content) });
         bytes += content.length;
         continue;
@@ -518,6 +542,7 @@ export async function currentReplica(
           continue;
         }
         claimed.add(fold(item.to));
+        live?.publishing(item.to, hash(content));
         changes.push({ slot, value: localValue(item.to, content) });
         bytes += size;
       }
@@ -617,6 +642,7 @@ export async function currentReplica(
           digest,
           mtime: disk.quickStat?.(path)?.mtime,
         });
+        live?.renamed(old.path, path);
         if (hash(content) !== digest) queue(slot, path, content);
         return;
       }
@@ -678,6 +704,7 @@ export async function currentReplica(
         mtime: disk.quickStat?.(path)?.mtime,
         digest,
       });
+      live?.synced(path, digest, slot);
       if (merged && hash(merged) !== digest) queue(slot, path, merged);
     }
     try {
@@ -740,7 +767,10 @@ export async function currentReplica(
                   continue;
                 }
                 more = true;
-              } else if (local !== old.digest || copies.has(old.path)) {
+              } else if (
+                (local !== old.digest && !live?.borrowed(old.path, local)) ||
+                copies.has(old.path)
+              ) {
                 // An edit outlives a deletion made elsewhere. Publish it as
                 // a new file under the same name.
                 installed.delete(slot);
@@ -1066,6 +1096,14 @@ export async function currentReplica(
       return { slot: row[0], path, version: row[1].version };
     },
     record: (row, to) => events?.record(row, to),
+    /** @param {string} path @returns {Promise<{digest: string, slot: string} | undefined>} */
+    installed: async (path) => {
+      const row = state.rows
+        ? state.rows.find(([, r]) => r.path === path)
+        : (await storage.lookup([path])).get(fold(path));
+      if (row?.[1].path !== path) return;
+      return { slot: row[0], digest: row[1].digest };
+    },
     sync: (dirty) => run(dirty),
     start: (priority = new Set()) => run(priority, true),
     /** @param {() => Set<string> | undefined} [takePriority] */

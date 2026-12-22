@@ -14,6 +14,8 @@ import { decodePairedWrite } from "../shared/current-socket.mjs";
 import { packPage } from "../shared/current-pack.mjs";
 import { vaultRoster } from "../shared/activation-identity.mjs";
 
+const maxLive = 1024 * 1024;
+
 export async function pairedHandler(vault) {
   const db = vault.openActive();
   try {
@@ -145,7 +147,7 @@ function currentRelay(roster, remote) {
           socket.cobaltDevice = device = auth.device;
           clearTimeout(timer);
           online.add(socket);
-          send({ ready: true, history: true });
+          send({ ready: true, history: true, live: true });
           return;
         }
         check(remote.access.allowed(device));
@@ -158,9 +160,26 @@ function currentRelay(roster, remote) {
           if (sequence) notify(socket);
           return;
         }
+        // Keystrokes pass through sealed and are never stored.
+        if (bytes.length > 10 && bytes.toString("utf8", 0, 9) === '{"live":"') {
+          check(socket.cobaltLive && bytes.length <= maxLive);
+          const { live } = JSON.parse(bytes.toString());
+          const packet = JSON.stringify({ live, from: device });
+          for (const peer of online)
+            if (
+              peer !== socket &&
+              peer.cobaltLive &&
+              peer.readyState === 1 &&
+              peer.bufferedAmount < 4 * maxLive
+            )
+              peer.send(packet);
+          return;
+        }
         check(bytes.length <= 32768);
         const query = JSON.parse(bytes.toString());
-        if (query.devices) {
+        if (query.live === true) {
+          socket.cobaltLive = true;
+        } else if (query.devices) {
           check(!lease);
           controls ??= remote.devices.open(device);
           send(controls.request(query));

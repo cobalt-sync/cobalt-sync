@@ -60,23 +60,48 @@ export function pairedEndpoint(c) {
   return c.relay;
 }
 
-/** @param {AbortSignal} [signal] Gives up on a connection still being opened. */
-export function connectPaired(c, changed, disconnected, signal) {
+/**
+ * @param {AbortSignal} [signal] Gives up on a connection still being opened.
+ * @param {(from: string, box: string) => void} [live]
+ */
+export function connectPaired(c, changed, disconnected, signal, live) {
   check(validId(c.activation?.token));
   const socket = new WebSocket(pairedEndpoint(c) + "/current");
-  return authenticateCurrent(socket, c, changed, disconnected, true, signal);
+  return authenticateCurrent(
+    socket,
+    c,
+    changed,
+    disconnected,
+    true,
+    signal,
+    live,
+  );
 }
 
-/** @param {AbortSignal} [signal] */
-export async function connectCurrent(c, changed, disconnected, signal) {
+/**
+ * @param {AbortSignal} [signal]
+ * @param {(from: string, box: string) => void} [live]
+ */
+export async function connectCurrent(c, changed, disconnected, signal, live) {
   // This lab adapter deliberately has no path to a configured live server.
   check(Number.isInteger(c.port) && c.port >= 1 && c.port <= 65535);
   const socket = new WebSocket("ws://127.0.0.1:" + c.port + "/current");
-  return authenticateCurrent(socket, c, changed, disconnected, false, signal);
+  return authenticateCurrent(
+    socket,
+    c,
+    changed,
+    disconnected,
+    false,
+    signal,
+    live,
+  );
 }
 
 // The isolated device harness can also supply its own local Wi-Fi socket.
-/** @param {AbortSignal} [signal] */
+/**
+ * @param {AbortSignal} [signal]
+ * @param {(from: string, box: string) => void} [live]
+ */
 export async function requestChannel(
   socket,
   c,
@@ -84,10 +109,12 @@ export async function requestChannel(
   changed,
   disconnected,
   signal,
+  live,
 ) {
   socket.binaryType = "arraybuffer";
   let pending,
     history = false,
+    typing = false,
     ended = false,
     ready = false;
   function close() {
@@ -111,6 +138,14 @@ export async function requestChannel(
         typeof data === "string" ? JSON.parse(data) : Buffer.from(data);
       if (ready && reply?.changed === true) {
         changed();
+        return;
+      }
+      if (ready && live && typeof reply?.live === "string") {
+        try {
+          live(reply.from, reply.live);
+        } catch {
+          // A keystroke that cannot be read never interrupts file sync.
+        }
         return;
       }
       check(pending);
@@ -142,11 +177,21 @@ export async function requestChannel(
     check(!ended);
     history = result.history === true;
     ready = true;
+    // Older servers close the connection on messages they do not know.
+    typing = !!live && result.live === true;
+    if (typing) socket.send(JSON.stringify({ live: true }));
   } catch (error) {
     close();
     throw error;
   }
-  return { close, request, history };
+  /** @param {string} box */
+  function type(box) {
+    if (ended || !typing || socket.bufferedAmount > 4 * 1024 * 1024)
+      return false;
+    socket.send(JSON.stringify({ live: box }));
+    return true;
+  }
+  return { close, request, history, type };
 }
 
 export async function authenticateCurrent(
@@ -156,17 +201,20 @@ export async function authenticateCurrent(
   disconnected,
   paired = false,
   signal,
+  live,
 ) {
-  const { close, request, history } = await requestChannel(
+  const { close, request, history, type } = await requestChannel(
     socket,
     c,
     paired ? "paired-connect" : "connect",
     changed,
     disconnected,
     signal,
+    live,
   );
   return {
     close,
+    type,
     // With a sequence, a newer server sends only what changed since then.
     /** @param {string} challenge @param {string} [knownRoot] @param {number} [since] */
     async snapshot(challenge, knownRoot, since) {

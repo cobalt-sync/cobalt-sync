@@ -1,6 +1,6 @@
 {
   "name": "cobalt-sync",
-  "version": "0.1.1-beta.23",
+  "version": "0.1.1-beta.24",
   "type": "module",
   "private": true,
   "engines": {
