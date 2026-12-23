@@ -26,6 +26,28 @@ export const decode = (text) =>
   Uint8Array.fromBase64
     ? Buffer.from(Uint8Array.fromBase64(text).buffer)
     : Buffer.from(text, "base64");
+
+// The first byte says whether the rest is compressed. Phones too old for the
+// built-in compression keep plain bytes.
+const through = async (bytes, stream) =>
+  Buffer.from(
+    await new Response(
+      new Blob([bytes]).stream().pipeThrough(stream),
+    ).arrayBuffer(),
+  );
+async function zip(bytes) {
+  try {
+    const small = await through(bytes, new CompressionStream("deflate"));
+    return Buffer.concat([Buffer.from([1]), small]);
+  } catch {
+    return Buffer.concat([Buffer.from([0]), bytes]);
+  }
+}
+const unzip = (data) =>
+  data[0]
+    ? through(data.subarray(1), new DecompressionStream("deflate"))
+    : data.subarray(1);
+
 export function journal(c, store, subtle) {
   const context = [
     "cobalt/current/1/projection",
@@ -35,14 +57,14 @@ export function journal(c, store, subtle) {
   ];
   // Keep the original journal encoding and authentication data. Where
   // available, move whole-journal AES-GCM off the editor's main thread.
-  async function transform(action, salt, iv, bytes, ref, page) {
-    const aad = json(
-      !ref
-        ? context
-        : page === undefined
-          ? [...context, "base", ref.file, ref.token]
-          : [...context, "page", ref.file, ref.token, page],
-    );
+  const names = (ref, page) =>
+    !ref
+      ? context
+      : page === undefined
+        ? [...context, "base", ref.file, ref.token]
+        : [...context, "page", ref.file, ref.token, page];
+  async function transform(action, salt, iv, bytes, name) {
+    const aad = json(name);
     const key = hkdf(decode(c.secret), salt, aad, 32);
     try {
       if (!subtle)
@@ -61,40 +83,34 @@ export function journal(c, store, subtle) {
       key.fill(0);
     }
   }
-  async function read(ref, page) {
-    const key = record(ref, page);
-    const { salt, iv, box } = JSON.parse(
-      page !== undefined && store.fetch
-        ? await store.fetch(key)
-        : store.read(key),
-    );
-    const plain = await transform(
-      "decrypt",
-      decode(salt),
-      decode(iv),
-      decode(box),
-      ref,
-      page,
-    );
-    return JSON.parse(new TextDecoder().decode(plain));
+  async function open(name, text) {
+    const { salt, iv, box } = JSON.parse(text);
+    return transform("decrypt", decode(salt), decode(iv), decode(box), name);
   }
-  async function write(value, ref, page) {
+  async function seal(name, bytes) {
     const salt = randomBytes(24),
       iv = randomBytes(12);
-    const box = await transform(
-      "encrypt",
-      salt,
-      iv,
-      new TextEncoder().encode(JSON.stringify(value)),
-      ref,
-      page,
-    );
-    const key = record(ref, page);
-    const text = JSON.stringify({
+    const box = await transform("encrypt", salt, iv, bytes, name);
+    return JSON.stringify({
       salt: encode(salt),
       iv: encode(iv),
       box: encode(box),
     });
+  }
+  async function read(ref, page) {
+    const key = record(ref, page);
+    const plain = await open(
+      names(ref, page),
+      page !== undefined && store.fetch
+        ? await store.fetch(key)
+        : store.read(key),
+    );
+    return JSON.parse(new TextDecoder().decode(plain));
+  }
+  async function write(value, ref, page) {
+    const key = record(ref, page);
+    const plain = new TextEncoder().encode(JSON.stringify(value));
+    const text = await seal(names(ref, page), plain);
     if (page !== undefined && store.writeCold && !store.has(key))
       await store.writeCold(key, text);
     else {
@@ -190,7 +206,30 @@ export function journal(c, store, subtle) {
     lastRows = rows;
     return rows;
   }
+  // Each note as it was last synced, one sealed file per note. A later merge
+  // starts from it. Only the journal decides which of them still count.
+  const copyName = (version) => "notes/" + version.slice(0, 48) + ".json";
+  const copyFor = (version) => [...context, "note", version];
   return {
+    hasCopy: (version) => store.has(copyName(version)),
+    async keepCopy(version, bytes) {
+      const name = copyName(version);
+      if (store.has(name)) return;
+      const text = await seal(copyFor(version), await zip(bytes));
+      if (store.has(name)) return;
+      await (store.writeCold ?? store.write).call(store, name, text);
+    },
+    async readCopy(version) {
+      const name = copyName(version);
+      if (!store.has(name)) return;
+      const text = store.fetch ? await store.fetch(name) : store.read(name);
+      return unzip(await open(copyFor(version), text));
+    },
+    async pruneCopies(versions) {
+      const keep = new Set(Array.from(versions, copyName));
+      for (const name of store.list("notes"))
+        if (!keep.has("notes/" + name)) await store.remove("notes/" + name);
+    },
     materialize,
     lookup,
     get count() {

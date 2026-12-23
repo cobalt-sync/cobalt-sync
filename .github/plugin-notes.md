@@ -1,4 +1,6 @@
-**A renamed note no longer gets stuck in “Review files”.** If you created a note and renamed it straight away, both names could stay on that list, and the old one stayed behind on your other devices. The rename now finishes by itself, also where it was already stuck.
+**Sync storage no longer grows with every edit.** Each device now keeps one small compressed copy of every note as it last synced, and uses it to combine edits made on two devices. It works however long a device was offline. The copy is replaced on each sync, so it never builds up.
+
+With the server from this version, only your current files are stored there. Older devices keep working beside it, but save an extra note where they would have combined two edits. Update every device for the best results.
 
 **Live typing is back.** When the same note is open for editing on two devices, each character appears on the other as you type it. You can both type at once, even in the same line. Characters travel end-to-end encrypted and the server does not store them. Files still sync as before when typing pauses. Needs the server from beta 24. With an older server, edits arrive when the note is saved.
 
@@ -8,7 +10,7 @@
 
 **Frees up space.** Versions before beta 15 left their old edit history in the plugin folder. Once a device is fully up to date, that folder is deleted. Your notes aren’t touched. It stays if it still holds an edit that was never sent.
 
-**Edited on two devices?** Edits to different parts of a note now combine by themselves. If both devices changed the same words, the version that synced first keeps the name and the other is saved beside it as **Note (conflict 1a2b3c4d)**. Combining needs the matching server. With an older server you get the extra note as before.
+**Edited on two devices?** Edits to different parts of a note now combine by themselves. If both devices changed the same words, the version that synced first keeps the name and the other is saved beside it as **Note (conflict 1a2b3c4d)**.
 
 An edited note also survives a deletion made on another device. Files deleted outside Obsidian’s single-file prompt still wait for review.
 
@@ -16,6 +18,6 @@ An edited note also survives a deletion made on another device. Files deleted ou
 
 **Less to download.** Each sync now transfers only the list of files that changed, instead of the whole vault’s file list. Renaming a folder sends its notes together.
 
-**Server operators** can update separately, before or after the plugin. Combining edits and the smaller downloads need the server from beta 21 or later. No data is converted. Keep the existing data mount and a separate verified backup. Leave first setup disabled on existing servers.
+**Server operators** can update separately, before or after the plugin. Smaller downloads need the server from beta 21 or later. **The server from beta 26 permanently deletes replaced file versions when it first starts.** Before updating it, let every device finish syncing and make a verified backup. Going back to an older server afterwards makes its backup check fail, so restore that backup instead if you ever need to. Keep the existing data mount and a separate verified backup. Leave first setup disabled on existing servers.
 
-[Snapshot setup and recovery](https://github.com/cobalt-sync/cobalt-sync/blob/0.1.1-beta.25/docs/SNAPSHOT-ACCESS.md)
+[Snapshot setup and recovery](https://github.com/cobalt-sync/cobalt-sync/blob/0.1.1-beta.26/docs/SNAPSHOT-ACCESS.md)

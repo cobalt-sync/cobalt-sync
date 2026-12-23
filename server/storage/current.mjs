@@ -88,6 +88,39 @@ export function openCurrent(path, roster, token) {
     "SELECT packet AS bytes FROM publications WHERE digest=?",
   );
 
+  // The vault keeps current files only. A replaced version goes away at once,
+  // unless a download that started earlier still reads it. A deleted file
+  // leaves one empty row, so other devices can be told that it is gone.
+  const dead = db.prepare(
+    `SELECT digest,slot,created,removed FROM objects o
+      WHERE removed IS NOT NULL
+        AND (length(body)>0 OR slot IN (SELECT slot FROM current))
+        AND NOT EXISTS (SELECT 1 FROM holds WHERE expires>?
+          AND (seq IS NULL OR (seq>=o.created AND seq<o.removed)))
+      ORDER BY removed`,
+  );
+  const drop = db.prepare("DELETE FROM objects WHERE digest=?");
+  const empty = db.prepare("UPDATE objects SET body=x'' WHERE digest=?");
+  const later = db.prepare(
+    "SELECT 1 FROM objects WHERE slot=? AND created>? LIMIT 1",
+  );
+  const unused = db.prepare(
+    `DELETE FROM publications WHERE seq=?1
+      AND NOT EXISTS (SELECT 1 FROM objects WHERE created=?1)
+      AND NOT EXISTS (SELECT 1 FROM objects WHERE removed=?1)`,
+  );
+  function discard() {
+    const rows = dead.all(now());
+    for (const { digest, slot, created } of rows)
+      if (later.get(slot, created)) drop.run(digest);
+      else empty.run(digest);
+    for (const { created, removed } of rows) {
+      unused.run(created);
+      unused.run(removed);
+    }
+    return rows.length;
+  }
+
   function view() {
     const { sequence, names } = state.get();
     return {
@@ -177,6 +210,7 @@ export function openCurrent(path, roster, token) {
         check(updateSigned.run(nextHead.root, write.head).changes === 1);
       }
       receipt.run(device, counter, request, seq);
+      discard();
       return seq;
     });
   }
@@ -194,6 +228,8 @@ export function openCurrent(path, roster, token) {
     db.prepare("INSERT INTO holds VALUES (?,?,?)").run(token, seq, expiry);
     return token;
   }
+  // A slow download keeps its view for as long as it is still reading.
+  const extend = db.prepare("UPDATE holds SET expires=? WHERE token=?");
   function pairedSnapshot(knownRoot, ttl, since) {
     return transaction(() => {
       const head = signed.get();
@@ -258,15 +294,25 @@ export function openCurrent(path, roster, token) {
     },
     publish,
     pairedSnapshot,
+    renew: (token, ttl) => extend.run(now() + ttl, token),
     holdHistory: (ttl) => transaction(() => hold(null, ttl)),
     release: (token) =>
-      db.prepare("DELETE FROM holds WHERE token=?").run(token).changes === 1,
+      transaction(() => {
+        const { changes } = db
+          .prepare("DELETE FROM holds WHERE token=?")
+          .run(token);
+        if (changes) discard();
+        return changes === 1;
+      }),
+    // Once after an update from a version that kept everything. The file
+    // keeps its size, and later versions reuse the freed space.
+    tidy: () => transaction(() => discard()),
     read(kind, key) {
       check(kind === "body" || kind === "batch");
       const bytes = (kind === "body" ? body : packet).get(key)?.bytes;
-      return (
-        bytes && Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-      );
+      return bytes?.length
+        ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        : undefined;
     },
     history(slot, before = Number.MAX_SAFE_INTEGER, limit = 50) {
       check(

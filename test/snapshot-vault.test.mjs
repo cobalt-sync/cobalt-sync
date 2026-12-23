@@ -295,6 +295,10 @@ test("an edit sends only what changed, and two edits merge from the older versio
         read: (k) => records.get(k),
         write: async (k, v) => void records.set(k, v),
         remove: async (k) => void records.delete(k),
+        list: (dir) =>
+          [...records.keys()]
+            .filter((k) => k.startsWith(dir + "/"))
+            .map((k) => k.slice(dir.length + 1)),
       },
       disk: {
         scan: async () => [...files.keys()],

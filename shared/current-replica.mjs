@@ -116,6 +116,36 @@ export async function currentReplica(
   let receive = openDownload(c, mode, resume);
   let cache = new Map();
   let rotation;
+  // Remember a note as it was last synced, before the journal names it.
+  async function remember(path, version, bytes) {
+    if (mergeable(path) && bytes.length <= mergeLimit)
+      await storage.keepCopy(version, bytes);
+  }
+  // The text both edits started from. A missing or damaged copy, or one of
+  // another version, only means the two edits are kept side by side.
+  async function lastSynced(slot, row) {
+    const copy = await storage.readCopy(row.version).catch(() => undefined);
+    if (copy && hash(copy) === row.digest) return copy;
+    // Not copied yet after an update. An older server may still have it.
+    return (
+      remote.base && openSaved(c, slot, row, await remote.base(row.version))
+    );
+  }
+  // One copy per note the journal names. Everything else is left over from a
+  // replaced version, a deleted note or an interrupted pass.
+  let pruned;
+  async function prune() {
+    if (!state.rows || pruned === state.rows) return;
+    const { rows, merged, pending } = state;
+    await storage.pruneCopies(
+      [
+        ...rows.map(([, row]) => row),
+        ...Object.values(merged ?? {}).map(({ row }) => row),
+        ...(pending?.entries ?? []).flatMap(([, file]) => file ?? []),
+      ].map(({ version }) => version),
+    );
+    pruned = rows;
+  }
   async function commit(next) {
     const prior = state.pending;
     await storage.save(next);
@@ -412,15 +442,15 @@ export async function currentReplica(
       if (typed === "incoming") return incoming;
       check(!typed, "Open note has unsaved changes");
       if (
-        !remote.base ||
         !mergeable(path) ||
         Math.max(old.size ?? 0, local.length, incoming.length) > mergeLimit
       )
         return;
-      const saved = openSaved(c, slot, old, await remote.base(old.version));
+      const saved = await lastSynced(slot, old);
       const merged = saved && mergeText(path, saved, local, incoming);
       if (merged) {
         const { version, author } = view.files.get(slot);
+        await remember(path, version, incoming);
         const row = { version, author, digest: hash(incoming) };
         const record = { edited: hash(merged), row };
         await commit({ ...state, merged: { ...state.merged, [slot]: record } });
@@ -645,6 +675,7 @@ export async function currentReplica(
             writes++;
           }
         }
+        await remember(path, file.version, incoming);
         installed.set(slot, {
           path,
           version: file.version,
@@ -707,6 +738,7 @@ export async function currentReplica(
           return;
         }
       }
+      await remember(path, file.version, incoming);
       installed.set(slot, {
         path,
         version: file.version,
@@ -843,6 +875,10 @@ export async function currentReplica(
       const write = prepareBatch(c, state.counter + 1, view, changes);
       const { packet } = write;
       const result = successor(c, view, packet);
+      const versions = write.bodies.map(hash);
+      const sent = changes.filter(({ value }) => value);
+      for (const [i, { value }] of sent.entries())
+        await remember(value.path, versions[i], data(value));
       let bodyIndex = 0;
       next.pending = {
         packet: encode(packet),
@@ -860,7 +896,7 @@ export async function currentReplica(
                 binary: !!value.bytes,
                 size: data(value).length,
                 digest: hash(data(value)),
-                version: hash(write.bodies[bodyIndex++]),
+                version: versions[bodyIndex++],
               },
         ]),
       };
@@ -937,6 +973,14 @@ export async function currentReplica(
     return work;
   }
 
+  // Notes synced before copies existed get theirs during the idle check.
+  async function learn({ path, version, digest, size }) {
+    if (!mergeable(path) || size > mergeLimit || storage.hasCopy(version))
+      return;
+    const bytes = await disk.read(path);
+    if (hashOrMissing(bytes) === digest) await remember(path, version, bytes);
+  }
+
   // Compare immutable starting rows. A live save or remote change may
   // interrupt after each drained group. Only reconcile can act on a mismatch.
   /** @returns {Promise<SyncResult>} */
@@ -970,8 +1014,10 @@ export async function currentReplica(
       const matches = disk.matches
         ? await disk.matches(row.path, row.digest)
         : hashOrMissing(await disk.read(row.path)) === row.digest;
-      if (matches) mark(bits, i);
-      else mismatches.push(i);
+      if (matches) {
+        mark(bits, i);
+        await learn(row);
+      } else mismatches.push(i);
     }
     async function compareGroup(offsets) {
       await grouped(offsets, compare, betweenGroups);
@@ -1081,6 +1127,7 @@ export async function currentReplica(
         rotation = undefined;
         if (state.sweep) await commit({ ...state, sweep: undefined });
       }
+      await prune();
       cold = false;
       auditDue = result.checking;
       return result;

@@ -19,6 +19,7 @@ const maxLive = 1024 * 1024;
 export async function pairedHandler(vault) {
   const db = vault.openActive();
   try {
+    db.tidy();
     const roster = vaultRoster(vault.plan);
     for (const m of db.enrollments()) roster.keys[m.device] = m.key;
     function enroll(member) {
@@ -63,8 +64,8 @@ export async function pairedHandler(vault) {
       access,
       enrollments: db.enrollments,
       snapshot: (knownRoot, since) =>
-        db.pairedSnapshot(knownRoot, 60000, since),
-      base: (version) => db.read("body", version),
+        db.pairedSnapshot(knownRoot, holdTime, since),
+      renew: (lease) => db.renew(lease, holdTime),
       read: (items) => packPage(db.read, items),
       release: db.release,
       publish: db.publish,
@@ -105,6 +106,9 @@ export async function pairedHandler(vault) {
     throw error;
   }
 }
+// How long a download may pause before the files it reads can go away.
+const holdTime = 60000;
+
 function currentRelay(roster, remote) {
   const server = new WebSocketServer({
     noServer: true,
@@ -147,7 +151,7 @@ function currentRelay(roster, remote) {
           socket.cobaltDevice = device = auth.device;
           clearTimeout(timer);
           online.add(socket);
-          send({ ready: true, history: true, live: true });
+          send({ ready: true, live: true });
           return;
         }
         check(remote.access.allowed(device));
@@ -183,11 +187,6 @@ function currentRelay(roster, remote) {
           check(!lease);
           controls ??= remote.devices.open(device);
           send(controls.request(query));
-        } else if (query.base) {
-          check(isHash(query.base));
-          const body = remote.base(query.base);
-          if (body) socket.send(body);
-          else send({ missing: true });
         } else if (validId(query.challenge)) {
           check(!lease);
           check(query.knownRoot === undefined || isHash(query.knownRoot));
@@ -220,6 +219,7 @@ function currentRelay(roster, remote) {
             lease &&
               query.items.every(([kind, key]) => allowed.has(kind + "/" + key)),
           );
+          remote.renew(lease);
           socket.send(remote.read(query.items));
         } else {
           check(lease && query.release === lease);

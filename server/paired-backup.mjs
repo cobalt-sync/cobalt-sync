@@ -46,101 +46,51 @@ export function inspectCopy(dir) {
         state.epoch === plan.epoch,
       "Unexpected paired archive",
     );
-    // In this fixed-roster build retention is off. Replay the signed
-    // metadata into an independent inventory and verify every stored body,
-    // including superseded versions needed to recover older work.
-    check(state.cutoff === null, "Expected the complete archive");
-    const files = new Map(),
-      receipts = new Map();
-    let sequence = 0,
-      names = 0,
-      objects = 0;
-    const read = db.prepare(
-      "SELECT slot,body,created,removed FROM objects WHERE digest=?",
+    // The signed head covers the complete inventory. Every current file must
+    // match it, its own publication and the exact bytes its author signed.
+    const { sequence, names } = state;
+    const read = db.prepare("SELECT * FROM objects WHERE digest=?");
+    const source = db.prepare(
+      "SELECT seq,packet FROM publications WHERE digest=?",
     );
-    const verifyRemoval = db.prepare(
-      "SELECT removed FROM objects WHERE digest=?",
-    );
-    for (const { seq, digest, packet } of db
-      .prepare("SELECT * FROM publications ORDER BY seq")
-      .iterate()) {
-      check(
-        ++sequence === seq && hash(packet) === digest,
-        "Damaged snapshot packet",
-      );
-      const p = publication(roster, packet);
-      check(
-        p.counter === (receipts.get(p.device)?.counter ?? 0) + 1 &&
-          (p.names === null || p.names === names),
-        "Damaged writer sequence",
-      );
-      receipts.set(p.device, { counter: p.counter, request: digest, seq });
-      if (p.names !== null) names++;
-      for (const [slot, previous, next] of p.ops) {
-        check(
-          (files.get(slot)?.digest ?? null) === previous,
-          "Invalid revision ancestry",
-        );
-        if (previous)
-          check(
-            verifyRemoval.get(previous)?.removed === seq,
-            "Incorrect revision boundary",
-          );
-        if (!next) {
-          files.delete(slot);
-          continue;
-        }
-        const obj = read.get(next);
-        check(
-          obj?.slot === slot && obj.created === seq && hash(obj.body) === next,
-          "Damaged snapshot object",
-        );
-        objects++;
-        files.set(slot, {
-          batch: digest,
-          digest: next,
-          author: p.device,
-          removed: obj.removed,
-        });
-      }
-    }
-    check(
-      state.sequence === sequence &&
-        state.names === names &&
-        objects === db.prepare("SELECT count(*) AS n FROM objects").get().n,
-      "Incomplete archive",
-    );
-    for (const r of db.prepare("SELECT * FROM receipts").iterate()) {
-      const v = receipts.get(r.device);
-      check(
-        v &&
-          r.counter === v.counter &&
-          r.request === v.request &&
-          r.seq === v.seq,
-        "Damaged writer receipt",
-      );
-      receipts.delete(r.device);
-    }
-    check(!receipts.size, "Missing writer receipt");
     const rows = [];
-    for (const { batch, slot, digest, author } of db
+    let batch, group;
+    for (const row of db
       .prepare("SELECT * FROM current ORDER BY batch,slot")
       .iterate()) {
-      const saved = files.get(slot);
+      if (row.batch !== batch) {
+        const saved = source.get((batch = row.batch));
+        check(saved && hash(saved.packet) === batch, "Damaged snapshot packet");
+        group = { seq: saved.seq, ...publication(roster, saved.packet) };
+      }
+      const obj = read.get(row.digest);
       check(
-        saved?.batch === batch &&
-          saved.author === author &&
-          saved.digest === digest &&
-          saved.removed === null,
+        obj?.slot === row.slot &&
+          obj.removed === null &&
+          hash(obj.body) === row.digest,
+        "Damaged snapshot object",
+      );
+      check(
+        obj.created === group.seq &&
+          group.device === row.author &&
+          group.ops.some(
+            ([slot, , next]) => slot === row.slot && next === row.digest,
+          ),
         "Wrong current revision",
       );
-      rows.push([batch, slot, digest, author]);
+      rows.push([batch, row.slot, row.digest, row.author]);
     }
+    const { objects } = db
+      .prepare("SELECT count(*) AS objects FROM objects WHERE removed IS NULL")
+      .get();
+    check(objects === rows.length, "Incomplete archive");
+    for (const r of db.prepare("SELECT * FROM receipts").iterate())
+      check(
+        roster.keys[r.device] && r.counter > 0 && r.seq <= sequence,
+        "Damaged writer receipt",
+      );
     const root = commitment({ sequence, names, rows });
-    check(
-      files.size === rows.length && root === signed.root,
-      "Incomplete inventory",
-    );
+    check(root === signed.root, "Incomplete inventory");
     verifyHead(
       { ...roster, activation: { token, initial } },
       signed.proof,
@@ -148,7 +98,7 @@ export function inspectCopy(dir) {
     );
     return {
       sequence,
-      files: files.size,
+      files: rows.length,
       objects,
       root,
     };
