@@ -21,6 +21,20 @@ docker run --rm --network none --read-only \
 ```
 
 4. Compare the result to the backup record and expected inventory. Start a separate isolated test with a writable copy, no published port and setup disabled. Confirm the container is healthy. Review device access, revoked devices and sign-in methods as of that backup.
-5. Stop the old writer before serving a restored copy. Preserve the offline original until device access and recent edits have been verified. Backups on the same disk do not protect against losing that disk.
+5. Stop the old writer before serving a restored copy. Put it in an empty data directory, without the old `vault.sqlite-wal` and `vault.sqlite-shm`. Preserve the offline original until device access and recent edits have been verified. Backups on the same disk do not protect against losing that disk.
+
+### What happens to newer notes
+
+Every device needs 0.1.1-beta.28 or later, and one finished sync with it, before you restore. Older versions can overwrite newer notes with the ones in the backup.
+
+- A device that synced after the backup notices the restore the next time it connects. Notes it changed, renamed or created since the backup go back to the server.
+- Open every device soon after a restore, and let all of them finish syncing before restoring again. Until the device that wrote a newer note reconnects, another device that has notes waiting for review can show the older text.
+- If a note was also changed on another device after the restore, both texts are kept. The later one continues as a conflict copy or a file of its own.
+- Notes that were waiting for review or still uploading during the restore can also leave an extra file.
+- Notes deleted since the backup come back.
+- A device added since the backup has to be added again. A device removed since the backup has access again until you remove it.
+- Backups made before 0.1.1-beta.28, and plain copies of the data directory, do not record what they held. Newer text is then kept as a conflict copy beside the older note.
+
+A restore repairs the server. It does not bring back the older text of a note, because the devices put their newer text back.
 
 Older releases used different storage and recovery procedures. The [historical recovery notes](https://github.com/cobalt-sync/cobalt-sync/blob/0.1.1-beta.11/RECOVERY.md) apply to the previous engine only.

@@ -253,6 +253,60 @@ export async function currentReplica(
     const { sequence, names } = snapshot;
     return { lease, ...inventory({ sequence, names, files }) };
   }
+  // Rows that a pass had to leave behind the view it saw, because they wait
+  // for review or for room in an upload.
+  const outdated = (rows, view) =>
+    rows
+      .filter(([slot, row]) => view.files.get(slot)?.version !== row.version)
+      .map(([slot]) => slot);
+  // The server was restored from a backup, so its files may be older than the
+  // ones here. Compare both with what the backup held. A file changed only on
+  // this device since then becomes a local edit of the backup's version. One
+  // changed only on the server keeps its row and updates as usual. Without a
+  // row the file on disk counts as new, so its text is never replaced.
+  async function rebase({ view, root, counter, restored = [] }) {
+    await materialize();
+    const held = new Map(restored);
+    // A journal from before beta 28 does not say which rows are behind.
+    const behind = new Set(
+      state.behind ??
+        (state.confirmedBy === pin ? [] : state.rows.map(([slot]) => slot)),
+    );
+    const intents = await events.list();
+    const rows = [];
+    for (const [slot, row] of state.rows) {
+      const theirs = view.files.get(slot);
+      const before = held.get(slot);
+      if (row.version === (theirs?.version ?? before) || row.version === before)
+        rows.push([slot, row]);
+      else if (theirs) {
+        const { path, version, batch, author } = theirs;
+        const digest = theirs.digest ?? hash(data(theirs));
+        // A row left behind may be older than the backup itself.
+        if (version === before && !behind.has(slot)) {
+          const at = intents.has(slot) ? intents.get(slot).to : row.path;
+          if (at !== path) await events.record({ slot, path, version }, at);
+          const size = theirs.size ?? data(theirs).length;
+          const binary = theirs.binary ?? !!theirs.bytes;
+          rows.push([
+            slot,
+            { path, version, batch, author, binary, size, digest },
+          ]);
+        } else if (digest === row.digest) rows.push([slot, row]);
+      }
+    }
+    await save({
+      ...state,
+      counter: counter ?? state.counter,
+      sequence: view.sequence,
+      names: view.names,
+      root,
+      rows,
+      behind: outdated(rows, view),
+      merged: undefined,
+      confirmedBy: undefined,
+    });
+  }
   async function fetchView(complete = false) {
     const challenge = id();
     const knownRoot =
@@ -277,32 +331,39 @@ export async function currentReplica(
       };
     }
     const partial = snapshot.since !== undefined;
+    // Older servers do not send how many uploads they have from this device.
+    const { counter, restored } = snapshot;
+    const lost = counter < state.counter;
     let valid = !partial;
     try {
       if (partial) {
-        check(knownRoot && !complete, "Unexpected changes");
+        check(knownRoot && !complete && !lost, "Unexpected changes");
         snapshot = await expand(snapshot);
       }
       const root = commitment(snapshot);
       if (partial) verifyHead(c, proof, root);
       valid = true;
-      check(
-        snapshot.sequence >= state.sequence && snapshot.names >= state.names,
-        "Snapshot rollback",
-      );
-      check(
-        !state.root ||
-          snapshot.sequence !== state.sequence ||
-          root === state.root,
-        "Conflicting snapshot",
-      );
+      // A signed inventory that does not continue the one installed here can
+      // only come from a server that went back to a backup.
+      const older =
+        snapshot.sequence < state.sequence || snapshot.names < state.names;
+      const other =
+        !!state.root &&
+        snapshot.sequence === state.sequence &&
+        root !== state.root;
+      const back = older || other || lost || complete;
+      if (back) {
+        check(events, older ? "Snapshot rollback" : "Conflicting snapshot");
+        verifyHead(c, proof, root);
+        receive = openDownload(c, mode, resume);
+      }
       const view = await receive(
         { inviter: c.inviter, challenge, proof, snapshot },
         (items) => remote.read(items),
         cache,
       );
       cache = new Map();
-      return { view, root };
+      return { view, root, back, counter, restored };
     } catch (error) {
       if (valid) throw error;
     } finally {
@@ -379,6 +440,10 @@ export async function currentReplica(
     const intents = await events?.list();
     if (intents?.size) dirty = undefined;
     const fetched = await fetchView();
+    if (fetched.back) {
+      await rebase(fetched);
+      return reconcile(undefined, checking);
+    }
     const { root, unchanged } = fetched;
     // A fresh signature authenticates the saved root. Check only the
     // requested rows on a clean restart. Any discrepancy needs the complete
@@ -945,6 +1010,7 @@ export async function currentReplica(
       names: view.names,
       root,
       rows: installed ? [...installed] : state.rows,
+      behind: installed ? outdated([...installed], view) : [],
       held: [...review],
       confirmedBy: !review.size && exact ? pin : undefined,
     };

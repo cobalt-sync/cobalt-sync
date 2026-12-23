@@ -101,6 +101,10 @@ export function openCurrent(path, roster, token) {
   );
   const drop = db.prepare("DELETE FROM objects WHERE digest=?");
   const empty = db.prepare("UPDATE objects SET body=x'' WHERE digest=?");
+  // Only a vault that was started from a backup has this.
+  const backup =
+    db.prepare("SELECT 1 FROM sqlite_master WHERE name='restored'").get() &&
+    db.prepare("SELECT slot,digest FROM restored");
   const later = db.prepare(
     "SELECT 1 FROM objects WHERE slot=? AND created>? LIMIT 1",
   );
@@ -230,7 +234,7 @@ export function openCurrent(path, roster, token) {
   }
   // A slow download keeps its view for as long as it is still reading.
   const extend = db.prepare("UPDATE holds SET expires=? WHERE token=?");
-  function pairedSnapshot(knownRoot, ttl, since) {
+  function pairedSnapshot(knownRoot, ttl, since, device) {
     return transaction(() => {
       const head = signed.get();
       check(head?.token === token, "Missing signed inventory");
@@ -242,7 +246,11 @@ export function openCurrent(path, roster, token) {
       else {
         snapshot = view();
         check(commitment(snapshot) === head.root, "Damaged signed inventory");
+        if (backup)
+          snapshot.restored = backup.all().map((r) => [r.slot, r.digest]);
       }
+      // A device that has published more than this knows about a restore.
+      snapshot.counter = prior.get(device)?.counter ?? 0;
       snapshot.lease = hold(snapshot.sequence, ttl);
       return { snapshot, proof };
     });

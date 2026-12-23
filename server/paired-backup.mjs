@@ -116,6 +116,16 @@ export function backupPaired(dir, destination) {
   } finally {
     source.close();
   }
+  // A server started from this copy can tell returning devices what it held,
+  // so they can put back everything newer.
+  const copy = new DatabaseSync(join(destination, "vault.sqlite"));
+  try {
+    copy.exec(
+      "DROP TABLE IF EXISTS restored; CREATE TABLE restored AS SELECT slot,digest FROM current",
+    );
+  } finally {
+    copy.close();
+  }
   const result = inspectCopy(destination);
   writeFileSync(
     join(destination, "verified.json"),

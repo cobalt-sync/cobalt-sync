@@ -1,7 +1,7 @@
 {
   "id": "cobalt-sync",
   "name": "Cobalt Sync",
-  "version": "0.1.1-beta.27",
+  "version": "0.1.1-beta.28",
   "minAppVersion": "1.13.0",
   "description": "Sync notes and attachments across your devices with encrypted snapshots on your own server.",
   "author": "Cobalt",

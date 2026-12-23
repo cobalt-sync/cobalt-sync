@@ -63,8 +63,8 @@ export async function pairedHandler(vault) {
       devices,
       access,
       enrollments: db.enrollments,
-      snapshot: (knownRoot, since) =>
-        db.pairedSnapshot(knownRoot, holdTime, since),
+      snapshot: (knownRoot, since, device) =>
+        db.pairedSnapshot(knownRoot, holdTime, since, device),
       renew: (lease) => db.renew(lease, holdTime),
       read: (items) => packPage(db.read, items),
       release: db.release,
@@ -194,6 +194,7 @@ function currentRelay(roster, remote) {
           const { snapshot, proof, unchanged } = remote.snapshot(
             query.knownRoot,
             query.since,
+            device,
           );
           if (unchanged) {
             send({
