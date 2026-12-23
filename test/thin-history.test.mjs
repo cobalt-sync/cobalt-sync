@@ -89,6 +89,11 @@ async function pair(t) {
       copies,
       replica,
       put: (path, text) => files.set(path, Buffer.from(text)),
+      // Typed in the editor, which announces a change before saving it.
+      async type(path, text) {
+        await replica.editing(path);
+        files.set(path, Buffer.from(text));
+      },
       text: (path) => files.get(path)?.toString(),
       async sync() {
         let last;
@@ -132,7 +137,7 @@ test("a device offline through hundreds of edits still merges, and only current 
   assert.equal(phone.text("List.md"), mac.text("List.md"));
 
   // The phone is offline from here, with an edit nobody has seen.
-  phone.put("List.md", "# List\n\nmilk\neggs\nbread\nbutter\n");
+  await phone.type("List.md", "# List\n\nmilk\neggs\nbread\nbutter\n");
   for (let i = 0; i < 300; i++) {
     mac.put("List.md", `# List ${i}\n\nmilk\nbread\n`);
     await mac.sync();
@@ -160,7 +165,7 @@ test("the same words changed on both devices keep both versions", async (t) => {
   mac.put("n.md", "call Ann today");
   await mac.sync();
   await phone.sync();
-  phone.put("n.md", "call Bob today");
+  await phone.type("n.md", "call Bob today");
   mac.put("n.md", "call Eve today");
   await mac.sync();
   await phone.sync();

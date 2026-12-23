@@ -326,6 +326,7 @@ test("an edit sends only what changed, and two edits merge from the older versio
       while (result.more);
       assert.deepEqual(result.review, []);
     };
+    d.editing = replica.editing;
     d.put = (path, text) => files.set(path, Buffer.from(text));
     await d.sync();
     return d;
@@ -345,6 +346,7 @@ test("an edit sends only what changed, and two edits merge from the older versio
 
   mac.asked.length = phone.asked.length = 0;
   mac.put("1.md", "a\n\nb\n\nc1\n");
+  await phone.editing("1.md");
   phone.put("1.md", "a1\n\nb\n\nc\n");
   await mac.sync();
   assert.equal(mac.asked.length, 0);

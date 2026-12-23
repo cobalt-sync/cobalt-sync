@@ -177,8 +177,7 @@ test("a partial bulk install drains all writes before retrying", async (t) => {
   await assert.rejects(replica.sync(), /Disk full/);
   assert.equal(peak, 8);
   assert.equal(active, 0);
-  // Copies may be waiting, but nothing vouches for this pass yet.
-  assert([...l.records.keys()].every((k) => k.startsWith("notes/")));
+  assert.equal(l.records.size, 0);
   const next = await replica.sync();
   assert.equal(next.writes, 9);
   assert.equal(l.files.size, 16);
@@ -429,7 +428,8 @@ test("a confirmed save needs no rescan and a later dirty edit is delivered", asy
     assert.equal(saved.published, 1);
     assert.equal(l.view.files.get(l.slots[0]).text, value);
   }
-  assert.deepEqual(reads, [name(0), name(0)]);
+  // Once to send it, and once more to see whether typing went on.
+  assert.deepEqual(reads, Array(4).fill(name(0)));
 });
 
 test("a live save and incoming edit interrupt the audit without skipping any path", async (t) => {
@@ -1331,6 +1331,7 @@ test("edits to different parts of one note merge without a copy", async (t) => {
   l.theirs(shared);
   await r.sync();
   assert.equal(reads.length, 0);
+  await r.editing("Day.md");
   l.put("Day.md", mine);
   l.theirs(other);
   const result = await r.sync();
@@ -1341,24 +1342,232 @@ test("edits to different parts of one note merge without a copy", async (t) => {
 });
 
 const copies = (l) => l.store.list("notes").map((name) => "notes/" + name);
-test("a device keeps exactly one last synced copy of each note", async (t) => {
+const alone = (l) => ({ remote: { ...l.remote, base: undefined } });
+test("only a note with unsynced edits has a copy of its synced text", async (t) => {
   const l = await together(t);
-  for (let i = 0; i < 5; i++) {
-    l.put("Day.md", shared + i);
-    await l.r.sync();
-    l.theirs(shared + "theirs" + i);
-    await l.r.sync();
-    assert.equal(copies(l).length, 1);
-  }
   l.put("New.md", "new");
   l.put("Photo.png", "not text");
-  await l.r.sync();
-  assert.equal(copies(l).length, 2);
-  // Left behind by an interrupted pass.
+  for (let i = 0; i < 3; i++) {
+    await l.r.sync();
+    assert.equal(copies(l).length, 0);
+    await l.r.editing("Day.md");
+    await l.r.editing("Photo.png");
+    await l.r.editing("Unknown.md");
+    assert.equal(copies(l).length, 1);
+    l.put("Day.md", shared + i);
+    await l.r.editing("Day.md");
+    assert.equal(copies(l).length, 1);
+    await l.r.sync();
+    assert.equal(copies(l).length, 0);
+    l.theirs(shared + "theirs" + i);
+  }
+});
+
+test("copies left by beta 26 or an interrupted pass are cleared", async (t) => {
+  const l = await together(t);
+  await l.r.editing("Day.md");
   l.store.write("notes/" + "a".repeat(48) + ".json", "{}");
-  l.write([{ slot: l.slot, value: null }]);
+  assert.equal(copies(l).length, 2);
+  await (await l.reopen()).sync();
+  assert.equal(copies(l).length, 0);
+});
+
+test("an edit made offline still merges after a restart", async (t) => {
+  const l = await together(t);
+  await l.r.editing("Day.md");
+  l.put("Day.md", mine);
+  const offline = await l.reopen({
+    remote: {
+      ...l.remote,
+      async snapshot() {
+        throw Error("Offline");
+      },
+    },
+  });
+  await assert.rejects(offline.sync(), /Offline/);
+  await offline.editing("Day.md");
+  l.put("Day.md", mine + "more\n");
+  l.theirs(other);
+  await (await l.reopen(alone(l))).sync();
+  l.same({ "Day.md": merged + "more\n" });
+  assert.equal(copies(l).length, 0);
+});
+
+test("typing that goes on during an upload still merges", async (t) => {
+  for (const saved of [true, false]) {
+    const l = await together(t);
+    let text,
+      typing = true;
+    const later = mine + "later\n";
+    const r = await l.reopen({
+      guard: (path, digest) => {
+        if (
+          typing &&
+          text &&
+          path === "Day.md" &&
+          digest !== hash(Buffer.from(text))
+        )
+          throw Error("Open note has unsaved changes");
+      },
+      remote: {
+        ...l.remote,
+        base: undefined,
+        async publish(write) {
+          const sequence = await l.remote.publish(write);
+          if (!text) {
+            text = later;
+            if (saved) l.put("Day.md", later);
+          }
+          return sequence;
+        },
+      },
+    });
+    l.put("Day.md", mine);
+    await r.sync();
+    assert.equal(copies(l).length, 1);
+    l.put("Day.md", later);
+    l.theirs(merged);
+    typing = false;
+    await r.sync();
+    l.same({ "Day.md": merged + "later\n" });
+    assert.equal(copies(l).length, 0);
+  }
+});
+
+test("typing in a note while the rest of a sync still runs merges later", async (t) => {
+  const l = await together(t);
+  const z = id();
+  l.write([{ slot: z, value: { path: "Other.md", text: "z" } }]);
   await l.r.sync();
+  let during;
+  const r = await l.reopen({
+    ...alone(l),
+    guard: (path) => during?.(path),
+  });
+  l.theirs(other);
+  l.write([{ slot: z, value: { path: "Other.md", text: "changed" } }]);
+  // Whichever note is installed first gets typed in during the second one.
+  let first, typing;
+  during = (path) => {
+    first ??= path;
+    if (path === first) return;
+    during = undefined;
+    typing = r
+      .editing(first)
+      .then(() => l.put(first, l.files.get(first) + "x"));
+  };
+  const texts = { "Day.md": other, "Other.md": "changed" };
+  const { publish } = l.remote;
+  l.remote.publish = () => assert.fail("Not yet");
+  await r.sync().catch(() => {});
+  await typing;
+  l.remote.publish = publish;
   assert.equal(copies(l).length, 1);
+  assert.equal(l.files.get(first).toString(), texts[first] + "x");
+});
+
+test("typing in a note renamed offline still merges", async (t) => {
+  for (const restart of [false, true]) {
+    const l = await together(t);
+    let r = await l.reopen(alone(l));
+    const row = await r.capture("Day.md");
+    l.files.set("New.md", l.files.get("Day.md"));
+    l.files.delete("Day.md");
+    await r.record(row, "New.md");
+    if (restart) r = await l.reopen(alone(l));
+    await r.editing("New.md");
+    assert.equal(copies(l).length, 1);
+    l.put("New.md", mine);
+    l.theirs(other);
+    while ((await r.sync()).more);
+    l.same({ "New.md": merged });
+    assert.equal(copies(l).length, 0);
+  }
+});
+
+test("a version that arrives under unsaved typing is where the merge starts", async (t) => {
+  const l = await together(t);
+  let editor;
+  const r = await l.reopen({
+    ...alone(l),
+    guard: (path, digest) => {
+      if (editor && path === "Day.md" && digest !== hash(Buffer.from(editor)))
+        throw Error("Open note has unsaved changes");
+    },
+  });
+  // Both devices saved the same text live. Typing here has gone on since.
+  l.put("Day.md", other);
+  l.theirs(other);
+  editor = other.replace("one", "one mine");
+  await r.sync();
+  assert.equal(copies(l).length, 1);
+  l.put("Day.md", editor);
+  editor = undefined;
+  l.theirs(other.replace("two", "two theirs"));
+  await r.sync();
+  l.same({ "Day.md": merged.replace("two", "two theirs") });
+  assert.equal(copies(l).length, 0);
+});
+
+test("a note read while it is being saved does not fail the sync", async (t) => {
+  const l = await together(t);
+  let sent;
+  const r = await l.reopen({
+    disk: {
+      ...l.disk,
+      async read(path) {
+        if (sent) throw Error("Changing");
+        return l.disk.read(path);
+      },
+    },
+    remote: {
+      ...l.remote,
+      async publish(write) {
+        sent = true;
+        return l.remote.publish(write);
+      },
+    },
+  });
+  l.put("Day.md", mine);
+  const result = await r.sync();
+  assert.deepEqual([result.published, result.more], [1, false]);
+  assert.equal(copies(l).length, 1);
+  sent = false;
+  await r.sync();
+  l.put("Day.md", mine + "more\n");
+  await r.sync();
+});
+
+test("a merge that could not be sent yet is the start of the next one", async (t) => {
+  const l = await together(t);
+  await l.r.editing("Day.md");
+  l.put("Day.md", mine);
+  l.theirs(other);
+  let refuse = true;
+  const r = await l.reopen({
+    remote: {
+      ...l.remote,
+      base: undefined,
+      async publish(write) {
+        if (!refuse) return l.remote.publish(write);
+        refuse = false;
+        l.theirs(other.replace("two", "two again"));
+        return false;
+      },
+    },
+  });
+  while ((await r.sync()).more);
+  l.same({ "Day.md": merged.replace("two", "two again") });
+  assert.equal(copies(l).length, 0);
+});
+
+test("a clash with a change made by another app keeps both versions", async (t) => {
+  const l = await together(t);
+  const r = await l.reopen(alone(l));
+  l.put("Day.md", mine);
+  l.theirs(other);
+  await r.sync();
+  l.same({ "Day.md": other, [draft("Day.md", mine)]: mine });
 });
 
 test("a damaged or swapped copy is never used for a merge", async (t) => {
@@ -1366,11 +1575,13 @@ test("a damaged or swapped copy is never used for a merge", async (t) => {
     const l = await together(t);
     l.put("Else.md", "else");
     await l.r.sync();
+    await l.r.editing("Day.md");
+    await l.r.editing("Else.md");
     const [a, b] = copies(l);
     const [first, second] = [a, b].map((name) => l.store.read(name));
     l.store.write(a, damage === "swapped" ? second : "{}");
     l.store.write(b, damage === "swapped" ? first : "{}");
-    const r = await l.reopen({ remote: { ...l.remote, base: undefined } });
+    const r = await l.reopen(alone(l));
     l.put("Day.md", mine);
     l.theirs(other);
     await r.sync();
@@ -1380,19 +1591,6 @@ test("a damaged or swapped copy is never used for a merge", async (t) => {
       [draft("Day.md", mine)]: mine,
     });
   }
-});
-
-test("notes from an older plugin merge once the idle check has seen them", async (t) => {
-  const l = await together(t);
-  for (const name of copies(l)) l.store.remove(name);
-  const r = await l.reopen({ remote: { ...l.remote, base: undefined } });
-  await r.start();
-  while ((await r.sweep()).checking);
-  assert.equal(copies(l).length, 1);
-  l.put("Day.md", mine);
-  l.theirs(other);
-  await r.sync();
-  l.same({ "Day.md": merged });
 });
 
 test("a phone whose compression is missing or fails still merges", async (t) => {
@@ -1406,9 +1604,11 @@ test("a phone whose compression is missing or fails still merges", async (t) => 
   for (const kind of [undefined, failing]) {
     globalThis.CompressionStream = kind;
     const l = await together(t);
+    const r = await l.reopen(alone(l));
+    await r.editing("Day.md");
     l.put("Day.md", mine);
     l.theirs(other);
-    await l.r.sync();
+    await r.sync();
     l.same({ "Day.md": merged });
   }
 });
@@ -1420,7 +1620,6 @@ test("without the older version a conflict still becomes a copy", async (t) => {
     async () => Buffer.alloc(100),
   ]) {
     const l = await together(t);
-    for (const name of copies(l)) l.store.remove(name);
     const r = await l.reopen({ remote: { ...l.remote, base } });
     l.put("Day.md", mine);
     l.theirs(other);

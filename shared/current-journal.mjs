@@ -206,12 +206,12 @@ export function journal(c, store, subtle) {
     lastRows = rows;
     return rows;
   }
-  // Each note as it was last synced, one sealed file per note. A later merge
-  // starts from it. Only the journal decides which of them still count.
+  // The last synced text of a note with changes that have not synced yet, one
+  // sealed file each. Merging starts from it.
   const copyName = (version) => "notes/" + version.slice(0, 48) + ".json";
   const copyFor = (version) => [...context, "note", version];
   return {
-    hasCopy: (version) => store.has(copyName(version)),
+    copyName,
     async keepCopy(version, bytes) {
       const name = copyName(version);
       if (store.has(name)) return;
@@ -225,11 +225,7 @@ export function journal(c, store, subtle) {
       const text = store.fetch ? await store.fetch(name) : store.read(name);
       return unzip(await open(copyFor(version), text));
     },
-    async pruneCopies(versions) {
-      const keep = new Set(Array.from(versions, copyName));
-      for (const name of store.list("notes"))
-        if (!keep.has("notes/" + name)) await store.remove("notes/" + name);
-    },
+    copies: () => store.list("notes").map((name) => "notes/" + name),
     materialize,
     lookup,
     get count() {

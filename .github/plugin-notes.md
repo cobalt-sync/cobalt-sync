@@ -1,6 +1,8 @@
-**Sync storage no longer grows with every edit.** Each device now keeps one small compressed copy of every note as it last synced, and uses it to combine edits made on two devices. It works however long a device was offline. The copy is replaced on each sync, so it never builds up.
+**No more extra copy of every note.** Beta 26 kept a small copy of each note on every device. Now a device only keeps the last synced text of a note while it has edits that haven’t synced yet, and removes it afterwards. The copies from beta 26 are cleared away by themselves.
 
-With the server from this version, only your current files are stored there. Older devices keep working beside it, but save an extra note where they would have combined two edits. Update every device for the best results.
+Edits you type on two devices still combine, however long one was offline. If another app or plugin changes a note that also changed on another device, both versions are kept as two notes.
+
+**Server storage no longer grows with every edit.** With the server from beta 26 or later, only your current files are stored there. Update every device for the best results.
 
 **Live typing is back.** When the same note is open for editing on two devices, each character appears on the other as you type it. You can both type at once, even in the same line. Characters travel end-to-end encrypted and the server does not store them. Files still sync as before when typing pauses. Needs the server from beta 24. With an older server, edits arrive when the note is saved.
 
@@ -20,4 +22,4 @@ An edited note also survives a deletion made on another device. Files deleted ou
 
 **Server operators** can update separately, before or after the plugin. Smaller downloads need the server from beta 21 or later. **The server from beta 26 permanently deletes replaced file versions when it first starts.** Before updating it, let every device finish syncing and make a verified backup. Going back to an older server afterwards makes its backup check fail, so restore that backup instead if you ever need to. Keep the existing data mount and a separate verified backup. Leave first setup disabled on existing servers.
 
-[Snapshot setup and recovery](https://github.com/cobalt-sync/cobalt-sync/blob/0.1.1-beta.26/docs/SNAPSHOT-ACCESS.md)
+[Snapshot setup and recovery](https://github.com/cobalt-sync/cobalt-sync/blob/0.1.1-beta.27/docs/SNAPSHOT-ACCESS.md)

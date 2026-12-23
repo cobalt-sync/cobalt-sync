@@ -338,8 +338,10 @@ export class SnapshotSession {
         this.schedule(file.path);
     };
     this.host.registerEvent(
-      this.app.workspace.on("editor-change", () => {
+      this.app.workspace.on("editor-change", (_, { file }) => {
         this.lastInput = performance.now();
+        // Without the synced text, clashing edits become two notes instead.
+        if (file) void files.editing(file.path).catch(() => undefined);
       }),
     );
     this.host.registerEvent(this.app.workspace.on("file-open", onChange));

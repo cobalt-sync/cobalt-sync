@@ -35,6 +35,11 @@ export function fileActions(c, store) {
       for (const item of pending.values())
         if (item.to === path) return { ...item, path };
     },
+    // The name a renamed file was last synced under.
+    from(path) {
+      for (const item of pending.values())
+        if (item.to === path) return item.path;
+    },
     async clear(items) {
       let changed = false;
       for (const [key, item] of items)
