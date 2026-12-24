@@ -4,13 +4,13 @@ Use made-up notes only. Never point a test at a real vault.
 
 ## Code
 
-| Folder | Contents |
-| --- | --- |
+| Folder    | Contents                                                                                                                                                                                   |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `plugin/` | The Obsidian plugin. It starts in `paired-only.ts`. `snapshot-session.ts` decides when to sync, `live-editor.ts` shows typing at once, `io.ts` and `native-vault.ts` read and write files. |
-| `shared/` | Used by the plugin and the server: encryption, the sync engine (`current-replica.mjs`), merging, pairing, recovery. |
-| `server/` | The server, one process and one SQLite file. It starts in `main.mjs`. |
-| `test/` | Tests. `test/obsidian/` runs the real app. |
-| `site/` | The website and the icons. |
+| `shared/` | Used by the plugin and the server: encryption, the sync engine (`current-replica.mjs`), merging, pairing, recovery.                                                                        |
+| `server/` | The server, one process and one SQLite file. It starts in `main.mjs`.                                                                                                                      |
+| `test/`   | Tests. `test/obsidian/` runs the real app.                                                                                                                                                 |
+| `site/`   | The website and the icons.                                                                                                                                                                 |
 
 [Security design](SECURITY-DESIGN.md) describes how the parts trust each other.
 
@@ -47,17 +47,18 @@ These start two real apps, a Mac and a phone layout, with a real server. They ru
 2. Build the plugin, then run one or more scenarios:
 
 ```sh
-bash test/obsidian/run.sh first live offline restore
+bash test/obsidian/run.sh first live offline restore launch
 OLD=path/to/an/older/dist bash test/obsidian/run.sh update
 ```
 
-| Scenario | Covers |
-| --- | --- |
-| `first` | Two vaults with notes, folders, settings, pause, disconnect, pairing |
-| `live` | Two people in one note, undo, crashes, a lost and a slow connection |
-| `offline` | Edits on both sides while the phone has no connection |
-| `restore` | An older backup on the server while the devices have newer notes |
-| `update` | An updated Mac with a phone on an older version |
+| Scenario  | Covers                                                               |
+| --------- | -------------------------------------------------------------------- |
+| `first`   | Two vaults with notes, folders, settings, pause, disconnect, pairing |
+| `live`    | Two people in one note, undo, crashes, a lost and a slow connection  |
+| `offline` | Edits on both sides while the phone has no connection                |
+| `launch`  | How long a launch takes and what it reads, with a 115 MB vault       |
+| `restore` | An older backup on the server while the devices have newer notes     |
+| `update`  | An updated Mac with a phone on an older version                      |
 
 This is a phone layout, not a phone. Before a stable release, also check on a real iPhone and Android phone: pairing by camera, switching apps while typing, a day in the background, airplane mode.
 

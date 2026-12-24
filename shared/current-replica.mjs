@@ -6,15 +6,6 @@ import { snapshotOutbox } from "./current-outbox.mjs";
 import { journal, encode, decode } from "./current-journal.mjs";
 import { id } from "./wire.mjs";
 import {
-  carry,
-  checkpoint,
-  coverage,
-  covered,
-  draw,
-  groupSize,
-  mark,
-} from "./current-sweep.mjs";
-import {
   conflictPath,
   fold,
   ChangingFile,
@@ -43,6 +34,10 @@ import {
 import { mergeable, mergeLimit, mergeText } from "./text-merge.mjs";
 import { fetchPages, openDownload } from "./current-pages.mjs";
 
+// Files read at the same time. Large ones are read alone, for the memory of
+// a phone.
+const groupSize = 8;
+const groupBytes = 4 * 1024 * 1024;
 const hashOrMissing = (bytes) => bytes && hash(bytes);
 const data = (file) => file.bytes ?? Buffer.from(file.text);
 function localValue(path, bytes) {
@@ -60,14 +55,22 @@ class Unreadable extends Error {}
 // Limit concurrent mobile file bridge calls. Always wait for every operation
 // in the group before returning an error or starting another sync.
 async function grouped(rows, work, afterGroup) {
-  for (let i = 0; i < rows.length; i += groupSize) {
-    const complete = await Promise.allSettled(
-      rows.slice(i, i + groupSize).map(work),
+  for (let i = 0; i < rows.length;) {
+    const group = [];
+    let bytes = 0;
+    do {
+      group.push(rows[i++]);
+      bytes += group.at(-1)[1]?.size ?? 0;
+    } while (
+      i < rows.length &&
+      group.length < groupSize &&
+      bytes + (rows[i][1]?.size ?? 0) <= groupBytes
     );
+    const complete = await Promise.allSettled(group.map(work));
     const failed = complete.find((r) => r.status === "rejected");
     if (failed) throw failed.reason;
     for (const result of complete) result.value?.();
-    if (afterGroup) await afterGroup();
+    if (afterGroup) await afterGroup(group.length);
   }
 }
 
@@ -79,7 +82,7 @@ async function grouped(rows, work, afterGroup) {
  *   hold(path: string, digest: string): boolean, publishing(path: string, digest: string): void,
  *   synced(path: string, digest: string, slot: string): void, wrote(path: string, digest: string): void }} Live
  */
-/** @typedef {{sequence:number,files:number,writes:number,published:number,review:string[],more:boolean,left?:number,checking:boolean,remaining?:number}} SyncResult */
+/** @typedef {{sequence:number,files:number,writes:number,published:number,review:string[],more:boolean,left?:number,checking:boolean}} SyncResult */
 export async function currentReplica(
   c,
   {
@@ -93,7 +96,6 @@ export async function currentReplica(
     live = /** @type {Live | undefined} */ (undefined),
     mode = "author",
     actions = mode === "paired",
-    sweepBudget = {},
     yieldWork = async () => {},
     subtle = globalThis.crypto?.subtle,
   },
@@ -129,6 +131,8 @@ export async function currentReplica(
     busy = false,
     cold = true,
     auditDue = false;
+  // Left by versions before beta 30, which reread every file.
+  delete state.sweep;
   await outbox.recover(state.pending);
   // These authenticated records describe the last installation, never the
   // current disk contents. The receiver matches slot, version, batch and
@@ -146,7 +150,43 @@ export async function currentReplica(
   let waiting = new Set();
   // Slots written by the download that this pass started with.
   let arrived = new Set();
-  let rotation;
+  // Files just read and found unchanged, with the date they had before that.
+  const dates = new Map();
+  // Like git, take a file with the same size and date for the same file.
+  // Some drives only keep dates to two seconds, so a file changed a moment ago
+  // is read once more next time.
+  const dateOf = (path) => {
+    const date = disk.quickStat?.(path)?.mtime;
+    return date < Date.now() - 2000 ? date : undefined;
+  };
+  function sameDate(row) {
+    const now = disk.quickStat?.(row.path);
+    return !!now && now.size === row.size && now.mtime === row.date;
+  }
+  async function matches(row) {
+    const date = dateOf(row.path);
+    const same = disk.matches
+      ? await disk.matches(row.path, row.digest)
+      : hashOrMissing(await disk.read(row.path)) === row.digest;
+    if (same && date !== undefined) dates.set(row, date);
+    return same;
+  }
+  // Losing these only costs another read.
+  async function saveDates() {
+    if (!dates.size || !state.rows || state.pending) return;
+    const known = new Map(dates);
+    dates.clear();
+    const trusted = vouched === state;
+    // Versions before beta 30 kept a date that could belong to a later edit.
+    const rows = state.rows.map((entry) => {
+      const date = known.get(entry[1]);
+      if (date === undefined) return entry;
+      const { mtime: _, ...row } = entry[1];
+      return [entry[0], { ...row, date }];
+    });
+    await save({ ...state, rows });
+    if (trusted) vouched = state;
+  }
   // An untouched note is its own last synced version. Only one with changes
   // that have not synced yet needs that text kept beside it.
   async function remember(path, version, bytes) {
@@ -241,7 +281,7 @@ export async function currentReplica(
       if (!--left) return;
     }
   }
-  async function commit(next) {
+  async function save(next) {
     const prior = state.pending;
     await storage.save(next);
     state = next;
@@ -250,12 +290,6 @@ export async function currentReplica(
     if (pin && next.confirmedBy === pin && !next.pending)
       receive = openDownload(c, mode, resume);
     if (prior && !next.pending) await outbox.retire(prior.bodies);
-  }
-  async function save(next) {
-    const sweep = carry(state.sweep, state.rows, next.rows);
-    if (sweep) next.sweep = sweep;
-    if (state.rows !== next.rows) rotation = undefined;
-    await commit(next);
   }
   let indexedRows, index;
   async function materialize(background = false) {
@@ -387,10 +421,9 @@ export async function currentReplica(
       return () => {
         cache.delete(version);
         names.add(fold(path));
-        const { mtime } = disk.quickStat?.(path) ?? {};
         const binary = !!file.bytes;
         const size = bytes.length;
-        const added = { path, ...row, binary, size, digest, mtime };
+        const added = { path, ...row, binary, size, digest };
         placed.push([slot, added]);
         arrived.add(slot);
         live?.synced(path, digest, slot);
@@ -570,7 +603,6 @@ export async function currentReplica(
           ...file,
           batch,
           author: c.device,
-          mtime: disk.quickStat?.(file.path)?.mtime,
         });
     }
     await save({
@@ -785,7 +817,7 @@ export async function currentReplica(
         await remember(path, version, incoming);
         const row = { version, author, digest: hash(incoming) };
         const record = { edited: hash(merged), row };
-        await commit({ ...state, merged: { ...state.merged, [slot]: record } });
+        await save({ ...state, merged: { ...state.merged, [slot]: record } });
       }
       return merged;
     }
@@ -1024,7 +1056,6 @@ export async function currentReplica(
           binary: !!file.bytes,
           size: incoming.length,
           digest,
-          mtime: disk.quickStat?.(path)?.mtime,
         });
         live?.renamed(source, path);
         if (hash(content) !== digest) queue(slot, path, content);
@@ -1088,7 +1119,6 @@ export async function currentReplica(
         author: file.author,
         binary: !!file.bytes,
         size: incoming.length,
-        mtime: disk.quickStat?.(path)?.mtime,
         digest,
       });
       live?.synced(path, digest, slot);
@@ -1117,11 +1147,8 @@ export async function currentReplica(
       await grouped(
         audit,
         readable(async ([slot, old]) => {
-          if (
-            (full || checking) &&
-            disk.matches &&
-            (await disk.matches(old.path, old.digest))
-          )
+          if (full && paths.has(old.path) && sameDate(old)) return;
+          if ((full || checking) && disk.matches && (await matches(old)))
             return;
           const actual = await disk.read(old.path);
           if (!actual) return () => review.add(old.path);
@@ -1284,55 +1311,11 @@ export async function currentReplica(
     };
   }
 
-  // Build the name index and the work bag once per installed projection.
-  // The editor's list can prioritize new or missing names, but disk.scan
-  // still checks the actual directory tree before a sweep can finish.
-  async function plan(rolling) {
-    await materialize(true);
-    if (rolling && rotation) return rotation;
-    const rows = state.rows;
-    const known = indexedRows === rows ? index : new IndexedFiles();
-    const recentSince =
-      rolling && sweepBudget.recentMs
-        ? Date.now() - sweepBudget.recentMs
-        : undefined;
-    const priority = [],
-      recent = [],
-      ordinary = [];
-    const bits = coverage(rolling ? state.sweep : undefined, rows.length);
-    const names = rolling ? disk.indexedPaths?.() : undefined;
-    for (let i = 0; i < rows.length; i++) {
-      if ((i + 1) % 512 === 0) await yieldWork();
-      const [slot, row] = rows[i];
-      if (indexedRows !== rows) known.set(slot, row);
-      const hint = disk.quickStat?.(row.path);
-      if (
-        (names && !names.delete(row.path)) ||
-        (hint &&
-          ((row.size !== undefined && row.size !== hint.size) ||
-            (row.mtime !== undefined && row.mtime !== hint.mtime)))
-      )
-        priority.push(i);
-      else if (!covered(bits, i)) {
-        if (
-          recentSince !== undefined &&
-          (hint?.mtime ?? row.mtime) >= recentSince
-        )
-          recent.push(i);
-        else ordinary.push(i);
-      }
-    }
-    index = known;
-    indexedRows = rows;
-    const work = { rows, known, priority, recent, ordinary, bits, names };
-    if (rolling) rotation = work;
-    return work;
-  }
-
-  // Compare immutable starting rows. A live save or remote change may
-  // interrupt after each drained group. Only reconcile can act on a mismatch.
+  // Find what changed while nothing was watching: read each file whose size or
+  // date is not the one it was last checked with. A live save or remote change
+  // may interrupt after each group. Only reconcile can act on a mismatch.
   /** @returns {Promise<SyncResult>} */
-  async function checkLocal(takePriority, rolling) {
+  async function checkFiles(takePriority) {
     let published = 0,
       writes = 0,
       more = false;
@@ -1352,109 +1335,74 @@ export async function currentReplica(
       await yieldWork();
     }
     await service();
-    const work = await plan(rolling);
-    const { rows, known, priority, ordinary, bits, names } = work;
+    await materialize(true);
+    const { rows } = state;
+    // The editor's list finds new or missing names first, but disk.scan still
+    // checks the actual directory tree.
+    const names = disk.indexedPaths?.();
+    /** @type {[string, any][]} */
+    const likely = [],
+      unknown = [];
+    for (let i = 0; i < rows.length; i++) {
+      if ((i + 1) % 512 === 0) await yieldWork();
+      const [, row] = rows[i];
+      const listed = !names || names.delete(row.path);
+      if (listed && sameDate(row)) continue;
+      const size = disk.quickStat?.(row.path)?.size ?? row.size;
+      const suspect = !listed || row.date !== undefined || size !== row.size;
+      (suspect ? likely : unknown).push(rows[i]);
+    }
+    // Each time may write the whole index, so do it less often in a large one.
+    const batch = Math.max(256, rows.length / 8);
+    let left = likely.length + unknown.length,
+      bytes = 0;
     const changed = new Set();
-    const mismatches = [];
-    async function compare(i) {
-      const row = rows[i][1];
-      if (rolling && state.rows[i]?.[1] !== row) return;
-      const matches = await (
-        disk.matches
-          ? disk.matches(row.path, row.digest)
-          : disk.read(row.path).then((b) => hashOrMissing(b) === row.digest)
-      ).catch((error) => {
+    // A row that changed since then got its own check. Others may have moved.
+    function current([slot, { path, version }]) {
+      const row = installedView().files.get(slot);
+      return row?.version === version && row.path === path ? row : undefined;
+    }
+    async function compare(entry) {
+      const row = current(entry);
+      if (!row) return;
+      bytes += row.size ?? 0;
+      const same = await matches(row).catch((error) => {
         if (!(error instanceof Unreadable)) throw error;
+        return true;
       });
-      if (matches !== false) mark(bits, i);
-      else mismatches.push(i);
+      if (!same) return () => changed.add(entry);
     }
-    async function compareGroup(offsets) {
-      await grouped(offsets, compare, betweenGroups);
-      // A service call may already have installed a new version. The
-      // replacement gets its own check and must not trigger escalation.
-      for (const i of mismatches) {
-        if (!rolling || state.rows[i]?.[1] === rows[i][1])
-          changed.add(rows[i][1].path);
-      }
-      mismatches.length = 0;
-    }
-    await service();
-    await compareGroup(priority);
-    priority.length = 0;
-    if (names) {
-      for (const path of names) if (supported(path)) changed.add(path);
-      names.clear();
-    }
-    if (changed.size) {
-      await apply(changed);
+    async function compareAll(entries) {
+      await grouped(entries, compare, async (count) => {
+        left -= count;
+        onProgress(left);
+        await betweenGroups();
+        // An app closed during a long check continues where it stopped.
+        if (bytes > 32 * 1024 * 1024 || dates.size >= batch) {
+          bytes = 0;
+          await saveDates();
+        }
+      });
+      const paths = [...changed].filter(current).map(([, row]) => row.path);
       changed.clear();
+      return paths;
     }
-    if (rolling) {
-      for (const group of draw(work, sweepBudget)) await compareGroup(group);
-    } else await compareGroup(ordinary);
-    if (rolling && changed.size) {
-      // A surprise outside the hinted files warrants checking even the
-      // positions visited before a restart. Publish the edit without waiting.
-      await commit({ ...state, sweep: { v: 1, urgent: true } });
-      await apply(changed);
-      rotation = undefined;
-      const full = await checkLocal(takePriority, false);
-      return {
-        ...full,
-        published: published + full.published,
-        writes: writes + full.writes,
-        more: more || full.more,
-      };
-    }
-    const remaining = ordinary.length + work.recent.length;
-    if (
-      rolling &&
-      (remaining || state.rows !== rows) &&
-      !more &&
-      !state.held.length
-    ) {
-      // Only a successfully drained, reconciled slice advances the durable
-      // cursor. An interrupted slice is safe to repeat. In-flight edits may
-      // have replaced some of the rows we just observed.
-      const sweep = carry(checkpoint(bits, rows.length), rows, state.rows);
-      await commit({ ...state, sweep });
-      return {
-        checking: true,
-        sequence: state.sequence,
-        files: state.rows.length,
-        review: [],
-        writes,
-        published,
-        more,
-        remaining: state.rows === rows ? remaining : undefined,
-      };
-    }
-    if (rolling && (more || state.held.length)) {
-      rotation = undefined;
-      return {
-        checking: false,
-        sequence: state.sequence,
-        files: state.rows.length,
-        review: state.held,
-        writes,
-        published,
-        more,
-      };
-    }
+    const first = await compareAll(likely);
+    for (const path of names ?? []) if (supported(path)) first.push(path);
+    if (first.length) await apply(new Set(first));
+    const found = new Set(await compareAll(unknown));
     let collected = 0;
     for (const path of await disk.scan(betweenGroups)) {
-      if (!known.slotFor(path)) changed.add(path);
+      if (!installedView().files.slotFor(path)) found.add(path);
       if (++collected % 512 === 0) await betweenGroups();
     }
     await service();
-    const final = await apply(changed);
-    rotation = undefined;
+    const final = await apply(found);
     return { ...final, published, writes, more };
   }
 
   /** @param {Set<string>} [dirty] @param {boolean} [starting] @param {() => Set<string> | undefined} [takePriority] */
-  async function run(dirty, starting = false, takePriority, rolling = false) {
+  async function run(dirty, starting = false, takePriority) {
     check(!busy, "Sync already running");
     busy = true;
     try {
@@ -1469,22 +1417,18 @@ export async function currentReplica(
       const full = !dirty || (cold && !checking);
       const result =
         takePriority && !cold && !state.pending && !state.held.length
-          ? await checkLocal(takePriority, rolling && !state.sweep?.urgent)
+          ? await checkFiles(takePriority)
           : await reconcile(full ? undefined : dirty, checking);
-      // A targeted live sync cannot complete (or cancel) an outstanding sweep.
+      // A targeted live sync cannot complete (or cancel) an outstanding check.
       if (!full && auditDue && !result.review.length && !result.more)
         result.checking = true;
-      if (!result.checking && !result.more && !result.review.length && full) {
-        rotation = undefined;
-        if (state.sweep) await commit({ ...state, sweep: undefined });
-      }
+      await saveDates();
       await recheck();
       await prune();
       cold = false;
       auditDue = result.checking;
       return result;
     } catch (error) {
-      rotation = undefined;
       auditDue = false;
       cold = true;
       throw error;
@@ -1565,10 +1509,7 @@ export async function currentReplica(
     sync: (dirty) => run(dirty),
     start: (priority = new Set()) => run(priority, true),
     /** @param {() => Set<string> | undefined} [takePriority] */
-    audit: (takePriority = () => undefined) =>
+    check: (takePriority = () => undefined) =>
       run(undefined, false, takePriority),
-    /** @param {() => Set<string> | undefined} [takePriority] */
-    sweep: (takePriority = () => undefined) =>
-      run(undefined, false, takePriority, true),
   };
 }

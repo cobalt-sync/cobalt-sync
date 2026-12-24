@@ -9,7 +9,6 @@ import {
 } from "obsidian";
 import { watchDeletions } from "./deletions";
 import { currentReplica } from "../shared/current-replica.mjs";
-import { idleBudget } from "../shared/current-sweep.mjs";
 import {
   RemovedDevice,
   type connectCurrent,
@@ -105,7 +104,6 @@ export class SnapshotSession {
   nativeDisk = false;
   writes = 0;
   published = 0;
-  remaining?: number;
   // Runs once, after every file matched the server with nothing to review.
   onSettled?: () => Promise<unknown>;
   private status!: HTMLElement;
@@ -128,7 +126,6 @@ export class SnapshotSession {
   private get stopped() {
     return this.signal.aborted;
   }
-  private lastInput = 0;
   private timer?: number;
   private link?: Link;
   private live?: LiveEditor;
@@ -146,9 +143,8 @@ export class SnapshotSession {
   }
   private progress() {
     const left =
-      this.label === "Checking local files"
-        ? this.remaining
-        : this.label === "Syncing" && this.left;
+      (this.label === "Checking local files" || this.label === "Syncing") &&
+      this.left;
     return left ? " · " + left.toLocaleString() + " left" : "";
   }
   /** Files in this vault that stay on this device, and why. */
@@ -227,9 +223,7 @@ export class SnapshotSession {
     this.full = false;
     let retry = false;
     let connected = false;
-    let idleSlice = false;
     const handled = new Set(paths);
-    const firstSlice = this.remaining === undefined;
     try {
       const activity = this.checking ? "Checking local files" : "Syncing";
       if (this.label !== offline) this.set(activity);
@@ -272,9 +266,7 @@ export class SnapshotSession {
       const result = this.starting
         ? await this.replica.start(paths)
         : audit
-          ? full
-            ? await this.replica.audit(takePriority)
-            : await this.replica.sweep(takePriority)
+          ? await this.replica.check(takePriority)
           : await this.replica.sync(paths);
       if (this.stopped) return;
       this.starting = false;
@@ -282,8 +274,6 @@ export class SnapshotSession {
       this.failures = 0;
       this.left = result.left ?? 0;
       this.checking = result.checking;
-      this.remaining = result.remaining;
-      idleSlice = audit && this.checking && !this.pending && !this.full;
       if (this.checking) this.set("Checking local files");
       this.sequence = result.sequence;
       this.review = result.review;
@@ -308,6 +298,7 @@ export class SnapshotSession {
         // Nothing was checked or changed yet if there was no connection.
         else this.full ||= connected || full;
         this.pending = retry = true;
+        this.left = 0;
         // Replacing the connection on purpose is not a problem to report.
         this.failing =
           !this.renewing &&
@@ -335,16 +326,11 @@ export class SnapshotSession {
       }
       this.renewing = false;
       this.announce();
-      // Pause after the first sample and while editing. An idle vault can
-      // drain the remaining queue without a one-second delay per slice.
-      if (this.pending) {
-        const pause = firstSlice || performance.now() - this.lastInput < 2000;
-        const delay = idleSlice ? (pause ? 1000 : 16) : 160;
+      if (this.pending)
         this.schedule(
           undefined,
-          retry ? Math.min(30_000, 1500 * 2 ** this.failures++) : delay,
+          retry ? Math.min(30_000, 1500 * 2 ** this.failures++) : 160,
         );
-      }
     }
   }
 
@@ -415,7 +401,6 @@ export class SnapshotSession {
         this.set(this.label);
       },
       yieldWork,
-      sweepBudget: idleBudget,
       mode: "paired",
       live: {
         relate: (path: string, local: string, incoming: string) =>
@@ -450,7 +435,6 @@ export class SnapshotSession {
     };
     this.scope.registerEvent(
       this.app.workspace.on("editor-change", (_, { file }) => {
-        this.lastInput = performance.now();
         // Without the synced text, clashing edits become two notes instead.
         if (file) void files.editing(file.path).catch(() => undefined);
       }),
@@ -515,8 +499,8 @@ export class SnapshotSession {
         }
       }),
     );
-    // Revisit files that changed silently after their turn in an earlier
-    // sweep, even if the vault stays open. Never restart an ongoing sweep.
+    // Look again now and then for files that changed without an event, even
+    // if the vault stays open.
     this.scope.registerInterval(
       window.setInterval(
         () => {

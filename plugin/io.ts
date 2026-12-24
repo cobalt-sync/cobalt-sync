@@ -56,6 +56,14 @@ const toArrayBuffer = (b: Uint8Array) =>
         b.byteOffset + b.byteLength,
       ) as ArrayBuffer);
 
+// Off the main thread where possible, so a large file never blocks typing.
+async function fastDigest(bytes: Buffer) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return digest(bytes);
+  const hash = await subtle.digest("SHA-256", toArrayBuffer(bytes));
+  return Buffer.from(hash).toString("hex");
+}
+
 // Vault access through Obsidian's own APIs, so the file explorer, link
 // index and open views update on mobile where there is no file watcher.
 export class ObsidianDisk implements Disk {
@@ -138,13 +146,13 @@ export class ObsidianDisk implements Disk {
   async matches(name: string, expected: string) {
     if (this.native) {
       const bytes = await this.native.read(name);
-      return !!bytes && digest(bytes) === expected;
+      return !!bytes && (await fastDigest(bytes)) === expected;
     }
     const stat = await this.stat(name);
     if (!stat) return false;
     if (stat.size > maxBytes) throw new OversizedFile(stat.size);
     const bytes = Buffer.from(await this.adapter.readBinary(name));
-    return bytes.length === stat.size && digest(bytes) === expected;
+    return bytes.length === stat.size && (await fastDigest(bytes)) === expected;
   }
   // Give the snapshot verifier a disposable copy. A missing or extra
   // index entry is only a hint until confirmed on the actual disk.

@@ -3,6 +3,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { clients } from "./fixtures.mjs";
 import { attestAuthor, prepareBatch } from "../shared/current-client.mjs";
+import { journal } from "../shared/current-journal.mjs";
 import { currentReplica } from "../shared/current-replica.mjs";
 import { hash } from "../shared/current-wire.mjs";
 import { conflictPath, supported } from "../shared/files.mjs";
@@ -314,7 +315,7 @@ test("priority restart reads one note and a compulsory audit finds offline chang
   assert.deepEqual(compared, [name(0)]);
   assert.deepEqual(stableReads, []);
   assert.equal(l.store.read("projection.json"), original);
-  const done = await replica.audit();
+  const done = await replica.check();
   assert.equal(done.checking, false);
   assert.equal(scans, 1);
   assert.equal(compared.length, 21);
@@ -469,7 +470,7 @@ test("a live save and incoming edit interrupt the audit without skipping any pat
     },
   });
   await r.start();
-  const checking = r.audit(() => {
+  const checking = r.check(() => {
     const result = trigger;
     trigger = undefined;
     return result;
@@ -479,8 +480,11 @@ test("a live save and incoming edit interrupt the audit without skipping any pat
   assert.equal(result.published, 1);
   assert.equal(result.writes, 1);
   assert.equal(deliveredAt, 8);
-  assert.equal(writtenAt, 16);
-  assert.equal(seen.size, 32);
+  // Later if the edited note was next in line, as it needs no check then.
+  assert.ok(writtenAt >= 16 && writtenAt < 24, String(writtenAt));
+  // The two notes synced meanwhile may not need their own check any more.
+  for (let i = 0; i < 32; i++)
+    if (i !== 1 && i !== 2) assert.ok(seen.has(name(i)), name(i));
   assert.equal(l.view.files.get(l.slots[1]).text, "typed during audit");
   assert.equal(l.files.get(name(2)).toString(), fixture(2, 7).text);
   assert.equal((await (await l.create()).sync()).published, 0);
@@ -497,7 +501,7 @@ test("an audit rechecks a mismatch against the newest remote head and local byte
     l.edit(1, 9);
     return [...l.files.keys()];
   };
-  const result = await r.audit();
+  const result = await r.check();
   assert.equal(result.published, 2);
   assert.deepEqual(result.review, []);
   assert.equal(l.files.get(draft(name(1), "draft")).toString(), "draft");
@@ -522,7 +526,7 @@ test("a failed audit drains all reads and a retry checks even unreported paths",
       active--;
     }
   };
-  await assert.rejects(r.audit(), /file unavailable/);
+  await assert.rejects(r.check(), /file unavailable/);
   assert.equal(active, 0);
   assert.equal(reads, 8);
   delete l.disk.matches;
@@ -571,7 +575,7 @@ test("a one-file update reuses already verified publications across sessions", a
   const again = await l.create();
   assert.equal((await again.start()).writes, 1);
   assert.equal(l.stats.objects - before, 1);
-  await again.audit();
+  await again.check();
   publish(3, 129);
   const read = l.remote.read;
   l.remote.read = (items) => {
@@ -629,231 +633,7 @@ test("a paged restart authenticates before any page read and falls back safely o
   assert.equal(l.files.get(name(42)).toString(), fixture(42, 3).text);
 });
 
-test("index hints move edits ahead of the scan without hiding a same-size offline PNG replacement", async (t) => {
-  const l = lab(t, 40);
-  let changed = false;
-  l.disk.quickStat = (path) => ({
-    size: l.files.get(path)?.length,
-    mtime: changed && path === name(39) ? 2 : 1,
-  });
-  await (await l.create()).sync();
-  for (const i of [18, 39]) {
-    const png = fixture(i, 1).bytes;
-    assert.equal(l.files.get(name(i)).length, png.length);
-    l.files.set(name(i), png);
-  }
-  changed = true;
-  const seen = [];
-  const atPublish = [];
-  let yields = 0;
-  const replica = await l.create({
-    yieldWork: async () => {
-      yields++;
-    },
-    disk: {
-      ...l.disk,
-      async matches(path, digest) {
-        seen.push(path);
-        return hash(l.files.get(path)) === digest;
-      },
-    },
-    remote: {
-      ...l.remote,
-      publish(write) {
-        atPublish.push(seen.length);
-        return l.remote.publish(write);
-      },
-    },
-  });
-  await replica.start();
-  const result = await replica.audit();
-  assert.equal(result.published, 2);
-  assert.equal(seen[0], name(39));
-  assert.equal(new Set(seen).size, 40);
-  assert.deepEqual(atPublish, [1, 40]);
-  assert.ok(yields >= 6);
-  for (const i of [18, 39])
-    assert.ok(l.view.files.get(l.slots[i]).bytes.equals(fixture(i, 1).bytes));
-});
-
-function traceSweep(l) {
-  const reads = [];
-  const scans = [];
-  l.disk.matches = async (path, digest) => {
-    reads.push(path);
-    const bytes = l.files.get(path);
-    return !!bytes && hash(bytes) === digest;
-  };
-  const scan = l.disk.scan;
-  l.disk.scan = async (...args) => {
-    scans.push(reads.length);
-    return scan(...args);
-  };
-  return { reads, scans };
-}
-
-test("a rotating sweep resumes three times from encrypted checkpoints with no omissions or repeats", async (t) => {
-  const l = lab(t, 941);
-  await (await l.create()).sync();
-  const { reads, scans } = traceSweep(l);
-  for (const left of [641, 341, 41, 0]) {
-    const replica = await l.create();
-    assert.ok((await replica.start()).checking);
-    const result = await replica.sweep();
-    assert.equal(result.checking, left !== 0);
-    assert.equal(result.remaining ?? 0, left);
-    assert.equal(reads.length, 941 - left);
-    assert.equal(scans.length, left ? 0 : 1);
-    const text = l.store.read("projection.json");
-    assert.ok(!text.includes("sweep") && !text.includes("bits"));
-  }
-  assert.deepEqual(new Set(reads), new Set(l.files.keys()));
-  assert.equal(l.stats.bodies, 941);
-  const next = await l.create();
-  await next.start();
-  assert.equal((await next.sweep()).remaining, 641);
-  reads.length = 0;
-  assert.equal((await next.audit()).checking, false);
-  assert.equal(new Set(reads).size, 941);
-  const after = await l.create();
-  await after.start();
-  assert.equal((await after.sweep()).remaining, 641);
-});
-
-test("a failed checkpoint cannot advance durable coverage and a manual recovery verifies all files", async (t) => {
-  const l = lab(t, 640);
-  await (await l.create()).sync();
-  const { reads } = traceSweep(l);
-  let fail = false;
-  const r = await l.create({
-    store: {
-      ...l.store,
-      async write(k, v) {
-        if (fail) throw Error("disk full");
-        return l.store.write(k, v);
-      },
-    },
-  });
-  await r.start();
-  await r.sweep();
-  const saved = l.store.read("projection.json");
-  fail = true;
-  await assert.rejects(r.sweep(), /disk full/);
-  assert.equal(l.store.read("projection.json"), saved);
-  reads.splice(300);
-  const retry = await l.create();
-  await retry.start();
-  assert.equal((await retry.sweep()).remaining, 40);
-  assert.equal((await retry.sweep()).checking, false);
-  assert.equal(reads.length, 640);
-  assert.equal(new Set(reads).size, 640);
-});
-
-test("an interrupted sweep requeues local and remote versions while keeping unrelated coverage", async (t) => {
-  const l = lab(t, 680);
-  await (await l.create()).sync();
-  const { reads, scans } = traceSweep(l);
-  const r = await l.create();
-  await r.start();
-  await r.sweep();
-  const [local, incoming] = reads.filter((path) => path.endsWith(".md"));
-  const i = l.slots.findIndex((_, i) => name(i) === incoming);
-  l.files.set(local, Buffer.from("replaced"));
-  l.files.set("Added.md", Buffer.from("added"));
-  assert.equal((await r.sync(new Set([local, "Added.md"]))).published, 2);
-  l.edit(i, 7);
-  assert.equal((await r.sync(new Set())).writes, 1);
-  assert.equal(scans.length, 0);
-  const first = new Set(reads);
-  reads.length = 0;
-  const resumed = await l.create();
-  await resumed.start();
-  assert.equal((await resumed.sweep()).remaining, 83);
-  assert.equal((await resumed.sweep()).checking, false);
-  assert.equal(reads.length, 383);
-  assert.deepEqual(
-    new Set(reads.filter((p) => first.has(p))),
-    new Set([local, incoming]),
-  );
-  assert.ok(reads.includes("Added.md"));
-  assert.deepEqual(new Set([...first, ...reads]), new Set(l.files.keys()));
-});
-
-test("a hidden edit escalates across a crash, including earlier files with unchanged metadata", async (t) => {
-  const l = lab(t, 600);
-  await (await l.create()).sync();
-  const { reads } = traceSweep(l);
-  const r = await l.create();
-  await r.start();
-  await r.sweep();
-  const prior = new Set(reads);
-  const notes = Array.from(l.files.keys()).filter((p) => p.endsWith(".md"));
-  const early = notes.find((p) => prior.has(p)),
-    late = notes.find((p) => !prior.has(p));
-  for (const p of [early, late]) {
-    const bytes = Buffer.from(l.files.get(p));
-    bytes[0] = 65;
-    l.files.set(p, bytes);
-  }
-  const matches = l.disk.matches;
-  let count = 0;
-  l.disk.matches = (...args) => {
-    if (++count > 300) throw Error("power loss");
-    return matches(...args);
-  };
-  await assert.rejects(r.sweep(), /power loss/);
-  l.disk.matches = matches;
-  reads.length = 0;
-  const resumed = await l.create();
-  await resumed.start();
-  const done = await resumed.sweep();
-  assert.equal(done.checking, false);
-  assert.equal(done.published, 1);
-  assert.equal(new Set(reads).size, 600);
-  for (const p of [early, late]) {
-    const slot = l.view.files.slotFor(p);
-    assert.equal(l.view.files.get(slot).text, l.files.get(p).toString());
-  }
-});
-
-test("a resume checks changed hints and newly indexed names ahead of random work", async (t) => {
-  const l = lab(t, 650);
-  l.disk.quickStat = (path) => ({ size: l.files.get(path)?.length, mtime: 1 });
-  l.disk.indexedPaths = () => new Set(l.files.keys());
-  await (await l.create()).sync();
-  const { reads } = traceSweep(l);
-  const first = await l.create();
-  await first.start();
-  await first.sweep();
-  const visited = reads.find((p) => p.endsWith(".md"));
-  reads.length = 0;
-  l.files.set(visited, Buffer.from("different length"));
-  l.files.set("New offline.md", Buffer.from("created"));
-  let publishedAt;
-  const r = await l.create({
-    remote: {
-      ...l.remote,
-      publish(w) {
-        publishedAt = reads.length;
-        return l.remote.publish(w);
-      },
-    },
-  });
-  await r.start();
-  const partial = await r.sweep();
-  assert.equal(partial.published, 2);
-  assert.equal(partial.checking, true);
-  assert.equal(publishedAt, 1);
-  assert.equal(reads[0], visited);
-  assert.equal((await r.sweep()).checking, false);
-  assert.equal(
-    l.view.files.get(l.view.files.slotFor(visited)).text,
-    "different length",
-  );
-  assert.ok(l.view.files.slotFor("New offline.md"));
-});
-
-test("a live edit confirmed in the same read group does not cause a full sweep", async (t) => {
+test("a live edit confirmed in the same read group is not sent twice", async (t) => {
   const l = lab(t, 680);
   await (await l.create()).sync();
   let edited,
@@ -882,92 +662,19 @@ test("a live edit confirmed in the same read group does not cause a full sweep",
     },
   });
   await r.start();
-  const stage = await r.sweep(() => {
+  const stage = await r.check(() => {
     const result = dirty;
     dirty = undefined;
     return result;
   });
   assert.equal(stage.published, 1);
-  assert.ok(stage.checking);
-  assert.equal(compared, 300);
+  assert.equal(stage.checking, false);
   assert.ok(publishedAt < 300);
-  const next = await r.sweep();
-  assert.equal(next.remaining, 81);
-  assert.equal((await r.sweep()).checking, false);
-  assert.equal(compared, 681);
+  assert.equal(compared, 680);
   assert.equal(
     l.view.files.get(l.view.files.slotFor(edited)).text,
     "live edit",
   );
-});
-
-test("budgeted sweeps prioritize recent files and keep taking older files across restarts", async (t) => {
-  const l = lab(t, 32);
-  const recent = new Set(Array.from({ length: 24 }, (_, i) => name(i)));
-  const stamp = Date.now();
-  l.disk.quickStat = (path) => ({
-    size: l.files.get(path)?.length,
-    mtime: recent.has(path) ? stamp : 1,
-  });
-  await (await l.create()).sync();
-  const { reads, scans } = traceSweep(l);
-  // All files, including a large PNG, are larger than this tiny budget.
-  // A fresh process each time has to use the durable cursor to stay fair.
-  const sweepBudget = { recentMs: 86400000, maxBytes: 1 };
-  for (let i = 0; i < 32; i++) {
-    const r = await l.create({ sweepBudget });
-    await r.start();
-    const result = await r.sweep();
-    assert.equal(reads.length, i + 1);
-    assert.equal(recent.has(reads[i]), i % 4 !== 3);
-    assert.equal(result.remaining ?? 0, 31 - i);
-  }
-  assert.deepEqual(new Set(reads), new Set(l.files.keys()));
-  assert.deepEqual(scans, [32]);
-});
-
-test("an elapsed idle budget stops between read groups, and an explicit audit still checks every file", async (t) => {
-  const l = lab(t, 40);
-  await (await l.create()).sync();
-  const { reads, scans } = traceSweep(l);
-  const r = await l.create({
-    sweepBudget: { maxMs: 100, reserveMs: 25, now: () => reads.length * 10 },
-  });
-  await r.start();
-  assert.equal((await r.sweep()).remaining, 32);
-  assert.equal((await r.sweep()).remaining, 24);
-  assert.equal(new Set(reads).size, 16);
-  assert.equal((await r.audit()).checking, false);
-  assert.deepEqual(new Set(reads.slice(16)), new Set(l.files.keys()));
-  assert.deepEqual(scans, [56]);
-});
-
-test("byte-limited groups drain every file once and let stat discrepancies jump the queue", async (t) => {
-  const l = lab(t, 100);
-  l.disk.quickStat = (path) => ({ size: l.files.get(path)?.length, mtime: 1 });
-  await (await l.create()).sync();
-  const { reads, scans } = traceSweep(l);
-  l.files.set(name(3), Buffer.from("offline change"));
-  const maxBytes = 6000;
-  const r = await l.create({ sweepBudget: { maxBytes } });
-  await r.start();
-  let previous = 1;
-  for (let i = 0; i < 100; i++) {
-    const result = await r.sweep();
-    if (!i) {
-      assert.equal(reads[0], name(3));
-      assert.equal(result.published, 1);
-    }
-    const group = reads.slice(previous);
-    const bytes = group.reduce((n, p) => n + l.files.get(p).length, 0);
-    assert.ok(group.length === 1 || bytes <= maxBytes);
-    previous = reads.length;
-    if (!result.checking) break;
-  }
-  assert.equal(scans.length, 1);
-  assert.equal(new Set(reads).size, 100);
-  // The hinted replacement is a new installed version and gets its own turn.
-  assert.equal(reads.filter((p) => p !== name(3)).length, 99);
 });
 
 test("a 30 MiB edited attachment travels alone, retries exactly after restart and releases its encrypted pieces", async (t) => {
@@ -1165,7 +872,6 @@ test("a note already held for review by an earlier beta resolves itself", async 
   l.edit(0, 9);
   l.files.set(name(0), Buffer.from("stuck"));
   // Beta 19 saved the new root with the old row and listed the path.
-  const { journal } = await import("../shared/current-journal.mjs");
   const storage = journal(l.config(), l.store);
   const state = await storage.load();
   await storage.save({ ...state, held: [name(0)], confirmedBy: undefined });
@@ -2300,4 +2006,213 @@ test("a rename recorded after its new name was uploaded finishes by itself", asy
     assert.equal(l.view.files.get(slot).text, expected);
     assert.deepEqual([l.files.size, l.view.files.size], [2, 2]);
   }
+});
+
+// A disk with file dates and Obsidian's list of files, counting every read.
+function dated(l) {
+  const dates = new Map();
+  const reads = [];
+  let now = 1;
+  const index = () => new Set(l.files.keys());
+  Object.assign(l.disk, {
+    quickStat: (path) =>
+      l.files.has(path)
+        ? { size: l.files.get(path).length, mtime: dates.get(path) ?? 1 }
+        : undefined,
+    indexedPaths: index,
+    async matches(path, digest) {
+      reads.push(path);
+      return !!l.files.get(path) && hash(l.files.get(path)) === digest;
+    },
+  });
+  return {
+    reads,
+    dates,
+    put(path, text) {
+      l.files.set(path, Buffer.from(text));
+      dates.set(path, ++now);
+    },
+    async relaunch(options) {
+      reads.length = 0;
+      const r = await l.create(options);
+      const first = await r.start();
+      const last = first.checking ? await r.check() : first;
+      return { ...last, published: first.published + last.published };
+    },
+  };
+}
+test("a launch reads only new or changed files, however many there are", async (t) => {
+  const l = lab(t, 600);
+  const { reads, put, relaunch } = dated(l);
+  await (await l.create()).sync();
+  await relaunch();
+  assert.equal(new Set(reads).size, 600);
+  assert.equal((await relaunch()).checking, false);
+  assert.deepEqual(reads, []);
+  put(name(3), "changed offline");
+  l.files.set("New offline.md", Buffer.from("created"));
+  l.files.delete(name(4));
+  const { published, review } = await relaunch();
+  assert.equal(published, 2);
+  assert.deepEqual(review, [name(4)]);
+  assert.ok(reads.length <= 4, String(reads));
+  assert.equal(l.view.files.get(l.slots[3]).text, "changed offline");
+  assert.ok(l.view.files.slotFor("New offline.md"));
+});
+test("a file waiting for review does not make every launch read the vault", async (t) => {
+  const l = lab(t, 40);
+  const { reads, relaunch } = dated(l);
+  await (await l.create()).sync();
+  await relaunch();
+  l.files.delete(name(4));
+  await relaunch();
+  assert.deepEqual((await relaunch()).review, [name(4)]);
+  assert.ok(reads.length <= 1, String(reads));
+});
+test("a same-length edit is sent, whether made offline or during an upload that ends with the app", async (t) => {
+  const l = lab(t, 3);
+  const { put, relaunch } = dated(l);
+  await (await l.create()).sync();
+  const text = () => l.view.files.get(l.slots[0]).text;
+  put(name(0), "- [ ] task");
+  const r = await l.create({
+    remote: {
+      ...l.remote,
+      publish(write) {
+        const done = l.remote.publish(write);
+        put(name(0), "- [x] task");
+        return done;
+      },
+    },
+  });
+  await r.sync();
+  assert.equal(text(), "- [ ] task");
+  await relaunch();
+  assert.equal(text(), "- [x] task");
+  await relaunch();
+  put(name(0), "- [-] task");
+  await relaunch();
+  assert.equal(text(), "- [-] task");
+});
+test("a date is not trusted within two seconds of the change", async (t) => {
+  const l = lab(t, 2);
+  const { reads, dates, put, relaunch } = dated(l);
+  await (await l.create()).sync();
+  put(name(0), "one");
+  const date = Date.now();
+  dates.set(name(0), date);
+  await relaunch();
+  await relaunch();
+  // The drive gives the next change the same date.
+  l.files.set(name(0), Buffer.from("two"));
+  await relaunch();
+  assert.deepEqual(reads, [name(0)]);
+  assert.equal(l.view.files.get(l.slots[0]).text, "two");
+});
+test("dates saved by earlier versions are not trusted, and are replaced once", async (t) => {
+  const l = lab(t, 20);
+  const { reads, relaunch } = dated(l);
+  await (await l.create()).sync();
+  await relaunch();
+  const old = journal(l.config(), l.store);
+  const state = await old.load();
+  await old.save({
+    ...state,
+    sweep: { v: 1, count: 20, bits: "////" },
+    rows: state.rows.map(([slot, { date, ...row }]) => [
+      slot,
+      { ...row, mtime: date },
+    ]),
+  });
+  // Changed after beta 29 read it, but before it saved the date.
+  const bytes = Buffer.from(l.files.get(name(0)));
+  bytes[0] ^= 1;
+  l.files.set(name(0), bytes);
+  assert.equal((await relaunch()).published, 1);
+  assert.equal(new Set(reads).size, 20);
+  await relaunch();
+  await relaunch();
+  assert.deepEqual(reads, []);
+  const after = await journal(l.config(), l.store).load();
+  assert.equal(after.sweep, undefined);
+  assert.ok(after.rows.every(([, row]) => !("mtime" in row)));
+});
+test("a long check that is interrupted continues where it stopped", async (t) => {
+  const l = lab(t, 700);
+  const { reads, relaunch } = dated(l);
+  await (await l.create()).sync();
+  const { matches } = l.disk;
+  l.disk.matches = (...args) => {
+    if (reads.length >= 600) throw Error("app closed");
+    return matches(...args);
+  };
+  await assert.rejects(relaunch(), /app closed/);
+  l.disk.matches = matches;
+  await relaunch();
+  assert.ok(reads.length < 200, String(reads.length));
+  await relaunch();
+  assert.deepEqual(reads, []);
+});
+test("a file removed during the check does not make it skip others", async (t) => {
+  const l = lab(t, 60);
+  const { reads, relaunch } = dated(l);
+  await (await l.create()).sync();
+  const changed = Buffer.from(l.files.get(name(57)));
+  changed[0] ^= 1;
+  l.files.set(name(57), changed);
+  const { matches } = l.disk;
+  l.disk.matches = async (...args) => {
+    if (reads.length === 8) l.write([{ slot: l.slots[2], value: null }]);
+    return matches(...args);
+  };
+  l.disk.trashVerified = async (path) => void l.files.delete(path);
+  const r = await l.create();
+  await r.start();
+  let told = false;
+  const result = await r.check(() => {
+    if (reads.length < 16 || told) return;
+    told = true;
+    return new Set();
+  });
+  assert.equal(result.published, 1);
+  assert.ok(new Set(reads).size >= 59);
+  await relaunch();
+});
+test("a file that cannot be read is reported and is not taken for a change", async (t) => {
+  const l = lab(t, 12);
+  const { relaunch } = dated(l);
+  await (await l.create()).sync();
+  const { matches } = l.disk;
+  l.disk.matches = async (path, digest) => {
+    if (path === name(5)) throw Error("locked");
+    return matches(path, digest);
+  };
+  const unread = [];
+  const onUnreadable = (path) => unread.push(path);
+  const result = await relaunch({ onUnreadable });
+  assert.deepEqual(result.review, []);
+  assert.equal(result.published, 0);
+  assert.deepEqual(unread, [name(5)]);
+});
+test("large files are read one at a time during a check", async (t) => {
+  const l = lab(t, 4);
+  const { relaunch } = dated(l);
+  const large = 3 * 1024 * 1024;
+  for (let i = 0; i < 6; i++)
+    l.files.set("Scan " + i + ".pdf", Buffer.alloc(large, i + 1));
+  const r = await l.create();
+  for (let i = 0; i < 9 && (await r.sync()).more; i++);
+  assert.equal(l.view.files.size, 10);
+  const { matches } = l.disk;
+  let open = 0,
+    peak = 0;
+  l.disk.matches = async (path, digest) => {
+    const { length } = l.files.get(path);
+    peak = Math.max(peak, (open += length));
+    await delay(2);
+    open -= length;
+    return matches(path, digest);
+  };
+  assert.equal((await relaunch()).checking, false);
+  assert.ok(peak >= large && peak <= 4 * 1024 * 1024, String(peak));
 });
