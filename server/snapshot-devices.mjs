@@ -1,6 +1,7 @@
 // A QR code lives only on the owner's authenticated connection. The public
 // endpoint can submit a scan and collect an approval for that exact device.
 // It cannot create an invitation, list members, or approve the request.
+import { maxDevices } from "./storage/current.mjs";
 import { validId, validSignature } from "../shared/wire.mjs";
 import { same, sha256Hex, validPublicKey } from "../shared/crypto.mjs";
 import { memberShape, authHash } from "../shared/pairing.mjs";
@@ -22,7 +23,7 @@ export function snapshotDevices(
   function open(by) {
     const me = members().find((m) => m.device === by);
     check(me);
-    let active, permission;
+    let active;
     function close() {
       if (active && pending.get(active.id) === active)
         pending.delete(active.id);
@@ -40,27 +41,19 @@ export function snapshotDevices(
       check(me.role === "owner");
       if (q.devices === "authorize") {
         check(["dashboard", "kit", "pair"].includes(q.purpose));
-        permission = access.issue(by, q.purpose, q.origin);
-        return permission;
+        return access.issue(by, q.purpose, q.origin);
       }
+      // A phone may have lost its connection while the browser was open. The
+      // private wait token, bound to this device, continues on a new one.
       if (q.devices === "authorized") {
-        check(permission && permission.wait === q.wait);
+        const purpose = access.purpose(q.wait);
         return {
-          approved: access.approved(
-            q.wait,
-            by,
-            permission.purpose,
-            permission.purpose === "kit",
-          ),
+          approved: access.approved(q.wait, by, purpose, purpose === "kit"),
         };
       }
       if (q.devices === "create") {
         if (access?.protected())
-          check(
-            permission &&
-              permission.wait === q.wait &&
-              access.approved(q.wait, by, "pair", true),
-          );
+          check(access.approved(q.wait, by, "pair", true));
         const {
           id,
           authHash: auth,
@@ -84,7 +77,7 @@ export function snapshotDevices(
             Number.isSafeInteger(expires) &&
             expires > time &&
             expires <= time + 300000 &&
-            additions().length < 32,
+            additions().length < maxDevices,
         );
         active = { id, auth, bundle, expires, ownerKey: me.key };
         pending.set(id, active);

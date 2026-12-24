@@ -1,6 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import {
+  chmodSync,
+  existsSync,
   linkSync,
   readdirSync,
   unlinkSync,
@@ -51,10 +53,19 @@ CREATE INDEX IF NOT EXISTS expiry ON holds(expires);
 // cause the service to offer an unauthenticated first-owner path.
 export function prepareSetup(dir) {
   const path = join(dir, "setup-code.txt");
-  const empty = () =>
-    readdirSync(dir).every((name) => name === "setup-code.txt");
-  check(empty(), "Set up requires an empty data directory.");
-  if (!readdirSync(dir).length)
+  // Nothing was linked as the vault yet, so an unfinished one holds nothing.
+  for (const name of readdirSync(dir))
+    if (/^creating-[0-9a-f]{48}\.sqlite(-journal)?$/.test(name))
+      unlinkSync(join(dir, name));
+  // A new Linux volume or a Mac folder may already hold these.
+  const usual = ["setup-code.txt", "lost+found", ".DS_Store"];
+  const other = () => readdirSync(dir).find((name) => !usual.includes(name));
+  const empty = () => !other();
+  check(
+    empty(),
+    "Setup needs an empty data folder. Found " + other() + " in " + dir + ".",
+  );
+  if (!existsSync(path))
     writeFileSync(path, newSetupCode() + "\n", {
       flag: "wx",
       mode: 0o600,
@@ -105,6 +116,7 @@ export function prepareSetup(dir) {
       const temporary = join(dir, "creating-" + id() + ".sqlite");
       try {
         const db = new DatabaseSync(temporary);
+        chmodSync(temporary, 0o600);
         try {
           db.exec(
             "PRAGMA synchronous=FULL; BEGIN IMMEDIATE;" +

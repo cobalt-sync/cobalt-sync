@@ -25,7 +25,7 @@ services:
     init: true
     restart: unless-stopped
     pids_limit: 80
-    mem_limit: 384m
+    mem_limit: 1g
 volumes:
   cobalt-sync-data:
     name: ${COBALT_SYNC_VOLUME:-${COMPOSE_PROJECT_NAME}_cobalt-sync-data}

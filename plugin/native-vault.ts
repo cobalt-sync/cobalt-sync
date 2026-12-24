@@ -123,6 +123,18 @@ export class NativeVault {
           continue;
         }
       }
+      // A crash while a new file was being written leaves only its staged copy.
+      for (const { name } of entries)
+        if (
+          !readOnly &&
+          /^\.cobalt-swap-[a-f0-9-]{36}\.json\.new$/.test(name) &&
+          !entries.some((entry) => entry.name === name.slice(0, -4))
+        ) {
+          const staged = this.path.join(dir, name);
+          const info = await this.stat(staged).catch(() => undefined);
+          if (info && Date.now() - info.mtimeMs > 3600_000)
+            await this.discard(staged).catch(() => undefined);
+        }
       for (const entry of entries) {
         const part = entry.name.normalize("NFC"),
           name = prefix + part;

@@ -14,6 +14,7 @@ import {
 } from "../shared/current-socket.mjs";
 import { currentRelay } from "./lab-relay.mjs";
 import { createLab } from "./current-lab.mjs";
+import { ChangingFile } from "../shared/files.mjs";
 import { ObsidianDisk } from "./obsidian-disk.mjs";
 import { fixture } from "./bench/current-fixture.mjs";
 
@@ -123,23 +124,24 @@ test("lost write acknowledgement survives restart and a newer local edit", async
   assert.equal(l.view.files.get(l.slots[0]).text, "Second edit");
   assert.equal(l.db.history(l.slots[0]).length, 3);
 });
-test("a competing save becomes a copy, while a disappearing file and untracked preexisting note wait for review", async (t) => {
+test("a competing save becomes a copy, a note from before setup is uploaded, and a disappearing file waits for review", async (t) => {
   const l = lab(t, 3);
   const replica = await l.create();
   l.files.set("Local.md", Buffer.from("private draft"));
-  assert.deepEqual((await replica.sync()).review, ["Local.md"]);
+  assert.deepEqual((await replica.sync()).review, []);
+  assert.equal(l.view.files.size, 4);
   l.files.set(name(0), Buffer.from("unsent"));
   l.files.delete(name(1));
   l.edit(0, 9);
   const reopened = await l.create();
   const { review } = await reopened.sync();
-  assert.deepEqual(new Set(review), new Set([name(1), "Local.md"]));
-  assert.equal(l.view.files.size, 4);
+  assert.deepEqual(review, [name(1)]);
+  assert.equal(l.view.files.size, 5);
   assert.equal(l.view.files.get(l.slots[0]).text, fixture(0, 9).text);
   assert.equal(l.files.get(name(0)).toString(), fixture(0, 9).text);
   assert.equal(l.files.get(draft(name(0), "unsent")).toString(), "unsent");
   assert.ok(!l.files.has(name(1)));
-  assert.equal((await reopened.sync(new Set())).review.length, 2);
+  assert.equal((await reopened.sync(new Set())).review.length, 1);
 });
 test("a changed editor at the final write boundary blocks replacement", async (t) => {
   const l = lab(t, 1);
@@ -513,7 +515,7 @@ test("a failed audit drains all reads and a retry checks even unreported paths",
   l.disk.matches = async () => {
     active++;
     try {
-      if (++reads === 3) throw Error("file unavailable");
+      if (++reads === 3) throw new ChangingFile("file unavailable");
       await delay(3);
       return true;
     } finally {
@@ -1284,7 +1286,7 @@ test("an interrupted first sync still publishes the copies it saved", async (t) 
   });
   await assert.rejects(first.sync(), /Closed/);
   const result = await (await l.create()).sync();
-  assert.deepEqual(result.review, ["Notes (conflict 12345678).md"]);
+  assert.deepEqual(result.review, []);
   const published = [...l.view.files.values()].map((f) => f.path);
   for (const i of [0, 1])
     assert(published.includes(draft(name(i), "mine " + i)));

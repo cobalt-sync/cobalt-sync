@@ -38,6 +38,7 @@ export const digest = (bytes) => sha256Hex(bytes);
 export const fold = (name) => name.normalize("NFC").toUpperCase();
 const extension =
   /\.(md|canvas|base|txt|csv|json|png|jpe?g|gif|webp|avif|pdf|mp3|m4a|ogg|wav|webm|mp4|mov)$/i;
+const recoveryKit = /(?:^|\/)cobalt-sync-recovery(?:[- (].*)?\.txt$/i;
 const deviceName =
   /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i;
 export function segment(s) {
@@ -69,12 +70,21 @@ export function isConflictCopy(path, hash) {
   const token = / \(conflict ([0-9a-f]{8,64})\)\.[^./]+$/.exec(path)?.[1];
   return !!token && hash.startsWith(token);
 }
+/** Why a file in the vault stays on this device, or undefined if it syncs.
+ * @param {string} path @param {number} size */
+export function unsyncedReason(path, size) {
+  if (size > maxBytes) return "larger than " + fileSize(maxBytes);
+  if (supported(path)) return;
+  if (!extension.test(path)) return "file type isn’t supported";
+  if (recoveryKit.test(path)) return "recovery kits never sync";
+  return "name doesn’t work on every device";
+}
 export function supported(name) {
   if (
     typeof name !== "string" ||
     name.length > 400 ||
     !extension.test(name) ||
-    /(?:^|\/)cobalt-sync-recovery(?:[- (].*)?\.txt$/i.test(name)
+    recoveryKit.test(name)
   )
     return false;
   const parts = name.split("/");

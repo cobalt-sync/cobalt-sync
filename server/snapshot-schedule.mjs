@@ -34,14 +34,20 @@ export function scheduleBackups(
   if (!hours || !keep) return () => {};
   const minute = 60_000;
   const day = 24 * 60 * minute;
-  let timer;
+  let timer,
+    stopped = false;
   function schedule(delay) {
     const step = Math.min(day, delay);
     timer = timers.setTimeout(() => {
       if (delay > step) return schedule(delay - step);
       if (!ready()) return schedule(minute);
       schedule(hours * 60 * minute);
-      save();
+      // Try a failed copy again soon, not a whole interval later.
+      save(() => {
+        if (stopped) return;
+        timers.clearTimeout(timer);
+        schedule(Math.min(hours, 1) * 60 * minute);
+      });
     }, step);
   }
   // Resume the interval after a restart. Otherwise a few restarts in one day
@@ -49,5 +55,8 @@ export function scheduleBackups(
   const interval = hours * 60 * minute;
   const due = last ? last + interval - Date.now() : 0;
   schedule(Math.max(minute, Math.min(due, interval)));
-  return () => timers.clearTimeout(timer);
+  return () => {
+    stopped = true;
+    timers.clearTimeout(timer);
+  };
 }

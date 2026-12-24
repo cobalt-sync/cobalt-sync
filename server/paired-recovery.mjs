@@ -1,3 +1,5 @@
+import { VaultError } from "./core/error.mjs";
+
 export function pairedRecovery(vault, handler) {
   let start = 0,
     attempts = 0,
@@ -60,7 +62,9 @@ export function pairedRecovery(vault, handler) {
         return respond(403, {});
       const result = handler.recover(data);
       return respond(result.pending ? 202 : 200, result);
-    } catch {
+    } catch (error) {
+      if (error instanceof VaultError)
+        return respond(error.status, { error: error.message });
       return respond(403, {
         error: pairing
           ? "Pairing ended. Create a new code on the other device."

@@ -23,7 +23,7 @@ function device(c, text) {
   const timers = [];
   const events = {};
   const on = (name, fn) => (events[name] = fn);
-  const file = { path: "n.md" };
+  const file = { path: "n.md", stat: { mtime: 1, size: text.length } };
   const view = Object.assign(new MarkdownView(), { file, data: text });
   view.getMode = () => "source";
   let plugin;
@@ -59,16 +59,21 @@ function device(c, text) {
   const off = [];
   const host = {
     app: {
-      workspace: { on, iterateAllLeaves: (fn) => fn({ view }) },
+      workspace: {
+        on,
+        iterateAllLeaves: (fn) => fn({ view }),
+        updateOptions() {},
+      },
       vault: { on, read: async () => text },
     },
     register: (fn) => off.push(fn),
     registerEvent() {},
     registerInterval() {},
-    registerEditorExtension: (create) => (plugin = create(cm)),
+    registerEditorExtension: ([create]) => (plugin = create(cm)),
   };
   const store = { has: () => false, write: async () => {} };
   const live = new module.exports.LiveEditor(
+    host,
     host,
     c,
     store,

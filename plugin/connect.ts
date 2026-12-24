@@ -17,6 +17,7 @@ import {
   Platform,
   Setting,
   requestUrl,
+  type RequestUrlParam,
 } from "obsidian";
 import { localPasskey } from "./recovery-passkey";
 import {
@@ -47,8 +48,19 @@ function fields(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+export class Unreachable extends Error {}
+async function requestUrlOrFail(request: RequestUrlParam) {
+  try {
+    return await requestUrl(request);
+  } catch {
+    throw new Unreachable(
+      "Can’t reach the server. Check the address and your connection.",
+    );
+  }
+}
+
 export const http = async (server: string, route: string, body: unknown) => {
-  const res = await requestUrl({
+  const res = await requestUrlOrFail({
     url: server + route,
     method: "POST",
     contentType: "application/json",
@@ -575,7 +587,7 @@ export class KitModal extends Modal {
           );
         },
       });
-      if (this.closed) return;
+      // The server has added this device now, so finish even if closed.
       await this.done(config);
       this.close();
       new Notice("Connected.");

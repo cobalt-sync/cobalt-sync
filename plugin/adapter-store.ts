@@ -31,6 +31,7 @@ export class AdapterStore implements Store {
   private chain: Promise<void> = Promise.resolve();
   onFailure?: (reason: string) => void;
   private failed = false;
+  private closed = false;
   private bytes = 0;
   private readonly adapter: DataAdapter;
   private readonly home: string;
@@ -144,21 +145,32 @@ export class AdapterStore implements Store {
         names.add(key.slice(prefix.length));
     return [...names].sort();
   }
-  private queue(run: () => Promise<void>) {
-    // Stop on the first failure. Later checkpoints must not get ahead of
-    // a frame that never reached disk.
-    const next = this.chain.then(() => {
-      if (this.failed) throw Error("Local sync storage is unavailable");
-      return run();
-    });
+  private queue(run: (again: boolean) => Promise<void>) {
+    // Later checkpoints must not get ahead of a write that never reached
+    // disk. Keep trying that one, since a locked file or a full disk passes.
+    const next = this.chain.then(() => this.attempt(run));
     this.chain = next.catch(() => {
-      if (this.failed) return;
       this.failed = true;
-      this.onFailure?.(
-        "Couldn’t save sync data. Check your storage and reopen the vault.",
-      );
     });
     return next;
+  }
+  private async attempt(run: (again: boolean) => Promise<void>) {
+    for (let n = 0; ; n++) {
+      if (this.failed) throw Error("Local sync storage is unavailable");
+      try {
+        return await run(n > 0);
+      } catch (error) {
+        if (this.closed) throw error;
+        if (n === 3)
+          this.onFailure?.("can’t save sync data. Check your free space.");
+        await new Promise((resolve) => {
+          window.setTimeout(resolve, Math.min(5000, 100 * 3 ** n));
+        });
+      }
+    }
+  }
+  close() {
+    this.closed = true;
   }
   write(key: string, text: string) {
     this.pin(key, text);
@@ -169,19 +181,27 @@ export class AdapterStore implements Store {
   // crash can leave a torn last line, which readers ignore.
   append(key: string, text: string) {
     const prior = this.files.get(key);
-    this.pin(key, (prior ?? "") + text);
-    return this.queue(async () => {
+    const whole = (prior ?? "") + text;
+    this.pin(key, whole);
+    return this.queue(async (again) => {
       const dest = this.full(key);
       const parts = key.split("/").slice(0, -1);
       for (let i = 1; i <= parts.length; i++)
         await this.ensure(this.full(parts.slice(0, i).join("/")));
-      if (!(await this.adapter.exists(dest)))
+      // A failed append may have left half a line behind.
+      if (again) await this.replace(dest, whole);
+      else if (!(await this.adapter.exists(dest)))
         await this.adapter.write(dest, text);
       else if (this.adapter.append) await this.adapter.append(dest, text);
       // Without an append call, write the whole log. Each later queued
       // append writes it again, so a skipped one is never lost.
       else await this.adapter.write(dest, this.files.get(key) ?? text);
     });
+  }
+  private async replace(dest: string, text: string) {
+    await this.adapter.write(dest + ".tmp", text);
+    if (await this.adapter.exists(dest)) await this.adapter.remove(dest);
+    await this.adapter.rename(dest + ".tmp", dest);
   }
   writeCold(key: string, text: string) {
     if (this.has(key)) throw Error("Duplicate sync record");
@@ -217,9 +237,7 @@ export class AdapterStore implements Store {
         await this.ensure(this.full(parts.slice(0, i).join("/")));
       // Superseded by a later write or removal: skip the stale copy.
       if ((this.files.get(key) ?? this.staged.get(key)) !== text) return;
-      await this.adapter.write(dest + ".tmp", text);
-      if (await this.adapter.exists(dest)) await this.adapter.remove(dest);
-      await this.adapter.rename(dest + ".tmp", dest);
+      await this.replace(dest, text);
       this.staged.delete(key);
     });
     job.then(done, done);

@@ -5,6 +5,13 @@ import { validId } from "./wire.mjs";
 import { acceptAdded } from "./paired-enrollment.mjs";
 import { socketUrl } from "./pairing.mjs";
 
+// The server closes with this code when the owner removed the device.
+export const removedCode = 4003;
+export class RemovedDevice extends Error {}
+// Bytes per second. A transfer slower than this is taken for a dead link.
+export const slowest = 64 * 1024;
+const patience = (bytes) => 30000 + (bytes / slowest) * 1000;
+
 export function encodeWrite({ packet, bodies }) {
   const parts = [];
   for (const item of [packet, ...bodies]) {
@@ -50,12 +57,12 @@ export function decodePairedWrite(bytes) {
 }
 
 export function pairedEndpoint(c) {
-  check(c.server && c.relay === socketUrl(c.server), "Use the paired server");
+  check(c.server && c.relay === socketUrl(c.server), "Wrong server address");
   const url = new URL(c.relay);
   check(
     url.protocol === "wss:" ||
       (url.protocol === "ws:" && url.hostname === "127.0.0.1"),
-    "Paired snapshots require HTTPS",
+    "Use an https:// address. Only a server on this computer works without it.",
   );
   return c.relay;
 }
@@ -117,13 +124,18 @@ export async function requestChannel(
     typing = false,
     ended = false,
     ready = false;
-  function close() {
+  /** @param {{code?: number}} [event] */
+  function close(event) {
     if (ended) return;
     ended = true;
     socket.close();
     if (pending) {
       clearTimeout(pending.timer);
-      pending.reject(Error("Snapshot connection closed"));
+      pending.reject(
+        event?.code === removedCode
+          ? new RemovedDevice("This device was removed")
+          : Error("Snapshot connection closed"),
+      );
       pending = undefined;
     }
     if (ready) disconnected();
@@ -150,16 +162,21 @@ export async function requestChannel(
       }
       check(pending);
       clearTimeout(pending.timer);
+      // A large answer follows. Its size says how long it may take.
+      if (Number.isSafeInteger(reply?.size) && reply.size >= 0) {
+        pending.timer = setTimeout(close, patience(reply.size));
+        return;
+      }
       pending.resolve(reply);
       pending = undefined;
     } catch {
       close();
     }
   };
-  function request(data) {
+  function request(data, wait = patience(data?.length ?? 0)) {
     check(!ended && !pending, "Snapshot connection unavailable");
     return new Promise((resolve, reject) => {
-      pending = { resolve, reject, timer: setTimeout(close, 30000) };
+      pending = { resolve, reject, timer: setTimeout(close, wait) };
       if (data !== undefined) {
         try {
           socket.send(Buffer.isBuffer(data) ? data : JSON.stringify(data));
@@ -226,7 +243,8 @@ export async function authenticateCurrent(
       if (paired && added) acceptAdded(c, added);
       return { snapshot, unchanged, proof: Buffer.from(proof, "base64") };
     },
-    read: (items) => request({ items }),
+    // An older server does not announce the size, so allow for a large file.
+    read: (items) => request({ items, sized: true }, 5 * 60000),
     // One superseded object, for merging. Older servers do not offer it.
     /** @param {string} version @returns {Promise<Buffer | undefined>} */
     async base(version) {

@@ -1,3 +1,4 @@
+import { VaultError } from "./core/error.mjs";
 import { dashboardAccess } from "./snapshot-access.mjs";
 import { snapshotDevices } from "./snapshot-devices.mjs";
 import { WebSocketServer } from "ws";
@@ -10,13 +11,17 @@ import {
   maxUpload,
   publication,
 } from "../shared/current-wire.mjs";
-import { decodePairedWrite } from "../shared/current-socket.mjs";
+import {
+  decodePairedWrite,
+  removedCode,
+  slowest,
+} from "../shared/current-socket.mjs";
 import { packPage } from "../shared/current-pack.mjs";
 import { vaultRoster } from "../shared/activation-identity.mjs";
 
 const maxLive = 1024 * 1024;
 
-export async function pairedHandler(vault) {
+export async function pairedHandler(vault, lastBackup) {
   const db = vault.openActive();
   try {
     db.tidy();
@@ -51,6 +56,7 @@ export async function pairedHandler(vault) {
         devices.invalidate();
         handler.disconnect((device) => !access.allowed(device));
       },
+      lastBackup,
     );
     const devices = snapshotDevices(
       vault.plan,
@@ -65,7 +71,7 @@ export async function pairedHandler(vault) {
       enrollments: db.enrollments,
       snapshot: (knownRoot, since, device) =>
         db.pairedSnapshot(knownRoot, holdTime, since, device),
-      renew: (lease) => db.renew(lease, holdTime),
+      renew: db.renew,
       read: (items) => packPage(db.read, items),
       release: db.release,
       publish: db.publish,
@@ -74,8 +80,16 @@ export async function pairedHandler(vault) {
       upgrade: handler.upgrade,
       receivePair: devices.receive,
       dashboard: access.dashboard,
+      files: () => db.overview().files,
       recover({ auth, member, origin, wait }) {
         vault.checkRecovery(auth);
+        // Someone with a removed device still knows the recovery key.
+        const open = access.kitOpen();
+        if (!access.protected() && access.removed().length && !open)
+          throw new VaultError(
+            403,
+            "Add a sign-in method in the dashboard before using the recovery kit.",
+          );
         if (access.protected()) {
           if (!wait)
             return {
@@ -91,7 +105,9 @@ export async function pairedHandler(vault) {
           )
             return { pending: { waiting: true } };
         }
-        return enroll(member);
+        const joined = enroll(member);
+        access.closeKit();
+        return joined;
       },
       async close() {
         try {
@@ -106,8 +122,11 @@ export async function pairedHandler(vault) {
     throw error;
   }
 }
-// How long a download may pause before the files it reads can go away.
+// How long a download may pause before the files it reads can go away. A
+// large page gets the time it takes on a slow connection.
 const holdTime = 60000;
+// No request before sign-in needs more than this.
+const maxGreeting = 65536;
 
 function currentRelay(roster, remote) {
   const server = new WebSocketServer({
@@ -121,20 +140,31 @@ function currentRelay(roster, remote) {
       if (peer !== except && peer.readyState === 1)
         peer.send(JSON.stringify({ changed: true }));
   }
-  server.on("connection", (socket) => {
+  server.on("connection", (socket, { socket: wire }) => {
+    let received = 0;
+    const greeting = (part) => {
+      if ((received += part.length) > maxGreeting) socket.terminate();
+    };
+    wire.on("data", greeting);
     const nonce = id();
     let device, lease, allowed, controls;
     const send = (reply) => socket.send(JSON.stringify(reply));
     const timer = setTimeout(() => socket.terminate(), 10000);
     const release = () => {
-      if (lease) remote.release(lease);
+      const token = lease;
       lease = allowed = undefined;
+      if (token) remote.release(token);
     };
     socket.on("close", () => {
       clearTimeout(timer);
       online.delete(socket);
       controls?.close();
-      release();
+      try {
+        release();
+      } catch (error) {
+        // It expires by itself, for example once a full disk has room again.
+        console.error("Could not end a download:", error.message);
+      }
     });
     socket.on("error", () => socket.terminate());
     socket.on("message", (bytes, binary) => {
@@ -147,7 +177,9 @@ function currentRelay(roster, remote) {
               auth.data.length === 1 &&
               auth.data[0] === nonce,
           );
-          check(remote.access.allowed(auth.device));
+          if (!remote.access.allowed(auth.device))
+            return socket.close(removedCode);
+          wire.off("data", greeting);
           socket.cobaltDevice = device = auth.device;
           clearTimeout(timer);
           online.add(socket);
@@ -220,14 +252,17 @@ function currentRelay(roster, remote) {
             lease &&
               query.items.every(([kind, key]) => allowed.has(kind + "/" + key)),
           );
-          remote.renew(lease);
-          socket.send(remote.read(query.items));
+          const page = remote.read(query.items);
+          remote.renew(lease, holdTime + (page.length / slowest) * 1000);
+          if (query.sized === true) send({ size: page.length });
+          socket.send(page);
         } else {
           check(lease && query.release === lease);
           release();
           send({ released: true });
         }
-      } catch {
+      } catch (error) {
+        if (device) console.error("Request failed:", error.message);
         socket.close(1008);
       }
     });

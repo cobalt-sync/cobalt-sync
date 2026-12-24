@@ -1,9 +1,20 @@
-import { MarkdownView, Notice, Platform, type Plugin, TFile } from "obsidian";
+import {
+  Component,
+  MarkdownView,
+  Notice,
+  Platform,
+  type Plugin,
+  TFile,
+  TFolder,
+} from "obsidian";
 import { watchDeletions } from "./deletions";
 import { currentReplica } from "../shared/current-replica.mjs";
 import { idleBudget } from "../shared/current-sweep.mjs";
-import type { connectCurrent } from "../shared/current-socket.mjs";
-import { supported, digest } from "../shared/files.mjs";
+import {
+  RemovedDevice,
+  type connectCurrent,
+} from "../shared/current-socket.mjs";
+import { supported, digest, unsyncedReason } from "../shared/files.mjs";
 import { idleChecks } from "./current-idle";
 import { ObsidianDisk, type Store } from "./io";
 import type { Config } from "./channel";
@@ -14,6 +25,23 @@ import { toneOfLabel } from "../shared/status.mjs";
 type Link = Awaited<ReturnType<typeof connectCurrent>>;
 // Someone is typing. The next attempt sees the saved text.
 const unsaved = "Open note has unsaved changes";
+const removed = "This device was removed";
+const offline = "Offline · trying again";
+
+// The editor shows every line ending as "\n" and hides a byte order mark. The
+// file may have either, for example when it was written on Windows.
+function shows(view: MarkdownView, expected?: string) {
+  const text = view.editor.getValue();
+  const plain = (s: string) => s.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const forms = [text, text.replace(/\n/g, "\r\n")];
+  if (view.data && plain(view.data) === text)
+    forms.push(view.data.replace(/^\uFEFF/, ""));
+  return forms.some(
+    (form) =>
+      digest(Buffer.from(form)) === expected ||
+      digest(Buffer.from("\uFEFF" + form)) === expected,
+  );
+}
 
 // Both entry points use this scheduler. Credentials and the transport come
 // from the caller. The session cannot fall back to a different protocol.
@@ -23,24 +51,34 @@ export class SnapshotSession {
     private connect: typeof connectCurrent,
     private paired: boolean,
   ) {
+    // Everything registered here ends with the session, not with the plugin.
+    this.scope = host.addChild(new Component());
     this.status = host.addStatusBarItem();
     const show = () => {
-      const status =
-        this.remaining === undefined
-          ? this.label
-          : this.label + " · " + this.remaining.toLocaleString() + " left";
-      new Notice([status, ...this.review.slice(0, 8)].join("\n"));
+      const more = this.review.length - 8;
+      const skipped = this.unsynced().length;
+      const lines = [this.label + this.progress(), ...this.review.slice(0, 8)];
+      if (more > 0) lines.push("and " + more + " more");
+      if (this.review.length || skipped)
+        lines.push(
+          ...(skipped ? [skipped + " not synced"] : []),
+          "See Settings → Cobalt Sync.",
+        );
+      new Notice(lines.join("\n"));
     };
     // Obsidian hides the status bar on phones.
     if (Platform.isMobile) {
       this.chip = new SyncChip(show);
       const move = () => this.drawChip();
-      host.registerEvent(this.app.workspace.on("active-leaf-change", move));
-      host.registerEvent(this.app.workspace.on("layout-change", move));
+      this.scope.registerEvent(
+        this.app.workspace.on("active-leaf-change", move),
+      );
+      this.scope.registerEvent(this.app.workspace.on("layout-change", move));
     }
     this.set("Starting");
-    host.register(() => {
+    this.scope.register(() => {
       this.stop();
+      this.status.remove();
       window.clearTimeout(this.chipTimer);
       this.chip?.remove();
       this.chip = undefined;
@@ -54,8 +92,16 @@ export class SnapshotSession {
   private get app() {
     return this.host.app;
   }
+  private readonly scope: Component;
   label = "Starting";
   review: string[] = [];
+  // Files that could not be read, since the last complete check.
+  private unread = new Map<string, string>();
+  // The owner's answer for missing files: put them back, or delete them.
+  private choice?: { paths: string[]; back: boolean };
+  private running = Promise.resolve();
+  private failures = 0;
+  private left = 0;
   private conflicts = new Map<string, string>();
   sequence = 0;
   nativeDisk = false;
@@ -90,20 +136,42 @@ export class SnapshotSession {
   private live?: LiveEditor;
   private replica?: Awaited<ReturnType<typeof currentReplica>>;
   private config!: Config;
+  private store?: Store;
   set(text: string) {
     this.label = text;
-    const progress =
-      text === "Checking local files" && this.remaining !== undefined
-        ? " · " + this.remaining.toLocaleString() + " left"
-        : "";
     this.status.setText(
-      (this.paired ? "Cobalt · " : "Cobalt Lab · ") + text + progress,
+      (this.paired ? "Cobalt · " : "Cobalt Lab · ") + text + this.progress(),
     );
     if (!this.chip) return;
     // A save that syncs at once should not make the header flicker.
     if (toneOfLabel(text, this.failing).kind === "busy")
       this.chipTimer ??= window.setTimeout(() => this.drawChip(), 400);
     else this.drawChip();
+  }
+  private progress() {
+    const left =
+      this.label === "Checking local files"
+        ? this.remaining
+        : this.label === "Syncing" && this.left;
+    return left ? " · " + left.toLocaleString() + " left" : "";
+  }
+  /** Files in this vault that stay on this device, and why. */
+  unsynced() {
+    const found = new Map(this.unread);
+    for (const { path, stat } of this.app.vault.getFiles()) {
+      const reason = unsyncedReason(path, stat.size);
+      if (reason) found.set(path, reason);
+    }
+    return [...found].map(([path, reason]) => ({ path, reason }));
+  }
+  /** Files that vanished from this device without a deletion in Obsidian. */
+  async missing() {
+    return ((await this.replica?.missing()) ?? []).map(({ path }) => path);
+  }
+  settleMissing(paths: string[], back: boolean) {
+    this.choice = { paths, back };
+    this.full = true;
+    this.schedule(undefined, 0);
   }
   private drawChip() {
     window.clearTimeout(this.chipTimer);
@@ -122,7 +190,9 @@ export class SnapshotSession {
     this.pending = true;
     if (this.busy) return;
     window.clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => void this.run(), ms);
+    this.timer = window.setTimeout(() => {
+      this.running = this.run();
+    }, ms);
   }
   private async open() {
     let link: Link | undefined;
@@ -160,11 +230,13 @@ export class SnapshotSession {
     const full = this.full;
     this.full = false;
     let retry = false;
+    let connected = false;
     let idleSlice = false;
     const handled = new Set(paths);
     const firstSlice = this.remaining === undefined;
     try {
-      this.set(this.checking ? "Checking local files" : "Syncing");
+      const activity = this.checking ? "Checking local files" : "Syncing";
+      if (this.label !== offline) this.set(activity);
       if (!this.link) {
         const link = await this.open();
         if (this.stopped) {
@@ -173,6 +245,16 @@ export class SnapshotSession {
         }
         if (audit) this.remoteChanged = true;
       }
+      connected = true;
+      this.set(activity);
+      if (this.choice) {
+        const { paths: chosen, back } = this.choice;
+        await this.replica.settleMissing(chosen, back);
+        this.choice = undefined;
+      }
+      // These are read again now, and reported again if that fails.
+      if (full) this.unread.clear();
+      for (const path of paths) this.unread.delete(path);
       const active = this.app.workspace.getActiveFile()?.path;
       if (this.starting && active && supported(active)) paths.add(active);
       if (audit) for (const path of paths) this.dirty.add(path);
@@ -181,7 +263,10 @@ export class SnapshotSession {
         if (!this.link) throw Error("Snapshot connection closed");
         if (!this.remoteChanged && !this.dirty.size) return;
         const changed = this.dirty;
-        for (const path of changed) handled.add(path);
+        for (const path of changed) {
+          handled.add(path);
+          this.unread.delete(path);
+        }
         this.dirty = new Set();
         this.remoteChanged = false;
         this.pending = this.full;
@@ -198,6 +283,8 @@ export class SnapshotSession {
       if (this.stopped) return;
       this.starting = false;
       this.failing = false;
+      this.failures = 0;
+      this.left = result.left ?? 0;
       this.checking = result.checking;
       this.remaining = result.remaining;
       idleSlice = audit && this.checking && !this.pending && !this.full;
@@ -206,7 +293,8 @@ export class SnapshotSession {
       this.review = result.review;
       this.writes += result.writes;
       this.published += result.published;
-      if (result.more) this.full = true;
+      // Without a known remainder, look through the whole vault again.
+      if (result.more && !result.left) this.full = true;
       if (result.more || this.checking) this.pending = true;
       if (!this.pending)
         this.set(this.review.length ? "Review files" : "Up to date");
@@ -221,13 +309,23 @@ export class SnapshotSession {
         // Reauthenticate the head and replay any live paths it was servicing.
         for (const path of handled) this.dirty.add(path);
         if (audit && !full && !this.full) this.starting = true;
-        else this.full = true;
+        // Nothing was checked or changed yet if there was no connection.
+        else this.full ||= connected || full;
         this.pending = retry = true;
         // Replacing the connection on purpose is not a problem to report.
         this.failing =
           !this.renewing &&
           !(error instanceof Error && error.message === unsaved);
-        this.set("Sync paused");
+        if (error instanceof RemovedDevice) {
+          this.set(removed);
+          this.stop();
+          new Notice(
+            "This device was removed from the vault. Your notes are still here. To connect it again, open Settings → Cobalt Sync.",
+            15000,
+          );
+          return;
+        }
+        this.set(connected ? "Sync paused" : offline);
         console.warn(
           "Cobalt Sync",
           error instanceof Error ? error.message : "Failed",
@@ -235,7 +333,10 @@ export class SnapshotSession {
       }
     } finally {
       this.busy = false;
-      if (this.renewing) retry = false;
+      if (this.renewing) {
+        retry = false;
+        this.failures = 0;
+      }
       this.renewing = false;
       this.announce();
       // Pause after the first sample and while editing. An idle vault can
@@ -243,7 +344,10 @@ export class SnapshotSession {
       if (this.pending) {
         const pause = firstSlice || performance.now() - this.lastInput < 2000;
         const delay = idleSlice ? (pause ? 1000 : 16) : 160;
-        this.schedule(undefined, retry ? 1500 : delay);
+        this.schedule(
+          undefined,
+          retry ? Math.min(30_000, 1500 * 2 ** this.failures++) : delay,
+        );
       }
     }
   }
@@ -267,6 +371,8 @@ export class SnapshotSession {
   async initialize(c: Config, store: Store) {
     const vault = this.app.vault;
     this.config = c;
+    this.store = store;
+    store.onFailure = (reason) => this.set("Sync paused · " + reason);
     if (this.stopped) return;
     const disk = new ObsidianDisk(this.app, vault.configDir);
     this.nativeDisk = !!disk.native;
@@ -288,7 +394,7 @@ export class SnapshotSession {
           view instanceof MarkdownView &&
           view.file?.path === name &&
           view.getMode() === "source" &&
-          digest(Buffer.from(view.editor.getValue())) !== expected
+          !shows(view, expected)
         )
           throw Error(unsaved);
       }
@@ -304,6 +410,14 @@ export class SnapshotSession {
       guard,
       onConflict: (path: string, copy: string) =>
         this.conflicts.set(path, copy),
+      onUnreadable: (path: string, error: unknown) => {
+        const { message } = error as Error;
+        this.unread.set(path, "couldn’t be read: " + message);
+      },
+      onProgress: (left: number) => {
+        this.left = left;
+        this.set(this.label);
+      },
       yieldWork,
       sweepBudget: idleBudget,
       mode: this.paired ? "paired" : "author",
@@ -328,6 +442,7 @@ export class SnapshotSession {
     const { replica: files } = this;
     this.live = new LiveEditor(
       this.host,
+      this.scope,
       c,
       store,
       (path) => files.installed(path),
@@ -337,45 +452,60 @@ export class SnapshotSession {
       if (file instanceof TFile && supported(file.path))
         this.schedule(file.path);
     };
-    this.host.registerEvent(
+    this.scope.registerEvent(
       this.app.workspace.on("editor-change", (_, { file }) => {
         this.lastInput = performance.now();
         // Without the synced text, clashing edits become two notes instead.
         if (file) void files.editing(file.path).catch(() => undefined);
       }),
     );
-    this.host.registerEvent(this.app.workspace.on("file-open", onChange));
-    this.host.registerEvent(vault.on("create", onChange));
-    this.host.registerEvent(
+    this.scope.registerEvent(this.app.workspace.on("file-open", onChange));
+    this.scope.registerEvent(vault.on("create", onChange));
+    this.scope.registerEvent(
       vault.on("modify", (file) => {
         if (!this.live?.later(file.path)) onChange(file);
       }),
     );
-    this.host.registerEvent(vault.on("delete", onChange));
+    this.scope.registerEvent(vault.on("delete", onChange));
     const replica = this.replica;
-    const capture = (path: string) =>
-      replica.capture(path).catch(() => undefined);
-    const record = (row: ReturnType<typeof capture>, to: string | null) => {
-      void row
-        .then((value) => replica.record(value, to))
+    // Read the installed versions before the file is gone.
+    const capture = (paths: string[]) =>
+      replica.captureAll(paths).catch(() => []);
+    const record = (
+      rows: ReturnType<typeof capture>,
+      to: string | null,
+      paths: string[],
+    ) => {
+      void rows
+        .then((found) => replica.record(found, to))
         .then(() => {
-          this.full = true;
-          this.schedule();
+          for (const path of paths) this.schedule(path);
         })
         .catch(() => this.set("Sync paused · could not save file change"));
     };
+    const inside = (file: unknown) =>
+      (file instanceof TFolder
+        ? vault.getFiles().filter((f) => f.path.startsWith(file.path + "/"))
+        : file instanceof TFile
+          ? [file]
+          : []
+      )
+        .map((f) => f.path)
+        .filter(supported);
     if (this.paired)
-      this.host.register(
+      this.scope.register(
         watchDeletions(
           this.app.fileManager,
-          (file) =>
-            !this.stopped && file instanceof TFile && supported(file.path)
-              ? { path: file.path, row: capture(file.path) }
-              : undefined,
-          (entry) => record(entry.row, null),
+          (file) => {
+            const paths = this.stopped ? [] : inside(file);
+            return paths.length
+              ? { path: file.path, paths, rows: capture(paths) }
+              : undefined;
+          },
+          ({ rows, paths }) => record(rows, null, paths),
         ),
       );
-    this.host.registerEvent(
+    this.scope.registerEvent(
       vault.on("rename", (file, oldPath) => {
         if (this.stopped) return;
         if (
@@ -384,7 +514,7 @@ export class SnapshotSession {
           supported(file.path) &&
           supported(oldPath)
         ) {
-          record(capture(oldPath), file.path);
+          record(capture([oldPath]), file.path, [oldPath, file.path]);
         } else {
           this.full = true;
           this.schedule();
@@ -393,7 +523,7 @@ export class SnapshotSession {
     );
     // Revisit files that changed silently after their turn in an earlier
     // sweep, even if the vault stays open. Never restart an ongoing sweep.
-    this.host.registerInterval(
+    this.scope.registerInterval(
       window.setInterval(
         () => {
           if (
@@ -427,17 +557,17 @@ export class SnapshotSession {
       this.link?.close();
       this.schedule(undefined, 0);
     };
-    this.host.registerDomEvent(window, "online", reconnect);
+    this.scope.registerDomEvent(window, "online", reconnect);
     let hidden = 0;
     if (Platform.isMobile)
-      this.host.registerDomEvent(activeDocument, "visibilitychange", () => {
+      this.scope.registerDomEvent(activeDocument, "visibilitychange", () => {
         if (activeDocument.hidden) {
           hidden = Date.now();
           this.live?.hidden();
         } else if (hidden && Date.now() - hidden > 3000) reconnect();
       });
     // Hidden windows may run timers only once a minute. A longer gap is sleep.
-    this.host.registerInterval(
+    this.scope.registerInterval(
       window.setInterval(() => {
         const gap = Date.now() - last;
         last = Date.now();
@@ -445,8 +575,16 @@ export class SnapshotSession {
       }, 20_000),
     );
   }
+  /** End this session and wait until nothing writes to the vault or its own
+   * records any more. */
+  async finish() {
+    this.host.removeChild(this.scope);
+    await this.running;
+    await this.store?.settled();
+  }
   stop() {
     if (this.stopped) return;
+    this.store?.close?.();
     this.lifetime.abort();
     window.clearTimeout(this.timer);
     this.opening?.abort();

@@ -7,7 +7,7 @@ import { vaultRoster, certificateId } from "./activation-identity.mjs";
 
 export function acceptAdded(c, added) {
   check(
-    Array.isArray(added) && added.length <= 32,
+    Array.isArray(added) && added.length <= 1000,
     "Invalid additional owners",
   );
   const keys = { ...c.keys };

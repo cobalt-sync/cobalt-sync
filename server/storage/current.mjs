@@ -1,4 +1,5 @@
 // Signed snapshot storage. All writes must extend this vault’s current inventory.
+import { VaultError } from "../core/error.mjs";
 import { memberShape, publicMember } from "../../shared/pairing.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { id, validId } from "../../shared/wire.mjs";
@@ -12,6 +13,10 @@ import {
   publication,
 } from "../../shared/current-wire.mjs";
 
+// Removed devices stay on the list, since their key still proves the files
+// they wrote.
+export const maxDevices = 100;
+
 export function openCurrent(path, roster, token) {
   const now = Date.now;
   check(validId(token) && validId(roster.space) && count(roster.epoch));
@@ -23,7 +28,8 @@ export function openCurrent(path, roster, token) {
       db.exec("COMMIT");
       return result;
     } catch (error) {
-      db.exec("ROLLBACK");
+      // On a full disk SQLite has already rolled back.
+      if (db.isTransaction) db.exec("ROLLBACK");
       throw error;
     }
   }
@@ -279,11 +285,15 @@ export function openCurrent(path, roster, token) {
     },
     enrollments: () => enrolled.map((m) => ({ ...m })),
     enroll(member) {
+      if (enrolled.length >= maxDevices)
+        throw new VaultError(
+          409,
+          "This vault has reached its limit of " + maxDevices + " devices.",
+        );
       check(
         memberShape(member) &&
           !member.removed &&
           member.role === "owner" &&
-          enrolled.length < 32 &&
           !roster.keys[member.device] &&
           !Object.values(roster.keys).includes(member.key),
         "Invalid new owner",
@@ -366,9 +376,10 @@ export function readAccess(db, keys) {
     db.prepare("SELECT policy FROM snapshot_access WHERE singleton=1").get()
       .policy,
   );
-  const { passkeys, removed, totp } = policy;
+  const { passkeys, removed, totp, kitUntil } = policy;
   check(
-    Array.isArray(passkeys) &&
+    (kitUntil === undefined || count(kitUntil)) &&
+      Array.isArray(passkeys) &&
       passkeys.length <= 12 &&
       passkeys.every(
         (k) =>
@@ -384,8 +395,7 @@ export function readAccess(db, keys) {
         (typeof totp.secret === "string" &&
           /^[A-Z2-7]{32}$/.test(totp.secret) &&
           count(totp.step) &&
-          count(totp.confirmed))) &&
-      (!!totp?.confirmed || passkeys.length > 0),
+          count(totp.confirmed))),
     "Invalid vault security settings",
   );
   return policy;

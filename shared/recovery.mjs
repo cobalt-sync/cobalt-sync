@@ -43,7 +43,6 @@ export function recoveryText({ server, space, epoch = 0, ownerRoot }) {
     "Open Obsidian → Settings → " +
       productName +
       " → Use recovery kit and choose this file.",
-    "Replace this file after removing any device.",
     "",
   ].join("\n");
 }

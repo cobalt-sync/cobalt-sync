@@ -1,6 +1,6 @@
 # Testing merge safety
 
-> For the snapshot release, see [setup and access](docs/SNAPSHOT-ACCESS.md) and [server operation](SELF-HOSTING.md). The following material includes the earlier engine and experimental tools.
+> For the snapshot release, see [server operation](SELF-HOSTING.md). The following material includes the earlier engine and experimental tools.
 
 For a two-computer drill, stress workloads and pass criteria, use the [reliability matrix](RELIABILITY.md).
 

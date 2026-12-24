@@ -1,28 +1,98 @@
-# Self-hosting Cobalt Sync
+# Self-hosting
 
-Use the snapshot server with an existing snapshot vault or a new empty local folder. Keep the data directory and the recovery kit backed up separately. For the pre-snapshot engine, see the [archived beta 11 guide](https://github.com/cobalt-sync/cobalt-sync/blob/0.1.1-beta.11/SELF-HOSTING.md).
+One container, one data folder. You need Docker, HTTPS with WebSocket support for other devices, and a local disk. One server holds one vault.
 
-## Existing snapshot servers
+## Set up a new server
 
-Keep your current mount, volume name, user, port, and HTTPS endpoint. Back up the database and check the restored copy before changing images. Leave `COBALT_SETUP=0`. Run one writable server per vault. Beta 19 of the plugin can use the beta 18 snapshot server.
+1. Get the source of the release you want to run and start it with setup allowed.
 
-## New server
+   ```sh
+   COBALT_SETUP=1 docker compose up -d --build
+   ```
 
-1. Use a fresh project directory with the [Compose file](compose.yaml) and source from the same release. Choose a persistent local volume. The service runs as UID and GID 1000 unless you set `COBALT_SYNC_UID` and `COBALT_SYNC_GID`.
-2. Run `COBALT_SETUP=1 docker compose up -d --build`. The default host port is bound to loopback. For remote access, put it behind HTTPS with WebSocket support. Forward the root path and preserve the origin. Use `http://127.0.0.1:8787` only for local testing.
-3. Read the private setup code with `docker compose exec cobalt-sync cat /data/setup-code.txt`. Follow the [first device instructions](docs/SNAPSHOT-ACCESS.md#first-device-on-a-new-server). The server deletes the code after the first owner connects.
-4. Run `docker compose up -d` with setup disabled. Check `docker compose ps` and verify that the dashboard opens from Obsidian. Connect additional devices from **Settings → Cobalt Sync → Add a device**.
+   It listens on `127.0.0.1:8787`. Put a reverse proxy or a private network such as Tailscale Serve in front of it for HTTPS. Forward the whole site, including WebSockets.
 
-## Private alpha builds
+2. Read the setup code. It works once.
 
-[Private Compose](compose.alpha.yaml) pulls the snapshot image after you authenticate to the registry. Use `COBALT_SYNC_IMAGE` to pin a tested image digest. The floating tag is `snapshot-alpha`. Earlier `alpha` and `pq-alpha` images and volumes are separate. Keep your existing volume mapping when updating.
+   ```sh
+   docker compose exec cobalt-sync cat /data/setup-code.txt
+   ```
+
+3. [Install the plugin](README.md#install-the-plugin). In Obsidian, choose **Settings → Cobalt Sync → Set up a new server** and enter the address, the code and your name. Notes already in this vault are uploaded.
+
+4. Save the recovery kit outside your vault, for example in a password manager.
+
+5. Start the server again without setup.
+
+   ```sh
+   docker compose up -d
+   ```
+
+6. Choose **Open dashboard** and add a passkey or an authenticator. Add a second one in case you lose the first. The last one cannot be removed in the dashboard.
+
+If setup stopped halfway, run it again. If the server was already created, connect with the recovery kit.
+
+## Add and remove devices
+
+**Add.** On a connected device choose **Add a device**. On the new one, install the plugin and choose **Scan QR code** or **Paste link**. Type the eight digits it shows on the first device. The link works once, within five minutes. Notes on both devices are combined. If a note with the same name differs, both are kept.
+
+**Remove.** Open the dashboard on another device, choose **Remove** and confirm. This needs a sign-in method. The removed device keeps its own copy of your notes. See [what removal does and does not do](SECURITY-DESIGN.md#removing-a-device).
+
+**Disconnect.** **Settings → Cobalt Sync → Disconnect** stops syncing on this device and keeps its notes. Remove the old entry in the dashboard afterwards.
+
+A vault can have up to 100 added devices. Removed ones count.
+
+## Change the server address
+
+Move the data folder, or point the new name to the same server. Then on each device choose **Disconnect** and connect again: the first with **Use recovery kit**, entering the recovery key and the new address, the others with **Add a device**. Save a new recovery kit, since it contains the address.
+
+Passkeys are tied to the host name and stop working. Before moving, make sure you have an authenticator. Otherwise [clear the sign-in methods](RECOVERY.md#lost-every-sign-in-method).
+
+## Update
+
+Plugin and server can be updated in either order. Release notes say if a release needs more.
+
+1. Let your devices finish syncing.
+2. Make a copy of the database. `docker stop` first, so the copy is complete.
+
+   ```sh
+   docker stop cobalt-sync
+   cp -a /path/to/data /path/to/data-before-update
+   ```
+
+3. Get the new source, then run `docker compose up -d --build`. Keep the same data folder, user and port, and leave setup off.
+4. Check `docker compose ps` and that a device says **Up to date**.
+
+To go back, restore that copy with the version it came from. A newer database does not always work with an older server.
 
 ## Unraid
 
-The [template](templates/cobalt-sync.xml) uses UID 99, GID 100 and a read-only application filesystem. The data directory must be writable by that account on a local pool. Check the actual mapping before installing or updating. Keep SQLite off network shares and the user-share layer. For a new server only, set **Allow first setup** to 1, read the private code from the container console and return the setting to 0 after connecting.
+Use the [template](templates/cobalt-sync.xml). It runs as user 99, group 100.
 
-## Storage and backups
+- Put the data folder directly on a pool, such as the template’s `/mnt/cache/appdata/cobalt-sync-snapshot`. SQLite is not safe on `/mnt/user` or on a network share. The log warns about it.
+- Set **Allow first setup** to 1 for a new server only. Read the code with `cat /data/setup-code.txt` in the container’s console, and set it back to 0 after connecting.
 
-The snapshot server stores encrypted file data, the inventory and access settings together in `/data/vault.sqlite`. The older PostgreSQL, object-store and fixed-roster Compose overlays are historical test fixtures. They cannot be used to configure this image.
+- To update, stop the container, copy the data folder, then choose **Force update**, or change **Repository** to the image of the new release. Keep the data path and the other settings.
 
-Automatic copies go under `/data/backups/snapshots`. Compose exposes `COBALT_SYNC_BACKUP_HOURS` (default 24, maximum 720) and `COBALT_SYNC_BACKUP_KEEP` (default 7, maximum 365). Zero for either disables automatic copies. Each verified copy covers the full database, including retained file versions. Monitor free space as changes accumulate. See [recovery](RECOVERY.md) before restoring.
+## Backups
+
+The server checks and saves a copy of the whole database every 24 hours and keeps 7. The first one is made soon after your first sync. The dashboard shows the last one, and errors are in the container log. A failed backup is tried again after an hour.
+
+`COBALT_SYNC_BACKUP_HOURS` (up to 720) and `COBALT_SYNC_BACKUP_KEEP` (up to 365) change this. Zero turns backups off. In the Unraid template they are called **Hours between SQLite backups** and **SQLite backups to keep**.
+
+They are in `/data/backups/snapshots`, on the same disk. **Copy them to another place.** Before you need one, read [how to restore](RECOVERY.md#restore-the-server-from-a-backup).
+
+## What syncs
+
+Notes, canvases, bases, `.txt`, `.csv`, `.json`, images (PNG, JPEG, GIF, WebP, AVIF), PDF, audio (MP3, M4A, OGG, WAV) and video (MP4, MOV, WebM), up to 64 MB each. Names that some systems do not allow, such as `What next?.md`, stay on their device. Settings shows how many files are not synced, with names and reasons. Obsidian settings, themes and plugins are not synced.
+
+## Problems
+
+| You see                          | What to do                                                                                             |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Offline · trying again           | The server cannot be reached. Check the address in a browser, your VPN and the container.              |
+| Sync paused                      | The message or the developer console says why. It keeps trying.                                        |
+| Review files                     | Open Settings → Cobalt Sync. See [files that need a decision](RECOVERY.md#files-that-need-a-decision). |
+| This device was removed          | Choose **Disconnect**, then connect again.                                                             |
+| This device’s keys are missing   | Choose **Disconnect**, then connect again. Your notes stay.                                            |
+| Setup needs an empty data folder | The message names the file in the way.                                                                 |

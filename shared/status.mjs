@@ -97,6 +97,8 @@ export function toneOfLabel(label, failing = false) {
   if (label === "Sync paused on this device") return tone("paused", "Paused");
   if (label.startsWith("Sync paused ·") || label.startsWith("Sync held"))
     return tone("issue", "Sync paused");
+  if (label.startsWith("Offline")) return tone("off", "Offline");
+  if (label === "This device was removed") return tone("issue", "Removed");
   if (failing) return tone("off", "Not syncing");
   if (label === "Up to date") return tone("ok", "Synced");
   if (label === "Review files") return tone("issue", "Review");

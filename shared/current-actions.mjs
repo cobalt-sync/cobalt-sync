@@ -10,25 +10,34 @@ export function fileActions(c, store) {
     store.has(name) ? openLocal(c, name, store.read(name)) : [],
   );
   let saved = Promise.resolve();
+  let queued;
+  // Many actions at once, such as a moved folder, share one write. One failed
+  // write must not block the ones after it.
   function persist() {
-    const text = sealLocal(c, name, [...pending]);
-    // One failed write must not block the ones after it.
-    saved = saved.catch(() => {}).then(() => store.write(name, text));
-    return saved;
+    queued ??= saved = saved
+      .catch(() => {})
+      .then(() => {
+        queued = undefined;
+        return store.write(name, sealLocal(c, name, [...pending]));
+      });
+    return queued;
   }
   return {
     async list() {
       await saved.catch(persist);
       return new Map(pending);
     },
-    async record(row, to) {
-      if (!row) return;
-      check(supported(row.path) && (to === null || supported(to)));
-      const prior = pending.get(row.slot);
-      if (prior && prior.version === row.version && prior.to === row.path) {
-        if (to === prior.path) pending.delete(row.slot);
-        else pending.set(row.slot, { ...prior, to });
-      } else pending.set(row.slot, { ...row, to });
+    async record(rows, to) {
+      const list = [rows ?? []].flat();
+      if (!list.length) return;
+      for (const row of list) {
+        check(supported(row.path) && (to === null || supported(to)));
+        const prior = pending.get(row.slot);
+        if (prior && prior.version === row.version && prior.to === row.path) {
+          if (to === prior.path) pending.delete(row.slot);
+          else pending.set(row.slot, { ...prior, to });
+        } else pending.set(row.slot, { ...row, to });
+      }
       await persist();
     },
     moved(path) {

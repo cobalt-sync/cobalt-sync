@@ -67,10 +67,15 @@ function changes(base, side) {
       continue;
     }
     if (!open) out.push((open = { from: at, to: at, lines: [] }));
-    if (added) open.lines.push(...value);
+    if (added) append(open.lines, value);
     else open.to = at += value.length;
   }
   return out;
+}
+
+// Spreading a very long list into push() overflows the stack.
+function append(list, items) {
+  for (const item of items) list.push(item);
 }
 
 function mergeLines(base, local, incoming) {
@@ -109,12 +114,13 @@ function mergeLines(base, local, incoming) {
         }
       }
     }
-    out.push(...base.slice(at, start));
+    append(out, base.slice(at, start));
     const [l, r] = taken.map((edits) => {
       const lines = [];
       let from = start;
       for (const edit of edits) {
-        lines.push(...base.slice(from, edit.from), ...edit.lines);
+        append(lines, base.slice(from, edit.from));
+        append(lines, edit.lines);
         from = edit.to;
       }
       return lines.concat(base.slice(from, end));
@@ -125,7 +131,7 @@ function mergeLines(base, local, incoming) {
         ? l
         : settle(base.slice(start, end), l, r);
     if (!settled) return;
-    out.push(...settled);
+    append(out, settled);
     at = end;
   }
   return out.concat(base.slice(at));
@@ -206,7 +212,7 @@ function mergeNote(...notes) {
     const [b, l, i] = parts.map((p) => p.fields?.get(name));
     const field = mergeField(b, l, i);
     if (!field) return;
-    header.push(...field);
+    append(header, field);
   }
   const kept = base.fields
     ? local.fields && incoming.fields

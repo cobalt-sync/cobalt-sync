@@ -1,5 +1,7 @@
 import {
   FileSystemAdapter,
+  Modal,
+  Notice,
   PluginSettingTab,
   Setting,
   type Plugin,
@@ -14,7 +16,7 @@ import {
 } from "../shared/paired-state.mjs";
 import { removeOldArchive } from "../shared/old-archive.mjs";
 import { AdapterStore } from "./adapter-store";
-import { checkProviders, loadDevice, saveDevice } from "./boot";
+import { checkProviders, forgetDevice, loadDevice, saveDevice } from "./boot";
 import type { Config } from "./channel";
 import { SnapshotSession } from "./snapshot-session";
 import { listDevices, type PairMode } from "./snapshot-devices";
@@ -40,7 +42,10 @@ export async function installRecovered(
 }
 
 export async function checkNewVault(plugin: Plugin) {
-  if (loadDevice(plugin)) throw Error("This vault is already connected.");
+  if (loadDevice(plugin))
+    throw Error(
+      "This vault is already connected. Choose Disconnect in Settings → Cobalt Sync first.",
+    );
   const adapter = plugin.app.vault.adapter;
   const conflict = await checkProviders(
     plugin,
@@ -49,9 +54,69 @@ export async function checkNewVault(plugin: Plugin) {
   if (conflict) throw Error(conflict);
   if (await adapter.exists(plugin.manifest.dir! + "/writer"))
     throw Error(
-      "This vault is already configured. Open a new vault to connect another device.",
+      "This vault still has sync records. Choose Disconnect in Settings → Cobalt Sync first.",
     );
 }
+
+/** Forget the vault on this device. Its notes and files are not touched. */
+export async function disconnect(plugin: Plugin, session: SnapshotSession) {
+  await session.finish();
+  forgetDevice(plugin);
+  const { adapter } = plugin.app.vault;
+  const dir = plugin.manifest.dir!;
+  const { folders } = await adapter.list(dir);
+  for (const folder of folders) {
+    const name = folder.slice(folder.lastIndexOf("/") + 1);
+    if (name === "writer" || /^current-[0-9a-f]{48}$/.test(name))
+      await adapter.rmdir(folder, true);
+  }
+  await setPaused(plugin, false);
+}
+
+class Confirm extends Modal {
+  constructor(
+    plugin: Plugin,
+    private title: string,
+    private text: string,
+    private action: string,
+    private run: () => Promise<void> | void,
+  ) {
+    super(plugin.app);
+  }
+  onOpen() {
+    this.modalEl.addClass("cobalt-sync-ui");
+    this.titleEl.setText(this.title);
+    this.contentEl.createEl("p", { text: this.text });
+    new Setting(this.contentEl)
+      .addButton((b) =>
+        b
+          .setWarning()
+          .setButtonText(this.action)
+          .onClick(async () => {
+            b.setDisabled(true);
+            try {
+              await this.run();
+            } catch (error) {
+              new Notice(error instanceof Error ? error.message : "Failed");
+            }
+            this.close();
+          }),
+      )
+      .addButton((b) => b.setButtonText("Cancel").onClick(() => this.close()));
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+}
+
+// A few names are enough to recognize what this is about.
+function names(paths: string[]) {
+  const more = paths.length - 8;
+  return (
+    paths.slice(0, 8).join(" · ") + (more > 0 ? " · and " + more + " more" : "")
+  );
+}
+const plural = (n: number) => n + (n === 1 ? " file" : " files");
 
 export class SnapshotSettings extends PluginSettingTab {
   constructor(
@@ -62,6 +127,8 @@ export class SnapshotSettings extends PluginSettingTab {
     private add: () => void,
     private setup: () => void,
     private owner: (purpose: "dashboard" | "kit") => void,
+    private restart: () => Promise<void>,
+    private leave: () => Promise<void>,
   ) {
     super(plugin.app, plugin);
     this.icon = "cloud-check";
@@ -107,35 +174,28 @@ export class SnapshotSettings extends PluginSettingTab {
         );
       return;
     }
-    const status = new Setting(el).setName("Snapshot sync");
-    const update = () =>
-      status.setDesc(
-        [current.label, ...current.review.slice(0, 8)].join(" · "),
-      );
-    update();
+    const status = new Setting(el).setName("Status").setDesc(current.label);
     status.addButton((b) =>
-      b.setButtonText("Refresh").onClick(() => {
-        update();
-        refreshDevices();
-      }),
+      b.setButtonText("Refresh").onClick(() => this.renderSettings()),
     );
-    new Setting(el)
-      .setName("Sync on this device")
-      .setDesc("Reopen the vault after changing this setting.")
-      .addToggle((b) => {
-        void this.plugin
-          .loadData()
-          .then((state: Record<string, unknown> | null) => {
-            b.setValue(!state?.paused).onChange(async (value) => {
-              await this.plugin.saveData({ ...state, paused: !value });
-              if (!value) {
-                current.stop();
-                current.set("Sync paused on this device");
-                update();
-              }
-            });
-          });
+    if (current.review.length)
+      void this.showReview(el.createDiv(), current).catch(() => undefined);
+    const unsynced = current.unsynced();
+    if (unsynced.length)
+      new Setting(el)
+        .setName(plural(unsynced.length) + " not synced")
+        .setDesc(
+          names(unsynced.map(({ path, reason }) => path + " (" + reason + ")")),
+        );
+    new Setting(el).setName("Sync on this device").addToggle((b) => {
+      void readPaused(this.plugin).then((paused) => {
+        b.setValue(!paused).onChange(async (value) => {
+          b.setDisabled(true);
+          await setPaused(this.plugin, !value);
+          await this.restart();
+        });
       });
+    });
     let server = "",
       canInvite = false;
     try {
@@ -175,7 +235,73 @@ export class SnapshotSettings extends PluginSettingTab {
       void listDevices(this.plugin, target);
     };
     refreshDevices();
+    new Setting(el)
+      .setName("Disconnect this vault")
+      .setDesc(
+        "Stop syncing here. You can then connect again, for example after your server got a new address.",
+      )
+      .addButton((b) =>
+        b
+          .setButtonText("Disconnect")
+          .onClick(() =>
+            new Confirm(
+              this.plugin,
+              "Disconnect this vault?",
+              "Your notes stay on this device. Edits that haven’t synced yet stay only here. The device remains in the dashboard until you remove it there.",
+              "Disconnect",
+              this.leave,
+            ).open(),
+          ),
+      );
   }
+  private async showReview(el: HTMLElement, current: SnapshotSession) {
+    const missing = await current.missing();
+    const other = current.review.filter((path) => !missing.includes(path));
+    if (missing.length) {
+      const settle = (back: boolean) => {
+        current.settleMissing(missing, back);
+        el.empty();
+      };
+      new Setting(el)
+        .setName(plural(missing.length) + " missing on this device")
+        .setDesc(
+          "Removed outside Obsidian. Your other devices still have them: " +
+            names(missing),
+        )
+        .addButton((b) =>
+          b
+            .setCta()
+            .setButtonText("Put back")
+            .onClick(() => settle(true)),
+        )
+        .addButton((b) =>
+          b
+            .setButtonText("Delete everywhere")
+            .onClick(() =>
+              new Confirm(
+                this.plugin,
+                "Delete " + plural(missing.length) + " on every device?",
+                "Your other devices move them to their vault’s trash folder. " +
+                  names(missing),
+                "Delete everywhere",
+                () => settle(false),
+              ).open(),
+            ),
+        );
+    }
+    if (other.length)
+      new Setting(el)
+        .setName(plural(other.length) + " to check")
+        .setDesc(
+          "Changed or renamed in two places at once, or unreadable. Rename the file here to continue: " +
+            names(other),
+        );
+  }
+}
+
+async function setPaused(plugin: Plugin, paused: boolean) {
+  const state = (await plugin.loadData()) as Record<string, unknown> | null;
+  await plugin.saveData({ ...state, paused });
 }
 
 async function readPaused(plugin: Plugin) {
@@ -199,10 +325,10 @@ export async function detectDevice(
   try {
     const raw = loadDevice(plugin);
     if (raw) return { raw, paused: await readPaused(plugin) };
-    if (
-      !(await plugin.app.vault.adapter.exists(plugin.manifest.dir! + "/writer"))
-    )
-      return null;
+    // Sync records without keys cannot be continued, only disconnected.
+    const { adapter } = plugin.app.vault;
+    const known = await adapter.exists(plugin.manifest.dir! + "/writer");
+    return known ? { raw: "", paused: false } : null;
   } catch {
     // Stay disconnected until the next successful load.
   }
@@ -219,7 +345,7 @@ export function resumePaired(plugin: Plugin, device: Device | undefined) {
   const { signal } = session;
   async function resume(identity: Device | undefined) {
     try {
-      if (!identity) throw Error("Missing device");
+      if (!identity) throw Error("Unknown device");
       if (identity.paused) {
         session.set("Sync paused on this device");
         return;
@@ -266,7 +392,11 @@ export function resumePaired(plugin: Plugin, device: Device | undefined) {
         await session.initialize(pairedConfig(c, route) as Config, projection);
     } catch {
       if (!signal.aborted)
-        session.set("Sync paused · could not verify snapshot");
+        session.set(
+          identity?.raw === ""
+            ? "Sync paused · this device’s keys are missing. Disconnect in Settings → Cobalt Sync, then connect again."
+            : "Sync paused · could not open this device’s sync records",
+        );
     }
   }
   void resume(device);

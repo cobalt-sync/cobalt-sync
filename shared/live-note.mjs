@@ -166,6 +166,7 @@ export class LiveNotes {
   closed(path) {
     if (!this.open.delete(path)) return;
     this.post(path, { t: "bye" });
+    this.inbox = this.inbox?.filter((m) => m.p !== path);
   }
   // After a lost connection each side may have typed on without the other.
   connected() {

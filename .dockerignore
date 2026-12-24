@@ -13,6 +13,7 @@
 !server/paired-backup.mjs
 !server/paired-host.mjs
 !server/paired-recovery.mjs
+!server/reset-sign-in.mjs
 !server/snapshot-access.mjs
 !server/snapshot-backup-worker.mjs
 !server/snapshot-dashboard.mjs

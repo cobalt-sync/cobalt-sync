@@ -7,7 +7,13 @@ import { VaultError } from "./core/error.mjs";
 
 // Only open links issued by the paired socket, or from an authenticated
 // recovery attempt. Browser tokens never double as polling credentials.
-export function dashboardAccess(db, members, invalidate, now = Date.now) {
+export function dashboardAccess(
+  db,
+  members,
+  invalidate,
+  lastBackup = () => undefined,
+  now = Date.now,
+) {
   let policy = db.securityState();
   const enabled = () => !!policy.totp?.confirmed || policy.passkeys.length > 0;
   const allowed = (device) => !policy.removed.includes(device);
@@ -17,9 +23,7 @@ export function dashboardAccess(db, members, invalidate, now = Date.now) {
   check(
     policy.removed.every(
       (d) => validId(d) && members().some((m) => m.device === d),
-    ) &&
-      members().some((m) => owner(m.device)) &&
-      (!policy.removed.length || enabled()),
+    ) && members().some((m) => owner(m.device)),
     "Invalid vault access policy",
   );
   const links = new Map(),
@@ -27,6 +31,10 @@ export function dashboardAccess(db, members, invalidate, now = Date.now) {
     waits = new Map();
   let failures = 0,
     reset = 0;
+  // Recovery can be tried by anyone who has the kit or a removed device. Each
+  // wrong code after the fifth doubles the wait, up to an hour.
+  let wrong = 0,
+    retry = 0;
   function prune() {
     for (const list of [links, sessions, waits])
       for (const [k, v] of list) if (v.until <= now()) list.delete(k);
@@ -141,6 +149,7 @@ export function dashboardAccess(db, members, invalidate, now = Date.now) {
     check(s.purpose === "dashboard" && owner(s.device));
     return {
       ...db.overview(),
+      backup: lastBackup(),
       totp,
       passkeys,
       devices: members()
@@ -189,9 +198,20 @@ export function dashboardAccess(db, members, invalidate, now = Date.now) {
         reset = now() + 60000;
         failures = 0;
       }
-      if (failures >= 8)
-        throw new VaultError(429, "Wait a minute before trying again.");
-      failures++;
+      const recovering = s.purpose === "recover";
+      const guess = recovering && !q.response;
+      if (guess ? now() < retry : !recovering && failures >= 8)
+        throw new VaultError(
+          429,
+          guess
+            ? "Too many wrong codes. Wait and try again later."
+            : "Wait a minute before trying again.",
+        );
+      // Count it before checking, so parallel attempts gain nothing.
+      if (guess) {
+        if (++wrong >= 5)
+          retry = now() + Math.min(60, 2 ** (wrong - 5)) * 60000;
+      } else if (!recovering) failures++;
       const ok = q.response
         ? await factor.signIn({
             rpID,
@@ -202,7 +222,8 @@ export function dashboardAccess(db, members, invalidate, now = Date.now) {
         : await factor.totpUse(q.code);
       if (!ok)
         throw new VaultError(403, "Check the code or wait for the next one.");
-      failures--;
+      if (guess) wrong = retry = 0;
+      else if (!recovering) failures--;
       check(s.until > now());
       if (s.purpose !== "dashboard") {
         s.entry.approved = true;
@@ -276,9 +297,16 @@ export function dashboardAccess(db, members, invalidate, now = Date.now) {
   return {
     issue,
     approved,
+    purpose: (wait) => waits.get(wait)?.purpose,
     allowed,
     protected: enabled,
     removed: () => [...policy.removed],
+    // Opened on the server for an owner who has no device left.
+    kitOpen: () => policy.kitUntil > now(),
+    closeKit: () => {
+      const { kitUntil: _, ...rest } = policy;
+      if (policy.kitUntil) change(rest);
+    },
     dashboard,
   };
 }

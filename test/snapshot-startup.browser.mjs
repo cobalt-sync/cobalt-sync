@@ -59,6 +59,10 @@ async function boot({ source, raw, mode }) {
       register(fn) {
         cleanup.push(fn);
       }
+      addChild(child) {
+        cleanup.push(() => child.off.splice(0).forEach((fn) => fn()));
+        return child;
+      }
       registerObsidianProtocolHandler() {}
       addCommand() {}
       addSettingTab() {}
@@ -67,6 +71,7 @@ async function boot({ source, raw, mode }) {
           setText(label) {
             if (label !== "Cobalt · Starting") finish(label);
           },
+          remove() {},
         };
       }
       async loadData() {
@@ -83,6 +88,12 @@ async function boot({ source, raw, mode }) {
     },
     PluginSettingTab: class {
       containerEl = document.createElement("div");
+    },
+    Component: class {
+      off = [];
+      register(fn) {
+        this.off.push(fn);
+      }
     },
     Modal: class {},
     Platform: {},
@@ -181,6 +192,6 @@ test("packaged startup defers storage, validates off-thread and stops before syn
       start.push("worker", "result " + valid, "terminated");
     if (valid) start.push("providers");
     assert.deepEqual(calls, start, mode);
-    assert.match(label, valid ? /Sync held/ : /could not verify snapshot/);
+    assert.match(label, valid ? /Sync held/ : /could not open/);
   }
 });

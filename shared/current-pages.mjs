@@ -39,7 +39,8 @@ function stage(page, request, cache) {
   return index;
 }
 
-async function fetchPages(pending, request, cache) {
+// Calls `stored` with the digests of each page, before asking for the next.
+export async function fetchPages(pending, request, cache, stored) {
   let cursor = 0;
   const queue = [];
   while (cursor < pending.length || queue.length) {
@@ -51,7 +52,8 @@ async function fetchPages(pending, request, cache) {
     }
     if (!queue.length) break;
     const page = await request(queue.slice());
-    queue.splice(0, stage(page, queue, cache));
+    const items = queue.splice(0, stage(page, queue, cache));
+    await stored?.(items.map(([, key]) => key));
   }
 }
 

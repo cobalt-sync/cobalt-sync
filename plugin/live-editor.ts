@@ -1,6 +1,6 @@
 import { Annotation, Transaction } from "@codemirror/state";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import { MarkdownView, type App, type Plugin } from "obsidian";
+import { MarkdownView, type App, type Component, type Plugin } from "obsidian";
 import {
   LiveNotes,
   liveBox,
@@ -29,6 +29,7 @@ export class LiveEditor {
   private closed = false;
   constructor(
     private host: Plugin,
+    scope: Component,
     c: Config,
     store: Store,
     private installed: (path: string) => Promise<Installed | undefined>,
@@ -65,22 +66,23 @@ export class LiveEditor {
     };
     const update = (change: ViewUpdate) => this.update(change);
     const gone = (view: EditorView) => this.unbind(view);
-    host.registerEditorExtension(
+    const extension = [
       ViewPlugin.define((view) => ({
         update,
         destroy: () => gone(view),
       })),
-    );
+    ];
+    host.registerEditorExtension(extension);
     const { workspace } = host.app;
     const scan = () => this.scan();
-    host.registerEvent(
+    scope.registerEvent(
       host.app.vault.on("rename", (file, from) => {
         this.notes.renamed(from, file.path);
       }),
     );
-    host.registerEvent(workspace.on("file-open", scan));
-    host.registerEvent(workspace.on("layout-change", scan));
-    host.registerInterval(
+    scope.registerEvent(workspace.on("file-open", scan));
+    scope.registerEvent(workspace.on("layout-change", scan));
+    scope.registerInterval(
       window.setInterval(() => {
         this.scan();
         this.notes.tick();
@@ -89,8 +91,11 @@ export class LiveEditor {
             void this.identify(path).catch(() => undefined);
       }, 1000),
     );
-    host.register(() => {
+    scope.register(() => {
       this.closed = true;
+      // Obsidian keeps the array, so emptying it takes the extension away.
+      extension.length = 0;
+      workspace.updateOptions();
       this.persist();
       for (const { timer } of this.due.values()) window.clearTimeout(timer);
       for (const view of [...this.bound.keys()]) this.unbind(view);
@@ -135,18 +140,31 @@ export class LiveEditor {
       this.notes.opened(path, row);
   }
   private binding = new Set<EditorView>();
+  // Text that did not match its file, such as one with Windows line endings.
+  // Reading the same version again would not change that.
+  private unfit = new WeakMap<EditorView, string>();
   private bind(cm: EditorView, view: MarkdownView) {
     const target = view.file!;
     const { path } = target;
-    if (this.binding.has(cm) || !supported(path)) return;
+    if (
+      this.binding.has(cm) ||
+      !supported(path) ||
+      cm.state.doc.length > liveLimit ||
+      [...this.bound.values()].some((b) => b.path === path)
+    )
+      return;
+    const version = path + "/" + target.stat.mtime + "/" + target.stat.size;
+    if (this.unfit.get(cm) === version) return;
     this.binding.add(cm);
     void (async () => {
-      const [saved, version] = await Promise.all([
+      const [saved, row] = await Promise.all([
         this.app.vault.read(target),
         this.installed(path),
       ]);
       // Start only from text that matches the file, byte for byte.
       const text = cm.state.doc.toString();
+      if (saved !== text && saved.replace(/\r\n?/g, "\n") === text)
+        this.unfit.set(cm, version);
       if (
         this.closed ||
         view.file?.path !== path ||
@@ -157,7 +175,7 @@ export class LiveEditor {
       )
         return;
       this.bound.set(cm, { view, path, text });
-      this.notes.opened(path, version);
+      this.notes.opened(path, row);
     })()
       .catch(() => undefined)
       .finally(() => this.binding.delete(cm));

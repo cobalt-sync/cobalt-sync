@@ -50,6 +50,13 @@ export function saveDevice(plugin: Plugin, c: Record<string, unknown>) {
   if (loadDevice(plugin) !== serialized)
     throw Error("Could not save this device in secret storage.");
 }
+/** Forget the keys of this vault. Obsidian has no call to remove a secret. */
+export function forgetDevice(plugin: Plugin) {
+  plugin.app.saveLocalStorage(legacyKey, null);
+  plugin.app.secretStorage.setSecret(secretId(plugin), "");
+  if (loadDevice(plugin)) throw Error("Could not remove the saved keys.");
+}
+
 // Commit the new epoch before accepting or producing any frames with it.
 export function saveEpoch(plugin: Plugin, c: Config) {
   const existing = loadDevice(plugin);

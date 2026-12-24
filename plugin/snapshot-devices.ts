@@ -9,7 +9,7 @@ import {
   receiveDevice,
 } from "../shared/snapshot-pair.mjs";
 import { loadDevice } from "./boot";
-import { deviceLabel, http, type Joined } from "./connect";
+import { deviceLabel, http, Unreachable, type Joined } from "./connect";
 import { scanView } from "./scan";
 import type { Config } from "./channel";
 
@@ -33,6 +33,36 @@ export async function ownerChannel(plugin: Plugin) {
   const text = await adapter.read(path);
   const route: unknown = readWriter(c, { has: () => true, read: () => text });
   return openDevices(pairedConfig(c, route));
+}
+
+// The browser can keep a phone away long enough to lose the connection. Ask
+// again on a new one, and return the connection to continue with.
+export async function confirmOwner(
+  plugin: Plugin,
+  el: HTMLElement,
+  channel: Control,
+  { url, wait }: { url: string; wait: string },
+  signal: AbortSignal,
+) {
+  let over = false;
+  try {
+    return await confirmBrowser(el, url, signal, async () => {
+      const ask = async () =>
+        (await channel.authorized(wait)) ? channel : undefined;
+      try {
+        return await ask();
+      } catch {
+        channel.close();
+        channel = await ownerChannel(plugin);
+        if (over) channel.close();
+        return ask();
+      }
+    });
+  } catch (error) {
+    over = true;
+    channel.close();
+    throw error;
+  }
 }
 
 export async function listDevices(plugin: Plugin, el: HTMLElement) {
@@ -72,21 +102,25 @@ export class AddSnapshotDevice extends Modal {
     const el = this.contentEl;
     el.createEl("p", { text: "Preparing a one-time link…" });
     try {
-      const channel = await ownerChannel(this.plugin);
+      let channel = await ownerChannel(this.plugin);
       if (this.closed) return channel.close();
       this.channel = channel;
       const ticket = await channel.authorize("pair");
       if (this.closed) return;
       if (!ticket.approved)
-        await confirmBrowser(el, ticket.url, this.cancel.signal, async () =>
-          (await channel.authorized(ticket.wait)) ? true : undefined,
+        this.channel = channel = await confirmOwner(
+          this.plugin,
+          el,
+          channel,
+          ticket,
+          this.cancel.signal,
         );
-      if (this.closed) return;
+      if (this.closed) return channel.close();
       const invite = await channel.create(ticket.wait);
       if (this.closed) return;
       el.empty();
       el.createEl("p", {
-        text: "On your other device, open an empty vault. Go to Settings → Cobalt Sync → Scan QR code or paste the link there.",
+        text: "On your other device, open an empty vault or one with the same notes. Go to Settings → Cobalt Sync → Scan QR code or paste the link there.",
       });
       const box = el.createDiv({ cls: "cobalt-sync-qr" });
       box.appendChild(
@@ -347,11 +381,16 @@ export class JoinSnapshotDevice extends Modal {
           el.createDiv({ cls: "cobalt-sync-match", text: result.waiting });
         }
         this.timer = window.setTimeout(() => void poll(), 2000);
-      } catch {
-        if (!this.closed)
-          this.paste(
-            "Couldn’t connect. Check the server and create a fresh link on the other device.",
-          );
+      } catch (error) {
+        if (this.closed) return;
+        // A dropped request is not an answer. The link still counts.
+        if (error instanceof Unreachable && Date.now() < link.until!) {
+          this.timer = window.setTimeout(() => void poll(), 2000);
+          return;
+        }
+        this.paste(
+          "Couldn’t connect. Check the server and create a fresh link on the other device.",
+        );
       }
     };
     next.onclick = async () => {

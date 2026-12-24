@@ -61,6 +61,7 @@ class Element {
     return this.createEl("span", opts);
   }
   prepend() {}
+  remove() {}
   ownerDocument = {
     addEventListener() {},
     removeEventListener() {},
@@ -91,17 +92,36 @@ class Element {
   focus() {}
   select() {}
 }
-class Plugin {
+class Component {
+  off = [];
+  register(fn) {
+    this.off.push(fn);
+  }
+  registerEvent() {}
+  addChild(child) {
+    return child;
+  }
+  removeChild(child) {
+    child.off.splice(0).forEach((fn) => fn());
+  }
+}
+class Plugin extends Component {
   manifest = { dir: ".obsidian/plugins/cobalt-sync" };
+  folder = ".obsidian/plugins/cobalt-sync/writer";
   app = {
     workspace: { onLayoutReady: (ready) => ready() },
     vault: {
-      getFiles: () => [{}],
+      getFiles: () => [{ path: "A.md", stat: { size: 1 } }],
       configDir: ".obsidian",
       adapter: {
         read: async (path) =>
           path.endsWith("/writer.json") ? this.writer : "[]",
         exists: async () => !!this.writer,
+        list: async () => ({ files: [], folders: [this.folder] }),
+        rmdir: async (path) => {
+          assert.equal(path, this.folder);
+          this.writer = this.folder = null;
+        },
       },
     },
     secretStorage: {
@@ -111,8 +131,8 @@ class Plugin {
       },
     },
     loadLocalStorage: () => null,
+    saveLocalStorage() {},
   };
-  register() {}
   registerObsidianProtocolHandler(id, fn) {
     this.protocol = fn;
   }
@@ -172,6 +192,12 @@ class Setting {
     this.button.setText(text);
     return this;
   }
+  setDisabled() {
+    return this;
+  }
+  setWarning() {
+    return this;
+  }
   setCta() {
     return this;
   }
@@ -194,6 +220,7 @@ class Parser {
 }
 const obsidian = {
   setIcon() {},
+  Component,
   Plugin,
   Notice: class {},
   PluginSettingTab: class {
@@ -275,7 +302,10 @@ test("an invite received during load waits for a confirmed empty device", async 
     } else {
       assert(!p.app.modal);
       assert(!p.tab.containerEl.find("Scan QR code"));
-      assert.match(p.label, /could not verify snapshot/);
+      assert.match(
+        p.label,
+        state === "existing" ? /keys are missing/ : /could not open/,
+      );
     }
   }
 });
@@ -378,4 +408,10 @@ test("packaged settings create the first device, open the dashboard, export a ki
   await modal().find("Continue").click();
   await until(() => modal()?.find("Copy link"));
   p.app.modal.close();
+  // Disconnecting forgets the keys and offers the first screen again.
+  el.find("Disconnect").click();
+  assert.match(p.app.modal.contentEl.nodes()[1].text, /Your notes stay/);
+  await modal().find("Disconnect").click();
+  await until(() => el.find("Use recovery kit"));
+  assert(!p.stored && !p.writer && !p.app.modal);
 });

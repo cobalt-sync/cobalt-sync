@@ -13,13 +13,17 @@ function setting(name, fallback, low, high) {
 const dir = process.env.DATA_DIR || "/data";
 const disk = checkDatabaseDir(dir);
 if (disk.level === "refuse") throw Error(disk.reason);
+if (disk.level === "warn") console.warn(disk.reason);
 const backups = {
   dir: process.env.BACKUP_DIR || join(dir, "backups"),
   hours: setting("BACKUP_HOURS", 24, 0, 720),
   keep: setting("BACKUP_KEEP", 7, 0, 365),
 };
+const saved = join(backups.dir, "snapshots");
 const server = await startPairedServer({
   dir,
+  lastBackup:
+    backups.hours && backups.keep ? () => lastBackup(saved) : undefined,
   setup: process.env.COBALT_SETUP === "1",
   host:
     process.env.HOST ||
@@ -35,8 +39,9 @@ let stopped = false;
 let busy = false;
 const stopBackups = scheduleBackups(
   backups,
-  server.ready,
-  () => {
+  // An empty vault has nothing to save yet.
+  () => server.files() > 0,
+  (failed) => {
     if (busy || stopped) return;
     try {
       const worker = new Worker(
@@ -44,25 +49,27 @@ const stopBackups = scheduleBackups(
         {
           workerData: {
             dir,
-            out: join(backups.dir, "snapshots"),
+            out: saved,
             keep: backups.keep,
           },
         },
       );
       busy = true;
       worker.once("message", () => console.info("Snapshot backup verified"));
-      worker.once("error", (e) =>
-        console.error("Snapshot backup failed", e.message),
-      );
+      worker.once("error", (e) => {
+        console.error("Snapshot backup failed", e.message);
+        failed();
+      });
       worker.once("exit", () => {
         busy = false;
       });
     } catch (error) {
       console.error("Could not start snapshot backup", error.message);
+      failed();
     }
   },
   globalThis,
-  lastBackup(join(backups.dir, "snapshots")),
+  lastBackup(saved),
 );
 for (const signal of ["SIGINT", "SIGTERM"])
   process.once(signal, async () => {

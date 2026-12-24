@@ -5,7 +5,11 @@ import { readFileSync } from "node:fs";
 import { deepStrictEqual, equal } from "node:assert/strict";
 
 const { metafile } = await build({
-  entryPoints: ["server/main.mjs", "server/snapshot-backup-worker.mjs"],
+  entryPoints: [
+    "server/main.mjs",
+    "server/reset-sign-in.mjs",
+    "server/snapshot-backup-worker.mjs",
+  ],
   platform: "node",
   format: "esm",
   packages: "external",

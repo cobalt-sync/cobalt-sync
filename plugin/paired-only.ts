@@ -10,6 +10,7 @@ import { KitModal, type Joined } from "./connect";
 import {
   checkNewVault,
   detectDevice,
+  disconnect,
   installRecovered,
   SnapshotSettings,
   resumePaired,
@@ -60,13 +61,25 @@ export default class PairedPlugin extends Plugin {
       }
       if (this.session) {
         new Notice(
-          "This vault is already connected. Open an empty vault on the new device.",
+          "This vault is already connected. Open the link in another vault, or choose Disconnect in Settings → Cobalt Sync first.",
         );
         return;
       }
       show(
         new JoinSnapshotDevice(this, mode, () => checkNewVault(this), finish),
       );
+    };
+    const restart = async () => {
+      await this.session?.finish();
+      if (unloaded) return;
+      this.session = undefined;
+      await start();
+    };
+    const leave = async () => {
+      if (!this.session) return;
+      await disconnect(this, this.session);
+      this.session = null;
+      refresh();
     };
     const add = () => show(new AddSnapshotDevice(this, refresh));
     const tab = new SnapshotSettings(
@@ -77,6 +90,8 @@ export default class PairedPlugin extends Plugin {
       add,
       setup,
       owner,
+      restart,
+      leave,
     );
     this.registerObsidianProtocolHandler(productId, (params) => {
       if (params.invite && params.pair && params.until) pair({ input: params });

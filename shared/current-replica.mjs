@@ -17,7 +17,7 @@ import {
 import {
   conflictPath,
   fold,
-  isConflictCopy,
+  ChangingFile,
   supported,
   maxBytes,
 } from "./files.mjs";
@@ -34,13 +34,14 @@ import {
   confirmAuthor,
   IndexedFiles,
   inventory,
+  openObject,
   openSaved,
   prepareBatch,
   signSuccessor,
   successor,
 } from "./current-client.mjs";
 import { mergeable, mergeLimit, mergeText } from "./text-merge.mjs";
-import { openDownload } from "./current-pages.mjs";
+import { fetchPages, openDownload } from "./current-pages.mjs";
 
 const hashOrMissing = (bytes) => bytes && hash(bytes);
 const data = (file) => file.bytes ?? Buffer.from(file.text);
@@ -51,6 +52,10 @@ function localValue(path, bytes) {
   }
   return { path, bytes };
 }
+
+// Too large, locked or not downloaded yet. One such file must never stop the
+// others from syncing.
+class Unreadable extends Error {}
 
 // Limit concurrent mobile file bridge calls. Always wait for every operation
 // in the group before returning an error or starting another sync.
@@ -74,15 +79,17 @@ async function grouped(rows, work, afterGroup) {
  *   hold(path: string, digest: string): boolean, publishing(path: string, digest: string): void,
  *   synced(path: string, digest: string, slot: string): void, wrote(path: string, digest: string): void }} Live
  */
-/** @typedef {{sequence:number,files:number,writes:number,published:number,review:string[],more:boolean,checking:boolean,remaining?:number}} SyncResult */
+/** @typedef {{sequence:number,files:number,writes:number,published:number,review:string[],more:boolean,left?:number,checking:boolean,remaining?:number}} SyncResult */
 export async function currentReplica(
   c,
   {
-    disk,
+    disk: files,
     store,
     remote,
     guard = (_name, _expected) => {},
     onConflict = (_path, _copy) => {},
+    onUnreadable = (_path, _error) => {},
+    onProgress = (_left) => {},
     live = /** @type {Live | undefined} */ (undefined),
     mode = "author",
     actions = mode === "paired",
@@ -91,6 +98,24 @@ export async function currentReplica(
     subtle = globalThis.crypto?.subtle,
   },
 ) {
+  // A file still being written is read again soon. Any other failure only
+  // concerns that file.
+  const failed = (path, error) => {
+    if (error instanceof ChangingFile) throw error;
+    onUnreadable(path, error);
+    throw new Unreadable(error.message);
+  };
+  const disk = Object.create(files, {
+    read: {
+      value: (path) => files.read(path).catch((error) => failed(path, error)),
+    },
+    matches: {
+      get: () =>
+        files.matches &&
+        ((path, digest) =>
+          files.matches(path, digest).catch((error) => failed(path, error))),
+    },
+  });
   const storage = journal(c, store, subtle);
   const pin =
     mode === "paired"
@@ -109,12 +134,18 @@ export async function currentReplica(
   // current disk contents. The receiver matches slot, version, batch and
   // author against the signed inventory before reusing a record. Only
   // project() may decide whether local bytes can be replaced or published.
+  let vouched;
   const resume = async () => {
     await materialize();
-    return { files: new Map(state.rows), confirmedBy: state.confirmedBy };
+    const confirmedBy = vouched === state ? pin : state.confirmedBy;
+    return { files: new Map(state.rows), confirmedBy };
   };
   let receive = openDownload(c, mode, resume);
   let cache = new Map();
+  // Files found on this device that did not fit in the last upload.
+  let waiting = new Set();
+  // Slots written by the download that this pass started with.
+  let arrived = new Set();
   let rotation;
   // An untouched note is its own last synced version. Only one with changes
   // that have not synced yet needs that text kept beside it.
@@ -307,8 +338,123 @@ export async function currentReplica(
       confirmedBy: undefined,
     });
   }
+  // Most of a first download is files that nothing here competes with. Write
+  // each page to disk and record it before asking for the next one. That
+  // keeps memory small, and closing the app never starts it over. Any file
+  // that needs a decision is left for the normal pass.
+  async function install({ rows }, verify) {
+    await materialize();
+    const known = new Set(state.rows.map(([slot]) => slot));
+    const fresh = new Map();
+    for (const [batch, slot, version, author] of rows)
+      if (!known.has(slot) && Object.hasOwn(c.keys, author))
+        fresh.set(version, { batch, slot, version, author });
+    // A few new files are held in memory together, like any other change.
+    if (fresh.size <= 8) return;
+    verify();
+    const names = new Set(state.rows.map(([, row]) => fold(row.path)));
+    for (const { path, to } of (await events.list()).values())
+      for (const name of [path, to]) if (name) names.add(fold(name));
+    const sound = state.confirmedBy === pin || !state.rows.length;
+    const batches = new Set([...fresh.values()].map(({ batch }) => batch));
+    const groups = new Map();
+    let left = fresh.size;
+    // What arrived before a connection was lost, and is still needed.
+    const kept = cache;
+    const store = new Map();
+    async function place(version) {
+      const { slot, ...row } = fresh.get(version);
+      const group = groups.get(row.batch);
+      check(
+        group.device === row.author &&
+          group.ops.some(([s, , next]) => s === slot && next === version),
+        "Wrong publication",
+      );
+      const file = openObject(c, row.author, slot, store.get(version));
+      const { path } = file;
+      const bytes = data(file);
+      const digest = hash(bytes);
+      if (names.has(fold(path))) return;
+      const actual = await disk.read(path);
+      if (actual && hash(actual) !== digest) return;
+      if (!actual) {
+        guard(path, undefined);
+        live?.wrote(path, digest);
+        await disk.replace(path, undefined, bytes, () =>
+          guard(path, undefined),
+        );
+      }
+      return () => {
+        cache.delete(version);
+        names.add(fold(path));
+        const { mtime } = disk.quickStat?.(path) ?? {};
+        const binary = !!file.bytes;
+        const size = bytes.length;
+        const added = { path, ...row, binary, size, digest, mtime };
+        placed.push([slot, added]);
+        arrived.add(slot);
+        live?.synced(path, digest, slot);
+      };
+    }
+    let placed = [];
+    async function keep() {
+      if (!placed.length) return;
+      const added = placed;
+      placed = [];
+      await save({
+        ...state,
+        rows: [...state.rows, ...added],
+        confirmedBy: undefined,
+      });
+    }
+    async function arrive(keys) {
+      for (const key of keys) {
+        cache.set(key, store.get(key));
+        if (batches.has(key)) groups.set(key, publication(c, store.get(key)));
+      }
+      const versions = keys.filter((key) => !batches.has(key));
+      try {
+        await grouped(
+          versions,
+          (version) =>
+            place(version).catch((error) => {
+              if (!(error instanceof Unreadable)) throw error;
+            }),
+          () => (placed.length >= 32 ? keep() : undefined),
+        );
+      } finally {
+        await keep();
+      }
+      for (const key of keys) store.delete(key);
+      onProgress((left -= versions.length));
+    }
+    const wanted = [
+      ...Array.from(batches, (batch) => ["batch", batch]),
+      ...Array.from(fresh.keys(), (version) => ["body", version]),
+    ];
+    const here = new Set();
+    for (const [, key] of wanted)
+      if (kept.has(key) && kept.has(fresh.get(key)?.batch ?? key)) {
+        here.add(key);
+        store.set(key, kept.get(key));
+      }
+    // The check at the end also needs the uploads of files already written.
+    const current = new Set(rows.flatMap(([batch, , body]) => [batch, body]));
+    cache = new Map([...kept].filter(([key]) => current.has(key)));
+    await arrive([...here]);
+    await fetchPages(
+      wanted.filter(([, key]) => !here.has(key)),
+      (items) => remote.read(items),
+      store,
+      arrive,
+    );
+    if (!arrived.size) return;
+    if (sound) vouched = state;
+    receive = openDownload(c, mode, resume);
+  }
   async function fetchView(complete = false) {
     const challenge = id();
+    arrived = new Set();
     const knownRoot =
       pin && state.confirmedBy === pin && !state.pending && !state.held.length
         ? state.root
@@ -335,6 +481,7 @@ export async function currentReplica(
     const { counter, restored } = snapshot;
     const lost = counter < state.counter;
     let valid = !partial;
+    let failed = true;
     try {
       if (partial) {
         check(knownRoot && !complete && !lost, "Unexpected changes");
@@ -357,17 +504,30 @@ export async function currentReplica(
         verifyHead(c, proof, root);
         receive = openDownload(c, mode, resume);
       }
+      if (events && !back) {
+        // The plugin was reinstalled, or its folder came from a backup. The
+        // server knows how many uploads this device has already made.
+        if (counter > state.counter && !state.pending)
+          state = { ...state, counter };
+        await install(snapshot, () => verifyHead(c, proof, root));
+      }
       const view = await receive(
         { inviter: c.inviter, challenge, proof, snapshot },
         (items) => remote.read(items),
         cache,
       );
       cache = new Map();
+      failed = false;
       return { view, root, back, counter, restored };
     } catch (error) {
       if (valid) throw error;
     } finally {
-      await remote.release(snapshot.lease);
+      try {
+        await remote.release(snapshot.lease);
+      } catch (error) {
+        // Without a connection, report what went wrong first.
+        if (!failed) throw error;
+      }
     }
     return fetchView(true);
   }
@@ -438,7 +598,11 @@ export async function currentReplica(
   async function reconcile(dirty, checking = false) {
     if (state.pending) await send();
     const intents = await events?.list();
-    if (intents?.size) dirty = undefined;
+    if (dirty) {
+      dirty = new Set([...dirty, ...waiting]);
+      for (const { path, to } of intents?.values() ?? [])
+        for (const name of [path, to]) if (name) dirty.add(name);
+    }
     const fetched = await fetchView();
     if (fetched.back) {
       await rebase(fetched);
@@ -448,7 +612,13 @@ export async function currentReplica(
     // A fresh signature authenticates the saved root. Check only the
     // requested rows on a clean restart. Any discrepancy needs the complete
     // namespace and a stable read before we can publish or replace anything.
-    if (!state.rows && unchanged && dirty && dirty.size <= maxChanges) {
+    if (
+      !state.rows &&
+      unchanged &&
+      dirty &&
+      dirty.size <= maxChanges &&
+      !intents?.size
+    ) {
       const wanted = [...dirty].filter(supported);
       const rows = await storage.lookup(wanted);
       let clean = true;
@@ -458,11 +628,12 @@ export async function currentReplica(
           clean = false;
           break;
         }
-        if (
-          disk.matches
-            ? !(await disk.matches(path, row.digest))
-            : hashOrMissing(await disk.read(path)) !== row.digest
-        ) {
+        const same = disk.matches
+          ? disk.matches(path, row.digest)
+          : disk
+              .read(path)
+              .then((bytes) => hashOrMissing(bytes) === row.digest);
+        if (!(await same.catch(() => false))) {
           clean = false;
           break;
         }
@@ -485,12 +656,33 @@ export async function currentReplica(
     const prior = unchanged ? view.files : new Map(state.rows),
       installed = unchanged ? undefined : new Map(prior);
     const held = new Set(state.held);
+    // Leave a change that needs an unreadable file for when it can be read.
+    const attempt = async (path, work) => {
+      try {
+        return await work();
+      } catch (error) {
+        if (!(error instanceof Unreadable)) throw error;
+        review.add(path);
+      }
+    };
+    // A file that cannot be read is reported and tried again later.
+    const readable =
+      (work) =>
+      async (...args) => {
+        try {
+          return await work(...args);
+        } catch (error) {
+          if (!(error instanceof Unreadable)) throw error;
+        }
+      };
     const seen = new Set(),
       review = new Set(),
       changes = [],
       audit = [];
+    const later = new Set();
     let writes = 0,
       more = false,
+      moving = false,
       bytes = 0,
       exact = true;
     // Recheck open editors at the adapter's write boundary as well.
@@ -508,7 +700,7 @@ export async function currentReplica(
       (!changes.length || bytes + size <= 8 * 1024 * 1024);
     function queue(slot, path, content) {
       if (handled.size && changes.length) {
-        more = true;
+        later.add(path);
         return;
       }
       if (content.length > maxBytes) {
@@ -516,7 +708,7 @@ export async function currentReplica(
         return;
       }
       if (!room(content.length)) {
-        more = true;
+        later.add(path);
         return;
       }
       const name = live && hash(content);
@@ -611,7 +803,7 @@ export async function currentReplica(
     for (const { to } of intents?.values() ?? []) if (to) targets.add(fold(to));
     const remains = async (path) =>
       !targets.has(fold(path)) && !!(await disk.read(path));
-    for (const [slot, recorded] of intents ?? []) {
+    async function act([slot, recorded]) {
       const old = prior.get(slot),
         incoming = view.files.get(slot);
       let item = recorded;
@@ -625,7 +817,7 @@ export async function currentReplica(
         item = { slot, path: old.path, version: old.version, to: item.to };
       if (!old || old.path !== item.path || old.version !== item.version) {
         done.set(slot, recorded);
-        continue;
+        return;
       }
       const local =
         item.to &&
@@ -638,23 +830,23 @@ export async function currentReplica(
         paths.add(item.to);
         copies.add(item.to);
         done.set(slot, recorded);
-        continue;
+        return;
       }
       if (item.to) seen.add(fold(item.to));
-      if (!incoming) continue;
+      if (!incoming) return;
       if (incoming.version !== old.version) {
         if (local && incoming.path !== old.path) {
           // Renamed in both places. The name already published stays.
           moved.set(slot, item.to);
-          continue;
+          return;
         }
         if (local && (await displaced(item.to, local))) {
           restored.add(slot);
-          continue;
+          return;
         }
         if (!local || view.files.slotFor(item.to)) {
           if (item.to && incoming.path !== item.to) review.add(item.to);
-          continue;
+          return;
         }
         // The installed row still describes the older version. Ask for the
         // whole inventory again if this write does not complete it.
@@ -665,13 +857,13 @@ export async function currentReplica(
           handled.add(slot);
           seen.add(fold(old.path));
           more = true;
-          continue;
+          return;
         }
         let content = await combine(slot, old, item.to, local, theirs);
         if (!content && (await preserve(item.to, local))) content = theirs;
         if (!content) {
           review.add(item.to);
-          continue;
+          return;
         }
         await write(item.to, local, content);
         handled.add(slot);
@@ -680,21 +872,25 @@ export async function currentReplica(
         live?.publishing(item.to, hash(content));
         changes.push({ slot, value: localValue(item.to, content) });
         bytes += content.length;
-        continue;
+        return;
       }
       const onlyCase = item.to && fold(item.path) === fold(item.to);
       if (!onlyCase && (await remains(item.path))) {
         done.set(slot, recorded);
-        continue;
+        return;
       }
       handled.add(slot);
       seen.add(fold(item.path));
       // A folder is many actions at once. Send as many as one batch allows.
+      if (changes.length >= maxChanges) {
+        moving = true;
+        return;
+      }
       const content = item.to && (await disk.read(item.to));
       const size = content?.length ?? 0;
       if (!room(size)) {
-        more = true;
-        continue;
+        moving = true;
+        return;
       }
       if (item.to === null || (content && (await displaced(item.to, content))))
         changes.push({ slot, value: null });
@@ -712,7 +908,7 @@ export async function currentReplica(
           fold(prior.get(owner)?.path ?? "") === fold(item.to)
         ) {
           changes.push({ slot, value: null });
-          continue;
+          return;
         }
         if (
           !content ||
@@ -722,7 +918,7 @@ export async function currentReplica(
         ) {
           review.add(item.path);
           review.add(item.to);
-          continue;
+          return;
         }
         claimed.add(fold(item.to));
         live?.publishing(item.to, hash(content));
@@ -730,11 +926,14 @@ export async function currentReplica(
         bytes += size;
       }
     }
+    for (const intent of intents ?? [])
+      await attempt(intent[1].to ?? intent[1].path, () => act(intent));
     // A held row keeps its old name even after another file takes it. Allow
     // the repeat here, since a strict index would stop the whole vault.
     const owners = unchanged
       ? undefined
       : new Map([...prior].map(([slot, row]) => [fold(row.path), slot]));
+    const place = (pair) => attempt(pair[1].path, () => project(pair));
     async function project([slot, file]) {
       if (handled.has(slot)) return;
       const old = prior.get(slot),
@@ -836,6 +1035,7 @@ export async function currentReplica(
         old.batch === file.batch &&
         old.author === file.author
       ) {
+        if (arrived.has(slot)) return;
         if (full || paths.has(path) || held.has(path)) audit.push([slot, old]);
         return;
       }
@@ -903,29 +1103,32 @@ export async function currentReplica(
         for (const path of paths) {
           if (!supported(path)) continue;
           const slot = view.files.slotFor(path);
-          if (!slot) continue;
+          if (!slot || handled.has(slot)) continue;
           const row = view.files.get(slot);
           seen.add(fold(path));
           if (row.path === path) audit.push([slot, row]);
         }
       } else if (!state.root && !paths.size)
-        await grouped([...view.files], project);
-      else for (const pair of view.files) await project(pair);
+        await grouped([...view.files], place);
+      else for (const pair of view.files) await place(pair);
       // Compare unchanged versions concurrently. Re-read any mismatch with
       // the normal stable-read checks before using its bytes. Keep outbound
       // ordering deterministic and memory bounded to one group.
-      await grouped(audit, async ([slot, old]) => {
-        if (
-          (full || checking) &&
-          disk.matches &&
-          (await disk.matches(old.path, old.digest))
-        )
-          return;
-        const actual = await disk.read(old.path);
-        if (!actual) return () => review.add(old.path);
-        if (hash(actual) !== old.digest)
-          return () => queue(slot, old.path, actual);
-      });
+      await grouped(
+        audit,
+        readable(async ([slot, old]) => {
+          if (
+            (full || checking) &&
+            disk.matches &&
+            (await disk.matches(old.path, old.digest))
+          )
+            return;
+          const actual = await disk.read(old.path);
+          if (!actual) return () => review.add(old.path);
+          if (hash(actual) !== old.digest)
+            return () => queue(slot, old.path, actual);
+        }),
+      );
       if (!unchanged)
         for (const [slot, old] of prior) {
           seen.add(fold(old.path));
@@ -942,7 +1145,14 @@ export async function currentReplica(
             const actual =
               placed && fold(placed.path) === fold(old.path)
                 ? undefined
-                : await disk.read(old.path);
+                : await disk.read(old.path).catch((error) => {
+                    if (!(error instanceof Unreadable)) throw error;
+                    return null;
+                  });
+            if (actual === null) {
+              review.add(old.path);
+              continue;
+            }
             if (actual) {
               const local = hash(actual);
               if (next) {
@@ -978,18 +1188,15 @@ export async function currentReplica(
         }
       for (const path of paths) {
         if (!supported(path) || seen.has(fold(path))) continue;
-        const content = await disk.read(path);
+        if (later.size) {
+          later.add(path);
+          continue;
+        }
+        const content = await readable(() => disk.read(path))();
         if (!content) continue;
         // A disk that ignores case may offer one file under two spellings.
         seen.add(fold(path));
-        // Files already on disk at first contact have no trusted ancestor.
-        if (
-          !copies.has(path) &&
-          (!state.root || held.has(path)) &&
-          !isConflictCopy(path, hash(content))
-        )
-          review.add(path);
-        else queue(id(), path, content);
+        queue(id(), path, content);
       }
     } catch (error) {
       // Remember the files already installed. Their new contents are not
@@ -1049,6 +1256,7 @@ export async function currentReplica(
       next.confirmedBy !== state.confirmedBy
     )
       await save(next);
+    waiting = later;
     const published = changes.length ? await send() : false;
     if (published)
       for (const { slot } of changes)
@@ -1063,7 +1271,16 @@ export async function currentReplica(
       review: [...review],
       // A fully verified publication does not invalidate the rest of
       // the vault. Edits made during upload stay in the plugin's dirty set.
-      more: more || (changes.length > 0 && (!published || !state.confirmedBy)),
+      more:
+        more ||
+        moving ||
+        later.size > 0 ||
+        (changes.length > 0 && (!published || !state.confirmedBy)),
+      // The rest is known. The next pass needs no complete scan for it.
+      left:
+        more || (changes.length > 0 && !published)
+          ? undefined
+          : later.size + Number(moving),
     };
   }
 
@@ -1142,10 +1359,14 @@ export async function currentReplica(
     async function compare(i) {
       const row = rows[i][1];
       if (rolling && state.rows[i]?.[1] !== row) return;
-      const matches = disk.matches
-        ? await disk.matches(row.path, row.digest)
-        : hashOrMissing(await disk.read(row.path)) === row.digest;
-      if (matches) mark(bits, i);
+      const matches = await (
+        disk.matches
+          ? disk.matches(row.path, row.digest)
+          : disk.read(row.path).then((b) => hashOrMissing(b) === row.digest)
+      ).catch((error) => {
+        if (!(error instanceof Unreadable)) throw error;
+      });
+      if (matches !== false) mark(bits, i);
       else mismatches.push(i);
     }
     async function compareGroup(offsets) {
@@ -1271,19 +1492,70 @@ export async function currentReplica(
       busy = false;
     }
   }
+  /** The versions these files have now, for an action about to be recorded.
+   * @param {string[]} paths */
+  async function captureAll(paths) {
+    if (!events) return [];
+    const wanted = paths.filter(
+      (path) => supported(path) && !state.held.includes(path),
+    );
+    // A note may still be uploading under a newer version.
+    const known = new Map();
+    const add = ([slot, file]) =>
+      file &&
+      known.set(file.path, { slot, path: file.path, version: file.version });
+    if (state.rows) state.rows.forEach(add);
+    else (await storage.lookup(wanted)).forEach(add);
+    state.pending?.entries.forEach(add);
+    return wanted.flatMap(
+      (path) => events.moved(path) ?? known.get(path) ?? [],
+    );
+  }
+  // Files this device had that are gone, without anything saying why.
+  /** @returns {Promise<{slot: string, path: string, version: string}[]>} */
+  async function missing() {
+    if (!events || !state.held.length) return [];
+    const intents = await events.list();
+    const held = new Set(state.held);
+    const rows = state.rows ?? (await storage.materialize());
+    const gone = [];
+    for (const [slot, row] of rows) {
+      const { path, version } = row;
+      if (!held.has(path) || intents.has(slot)) continue;
+      const there = await disk.read(path).catch(() => true);
+      if (!there) gone.push({ slot, path, version });
+    }
+    return gone;
+  }
+  /** Put these missing files back, or delete them on every device. Others
+   * may have gone missing since the owner was asked.
+   * @param {string[]} chosen @param {boolean} back */
+  async function settleMissing(chosen, back) {
+    check(!busy, "Sync already running");
+    const gone = (await missing()).filter(({ path }) => chosen.includes(path));
+    if (!back) return events.record(gone, null);
+    const slots = new Set(gone.map(({ slot }) => slot));
+    const paths = new Set(gone.map(({ path }) => path));
+    // Without a row the file is new to this device and is downloaded again.
+    await materialize();
+    await save({
+      ...state,
+      rows: state.rows.filter(([slot]) => !slots.has(slot)),
+      held: state.held.filter((path) => !paths.has(path)),
+      confirmedBy: undefined,
+    });
+    receive = openDownload(c, mode, resume);
+  }
   return {
-    /** @param {Set<string>} [dirty] */
-    async capture(path) {
-      if (!events || !supported(path) || state.held.includes(path)) return;
-      const previous = events.moved(path);
-      if (previous) return previous;
-      // The note may still be uploading under this version.
-      const sent = state.pending?.entries.find(([, f]) => f?.path === path);
-      if (sent) return { slot: sent[0], path, version: sent[1].version };
-      const row = await rowFor(path);
-      return row && { slot: row[0], path, version: row[1].version };
-    },
-    record: (row, to) => events?.record(row, to),
+    captureAll,
+    /** @param {string} path */
+    capture: async (path) => (await captureAll([path]))[0],
+    missing,
+    settleMissing,
+    /** @param {{slot: string, path: string, version: string}[]
+     *   | {slot: string, path: string, version: string} | undefined} rows
+     * @param {string | null} to */
+    record: async (rows, to) => events?.record(rows, to),
     /** @param {string} path @returns {Promise<{digest: string, slot: string} | undefined>} */
     installed: async (path) => {
       const row = await rowFor(path);

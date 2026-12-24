@@ -1,6 +1,6 @@
 # Developing Cobalt Sync
 
-> For the snapshot release, see [setup and access](docs/SNAPSHOT-ACCESS.md) and [server operation](SELF-HOSTING.md). The following material includes the earlier engine and experimental tools.
+> For the snapshot release, see [server operation](SELF-HOSTING.md). The following material includes the earlier engine and experimental tools.
 
 Use synthetic data only. [Setup](SELF-HOSTING.md) · [Release checks](ALPHA.md) · [Test guide](TESTING.md) · [Walkthrough](walkthrough.html) · [Plan](PLAN.md)
 

@@ -4,8 +4,8 @@ import { recoveryText } from "../shared/recovery.mjs";
 import { recoveryKey, vaultSecret } from "../shared/pairing.mjs";
 import { loadDevice } from "./boot";
 import { http, deviceLabel, type Joined } from "./connect";
-import { browserLink, confirmBrowser } from "./browser-confirm";
-import { ownerChannel } from "./snapshot-devices";
+import { browserLink } from "./browser-confirm";
+import { confirmOwner, ownerChannel } from "./snapshot-devices";
 import type { Config } from "./channel";
 
 type Kit = { server: string; space: string; ownerRoot: string; epoch?: number };
@@ -100,9 +100,7 @@ export class SnapshotOwner extends Modal {
         return;
       }
       if (!ticket.approved)
-        await confirmBrowser(el, ticket.url, signal, async () =>
-          (await channel!.authorized(ticket.wait)) ? true : undefined,
-        );
+        channel = await confirmOwner(this.plugin, el, channel, ticket, signal);
       if (signal.aborted || el.ownerDocument.hidden) return this.close();
       const c = JSON.parse(loadDevice(this.plugin) ?? "null") as Config;
       if (
@@ -250,16 +248,21 @@ export class SnapshotSetup extends Modal {
         await this.preflight();
         if (this.closed) return;
         const device = await setup.create(http);
-        if (this.closed) return;
+        // The server belongs to this vault now, so finish even if closed.
         await this.finish(device);
         this.close();
         new Notice("Vault created. Open the dashboard to secure your account.");
-      } catch {
+      } catch (error) {
         if (this.closed) return;
+        el.querySelector("[role=alert]")?.remove();
         el.createEl("p", {
-          text: "Couldn’t finish setup. If the server was created, restore from the kit you just saved. Otherwise, check the server and try again.",
+          cls: "cobalt-sync-connect-error",
+          text:
+            (error instanceof Error ? error.message + " " : "") +
+            "Try again. If the server says it is already set up, close this and choose Use recovery kit with the kit you just saved.",
           attr: { role: "alert" },
         });
+        start.disabled = false;
       }
     };
   }

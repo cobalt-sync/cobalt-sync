@@ -57,6 +57,21 @@ test("initial backup waits for a delayed first setup and starts a fresh daily in
   stop();
   assert(!time.pending());
 });
+test("a failed backup is tried again within the hour", () => {
+  const time = clock();
+  let count = 0;
+  const stop = scheduleBackups(
+    { hours: 24, keep: 7 },
+    () => true,
+    (failed) => ++count === 1 && failed(),
+    time,
+  );
+  assert.equal(time.tick(), 60000);
+  assert.equal(time.tick(), 60000 + 3600000);
+  assert.equal(count, 2);
+  assert.equal(time.tick(), 60000 + 3600000 + 86400000);
+  stop();
+});
 test("a 720-hour interval takes thirty days without overflowing the timer", () => {
   const time = clock();
   let count = 0;

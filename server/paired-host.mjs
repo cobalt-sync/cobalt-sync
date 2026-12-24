@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { prepareSetup } from "./snapshot-setup.mjs";
 import { dashboardPage, dashboardRequest } from "./snapshot-dashboard.mjs";
@@ -12,11 +12,18 @@ export async function startPairedServer({
   host = "127.0.0.1",
   port = 0,
   setup = false,
+  lastBackup = undefined,
 }) {
   let handler, recover;
   async function open() {
+    // It holds the authenticator secret. Older versions left it readable.
+    try {
+      chmodSync(join(dir, "vault.sqlite"), 0o600);
+    } catch {
+      // Another account owns the file. Its permissions are that owner's.
+    }
     const vault = openVault(dir);
-    handler = await pairedHandler(vault);
+    handler = await pairedHandler(vault, lastBackup);
     recover = pairedRecovery(vault, handler);
   }
   try {
@@ -24,7 +31,15 @@ export async function startPairedServer({
       setup && !existsSync(join(dir, "vault.sqlite"))
         ? prepareSetup(dir)
         : null;
-    if (!claim) await open();
+    if (!claim) {
+      if (!existsSync(join(dir, "vault.sqlite")))
+        throw Error(
+          "No vault in " +
+            dir +
+            ". Check that the data folder is mounted there. For a new server, set COBALT_SETUP=1.",
+        );
+      await open();
+    }
     const http = createServer((req, res) => {
       res.setHeader("Cache-Control", "no-store");
       if (req.method === "GET" && req.url === "/health")
@@ -70,9 +85,11 @@ export async function startPairedServer({
     return {
       port: http.address().port,
       ready: () => !!handler,
+      files: () => handler?.files() ?? 0,
       async close() {
         const closing = new Promise((resolve) => http.close(resolve));
         await handler?.close();
+        http.closeAllConnections();
         await closing;
       },
     };

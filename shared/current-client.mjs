@@ -174,6 +174,11 @@ export function openSaved(c, slot, row, bytes) {
   return hash(content) === row.digest ? content : undefined;
 }
 
+// One downloaded object whose digest the caller has already checked.
+export function openObject(c, author, slot, bytes) {
+  return unpack(c, author, slot, Buffer.from(bytes));
+}
+
 export function approveJoin(c, verified, challenge) {
   check(validId(challenge));
   return stamp(c, "join", [challenge, commitment(inventory(verified))]);

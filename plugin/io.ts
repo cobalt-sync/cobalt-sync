@@ -27,6 +27,8 @@ export interface Store {
   remove(key: string): Promise<void>;
   checkpoint?(): Promise<void>;
   settled(): Promise<void>;
+  // Stop retrying a failed write.
+  close?(): void;
 }
 
 // The vault itself. Always asynchronous, because Obsidian mobile is.

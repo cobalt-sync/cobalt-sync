@@ -289,6 +289,15 @@ function client(build) {
           " " +
           (s.devices.length === 1 ? "device" : "devices"),
       ),
+      el(
+        "p",
+        "fine",
+        s.backup === undefined
+          ? "Automatic backups are off."
+          : s.backup
+            ? "Last backup: " + new Date(s.backup).toLocaleString()
+            : "No backup yet. The first one starts soon after files arrive. If this stays, check the server log.",
+      ),
       el("h2", "", "Connected devices"),
       devices,
       el(

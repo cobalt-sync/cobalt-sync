@@ -1,6 +1,6 @@
 # Cobalt Sync reliability matrix
 
-> For the snapshot release, see [setup and access](docs/SNAPSHOT-ACCESS.md) and [server operation](SELF-HOSTING.md). The following material includes the earlier engine and experimental tools.
+> For the snapshot release, see [server operation](SELF-HOSTING.md). The following material includes the earlier engine and experimental tools.
 
 A green indicator is insufficient. Two devices can agree on the same damaged note. Check each device against a separately generated answer, verify the Obsidian index, then reopen and repeat the checks.
 
