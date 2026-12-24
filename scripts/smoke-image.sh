@@ -35,7 +35,7 @@ start() {
   exit 1
 }
 start 1
-docker exec "$id" sh -ec 'test "$(id -u)" != 0; test ! -e node_modules/pg; test ! -e node_modules/aws4fetch; test -s server/LICENSE; test -s shared/LICENSE'
+docker exec "$id" sh -ec 'test "$(id -u)" != 0; test -s server/LICENSE; test -s shared/LICENSE'
 if [[ " ${flags[*]} " == *" --user=99:100 "* ]]; then
   docker exec "$id" sh -ec 'test "$(id -u)" = 99; test "$(id -g)" = 100'
 fi

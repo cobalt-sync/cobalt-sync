@@ -9,6 +9,7 @@ import {
   totpCode,
 } from "../server/core/factors.mjs";
 import { open, seal } from "../shared/box.mjs";
+import { openLocal, sealLocal } from "../shared/local.mjs";
 import {
   encrypt,
   generateKeyPair,
@@ -209,4 +210,40 @@ test("PQ2 rejects classical keys, malformed ML-KEM keys and noncanonical signatu
   assert.notDeepEqual(pq.decapsulate(other.privateKey, cipherText), shared);
   cipherText[0] ^= 1;
   assert.notDeepEqual(pq.decapsulate(pair.privateKey, cipherText), shared);
+});
+
+test("this device's own records open in today's and in the first format", () => {
+  const [a, b] = clients(2).devices;
+  const saved = sealLocal(a, "marks", { n: 1 });
+  assert.deepEqual(openLocal(a, "marks", saved), { n: 1 });
+  assert.throws(() => openLocal(a, "other", saved));
+  assert.throws(() => openLocal(b, "marks", saved));
+  const first = JSON.stringify(seal(a, "change", { n: 2 }));
+  assert.deepEqual(openLocal(a, "marks", first), { n: 2 });
+  assert.throws(() => openLocal(b, "marks", first), /Invalid local state/);
+});
+
+test("the last way to sign in cannot be removed", async () => {
+  const data = new Map();
+  const records = {
+    get: (type, key) => data.get(type + "/" + key),
+    put: (type, key, value) => void data.set(type + "/" + key, value),
+    remove: (type, key) => data.delete(type + "/" + key),
+    take: (type, key) => data.delete(type + "/" + key),
+    list: (type) =>
+      [...data].filter(([k]) => k.startsWith(type + "/")).map(([, v]) => v),
+  };
+  const f = factors({ records });
+  const { secret } = await f.totpStart("test");
+  await f.totpConfirm(totpCode(secret, Math.floor(Date.now() / 30000)));
+  await assert.rejects(f.totpRemove(), /Add a sign-in passkey/);
+  records.put("passkey", "one", { id: "one" });
+  await f.totpRemove();
+  await assert.rejects(f.passkeyRemove("one"), /Add another sign-in method/);
+  records.put("passkey", "two", { id: "two" });
+  await f.passkeyRemove("one");
+  assert.deepEqual(
+    (await f.summary()).passkeys.map((p) => p.id),
+    ["two"],
+  );
 });

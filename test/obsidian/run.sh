@@ -7,7 +7,12 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 app=$(cd "${OBSIDIAN_DIR:-.lab/obsidian}" && pwd)
 modules=$(cd "$(dirname "$(node -p 'require.resolve("ws/package.json")')")/.." && pwd)
+(($#)) || { echo "Name a scenario, such as first or live." >&2; exit 1; }
 old=$(cd "${OLD:-dist}" && pwd)
+if [[ " $* " == *" update "* ]] && cmp -s "$old/main.js" dist/main.js; then
+  echo "Set OLD to the build of an earlier version." >&2
+  exit 1
+fi
 [[ -x $app/obsidian ]] || { echo "Set OBSIDIAN_DIR to the unpacked Linux app." >&2; exit 1; }
 test -s dist/main.js
 docker build -q -t cobalt-test-obsidian test/obsidian >/dev/null

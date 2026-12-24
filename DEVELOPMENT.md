@@ -35,7 +35,8 @@ Check the image with Docker:
 ```sh
 docker build -t cobalt-sync:local .
 bash scripts/smoke-image.sh cobalt-sync:local
-bash scripts/check-unraid.sh cobalt-sync:local
+docker build --platform linux/amd64 -t cobalt-sync:amd64 .
+bash scripts/check-unraid.sh cobalt-sync:amd64
 ```
 
 ## Real Obsidian
@@ -62,7 +63,7 @@ This is a phone layout, not a phone. Before a stable release, also check on a re
 
 ## Branches
 
-Work happens on `develop`. A push there runs all checks and publishes a private image, `ghcr.io/cobalt-sync/cobalt-sync:sha-<commit>`. `main` holds what was last released.
+Work happens on `develop`. A push there runs all checks. If it changes the code, it also publishes a private image, `ghcr.io/cobalt-sync/cobalt-sync:sha-<commit>`. `main` holds what was last released.
 
 ## Release
 

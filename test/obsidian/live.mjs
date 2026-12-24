@@ -63,7 +63,9 @@ await scenario(async ({ mac, phone, line, clean, make, both }) => {
   await mac.page.keyboard.press("ControlOrMeta+z");
   await delay(400);
   const undone = await mac.text();
+  // One undo takes back the last piece typed, never the other person's.
   assert(undone.includes(hand) && !undone.includes(desk));
+  assert("start middle end\n".length + hand.length <= undone.length);
   await until("undo only takes back your own words", same);
   await clean();
 
@@ -117,6 +119,7 @@ await scenario(async ({ mac, phone, line, clean, make, both }) => {
     (await phone.text()).includes("Mac dies"),
   );
   mac.kill();
+  assert(!mac.get("Author.md").includes("Mac dies"));
   await until("the phone saves what the Mac could not", () =>
     phone.get("Author.md").includes("Mac dies"),
   );
@@ -161,4 +164,6 @@ await scenario(async ({ mac, phone, line, clean, make, both }) => {
   await clean();
   assert.equal(await mac.text(), text);
   assert(text.startsWith("# Plan") && text.endsWith("# Notes\n\n"));
+  for (const word of ["mac0", "mac24", "fone0", "fone24"])
+    assert(text.includes(word), word + " is missing");
 });

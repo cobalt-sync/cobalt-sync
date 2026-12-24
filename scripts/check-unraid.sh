@@ -3,7 +3,10 @@
 set -euo pipefail
 image=${1:-cobalt-sync:local}
 template=${2:-templates/cobalt-sync.xml}
-test "$(docker image inspect "$image" --format '{{.Architecture}}')" = amd64
+if [[ $(docker image inspect "$image" --format '{{.Architecture}}') != amd64 ]]; then
+  echo "Build with --platform linux/amd64. Unraid needs it." >&2
+  exit 1
+fi
 grep -q 'Default="/mnt/cache/appdata/cobalt-sync-snapshot".*>/mnt/cache/appdata/cobalt-sync-snapshot</Config>' "$template"
 grep -q 'Target="COBALT_SETUP" Default="0"' "$template"
 opts=$(sed -n 's|.*<ExtraParams>\(.*\)</ExtraParams>.*|\1|p' "$template")

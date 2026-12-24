@@ -139,33 +139,6 @@ export async function preview(link, http, code) {
   return { ...parsed, grant };
 }
 
-/**
- * Set up an empty server (setup link) or join a vault (invite link).
- * @param {any} link
- * @param {{ name?: string, label?: string, http: Function, code?: string, autoLabel?: boolean }} o
- * @returns device config to save on this device
- */
-export async function join(
-  link,
-  { name, label, http, code, autoLabel = false },
-) {
-  if (typeof link === "string") link = parseLink(link);
-  const p = await preview(link, http, code);
-  if (p.waiting) throw Error("Approve the matching code on your other device.");
-  if (p.kind === "setup") {
-    const me = identity();
-    label = cleanText(label, 60) || "Device";
-    const { space, secret, ownerRoot, member, recovery } = firstOwner(
-      me,
-      name,
-      label,
-    );
-    await call(http, "/v1/claim", { code: p.code, space, member, recovery });
-    return config({ space, secret, ownerRoot, me, member, server: p.server });
-  }
-  return acceptInvitation(link, p, { name, label, http, autoLabel });
-}
-
 // Finish the grant already checked by the scan poll. Preserve its identity
 // and avoid another round trip to ask for the same grant.
 export async function acceptInvitation(
@@ -225,29 +198,10 @@ export async function acceptInvitation(
   return device;
 }
 
-/** @param {string} server @param {Function} http
- * @param {{server?:string, ticket?:string, until?:number, space?:string, epoch?:number}} [source]
- * @param {string | true} [passkey] Probe support with true or supply a derived lookup.
- * @returns {Promise<{space:string,epoch:number,directRecovery?:boolean,wraps?:{credential:string,box:string}[], approvers?:string[]}>} */
-export async function recoveryState(
-  server,
-  http,
-  source = undefined,
-  passkey = undefined,
-) {
+async function recoveryState(server, http, source) {
   if (source?.server && source.server !== origin(server))
     throw Error("This kit belongs to another server.");
-  if (source?.ticket && Date.now() >= source.until)
-    throw Error("This code expired. Create a new one on the dashboard.");
-  const state = await call(
-    http,
-    "/v1/vault",
-    source?.ticket
-      ? { ticket: source.ticket }
-      : passkey === true
-        ? { passkey }
-        : { lookup: passkey },
-  );
+  const state = await call(http, "/v1/vault", {});
   if (
     !validId(state.space) ||
     !Number.isSafeInteger(state.epoch ?? 0) ||
@@ -303,7 +257,6 @@ export async function recover({
   });
   const restored = await call(http, "/v1/recover", {
     auth: recoveryAuth(space, ownerRoot),
-    ticket: source?.ticket,
     member,
   });
   const device = config({
@@ -328,11 +281,11 @@ export async function recover({
  * Invite another of your devices (kind "device") or someone else ("person").
  * Returns the link to show as a QR code, and the record for the server.
  * @param {any} c
- * @param {{kind:string, name?:string,role?:string,serverTime?:number,request?:{id:string,key:string,until:number}}} options
+ * @param {{kind:string, name?:string,role?:string,serverTime?:number}} options
  */
 export function invite(
   c,
-  { kind, name, role = "owner", serverTime = undefined, request = undefined },
+  { kind, name, role = "owner", serverTime = undefined },
 ) {
   const me = c.people[c.device];
   const mine = kind === "device";
@@ -357,10 +310,8 @@ export function invite(
   // window. Only shorten the deadline, before binding it to the handshake.
   if (mine && Number.isFinite(serverTime))
     made.record.expires = Math.min(made.record.expires, serverTime + 300_000);
-  if (request)
-    made.record.expires = Math.min(made.record.expires, request.until);
   const issued = mine
-    ? deviceInvite(c, made, request)
+    ? deviceInvite(c, made)
     : { link: inviteLink(c.server, made.id, made.secret), record: made.record };
   return {
     ...issued,

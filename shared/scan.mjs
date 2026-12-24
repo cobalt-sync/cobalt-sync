@@ -44,18 +44,9 @@ export function matchCode(link, request) {
     .padStart(8, "0")
     .replace(/^(....)/, "$1 ");
 }
-// Dashboard-initiated pairing. Commit to the new identity before the owner
-// issues a challenge. Keep the random device id private until the new device
-// has accepted exactly one offer. Neither side can then retry identities or
-// challenges against the other side's displayed number.
-export const requestId = ({ device, key }) =>
-  sha256Hex(bytes(["cobalt/pq2/request", device, key]));
-const offerKey = (shared, id) =>
-  hkdf(shared, Buffer.from(id, "hex"), bytes(["cobalt/pq2/offer"]), 32);
-/** @param {any} c @param {ReturnType<typeof import("./pairing.mjs").createInvite>} made @param {{key:string,id:string}} [request] */
-export function deviceInvite(c, made, request) {
-  const kem = request && encapsulate(request.key);
-  const secret = kem ? offerKey(kem.shared, request.id) : randomBytes(32),
+/** @param {any} c @param {ReturnType<typeof import("./pairing.mjs").createInvite>} made */
+export function deviceInvite(c, made) {
+  const secret = randomBytes(32),
     url = new URL(inviteLink(c.server, made.id, secret));
   const pair = sha256Hex(c.keys[c.device]);
   url.searchParams.set("pair", pair);
@@ -67,9 +58,6 @@ export function deviceInvite(c, made, request) {
       pair,
       authHash: authHash(inviteAuth(made.id, secret)),
     },
-    ...(kem
-      ? { offer: { id: request.id, cipher: kem.cipherText.toString("base64") } }
-      : {}),
     unlock: made.secret,
   };
 }
@@ -92,7 +80,6 @@ export function approveScan(c, made, r) {
   const link = parseLink(made.link);
   if (
     !link?.pair ||
-    (made.offer && made.offer.id !== requestId(r)) ||
     link.until <= Date.now() ||
     link.pair !== sha256Hex(c.keys[c.device]) ||
     made.record.epoch !== (c.epoch ?? 0)

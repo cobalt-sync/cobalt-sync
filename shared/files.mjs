@@ -1,7 +1,7 @@
 import { sha256Hex } from "./crypto.mjs";
 
 // Pure path and content rules shared by every platform. Disk access lives in
-// the Obsidian adapter on all devices or node-disk.mjs in tests.
+// plugin/io.ts.
 
 // Obsidian reads the source as one ArrayBuffer even when transport is chunked.
 export const maxBytes = 64 * 1024 * 1024;

@@ -249,7 +249,14 @@ export async function open(
       views.push(view);
       return view;
     },
-    text: (p) => (existsSync(at(p)) ? readFileSync(at(p), "utf8") : undefined),
+    text(p) {
+      try {
+        return readFileSync(at(p), "utf8");
+      } catch (error) {
+        // Missing, or being replaced right now.
+        if (error.code !== "ENOENT") throw error;
+      }
+    },
     bytes: (p) => readFileSync(at(p)),
     names: () => walk().sort(),
     all: () =>
