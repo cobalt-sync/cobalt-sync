@@ -32,7 +32,7 @@ for (const change of ["none", "edit", "rename", "delete"])
       await done;
       await delay(300);
       one.close();
-      const have = Object.keys(one.all());
+      const have = one.names();
       assert(have.length > 5 && have.length < 60, String(have.length));
       const p = have.sort(
         (x, y) =>
@@ -106,7 +106,7 @@ test("a device that already has notes joins: everything ends up on both, nothing
     () => mac.text("After.md") === "still accepted",
   );
   await same(mac, again);
-  assert.equal(Object.keys(mac.all()).length, all.length + 1);
+  assert.equal(mac.names().length, all.length + 1);
 });
 
 test("a first download goes on after a lost connection, and sends edits made meanwhile", async (t) => {
@@ -120,7 +120,7 @@ test("a first download goes on after a lost connection, and sends edits made mea
   const phone = await open(t, await bundle(), await invite(s), {
     mobile: true,
   });
-  const count = () => Object.keys(phone.all()).length;
+  const count = () => phone.names().length;
   // The phone goes to the background twice.
   for (const some of [5, 25]) {
     await phone.until("some files", () => count() >= some);
@@ -130,9 +130,7 @@ test("a first download goes on after a lost connection, and sends edits made mea
   await same(mac, phone);
   // The file that came last is edited, just before the connection drops again.
   const born = (p) => statSync(phone.at(p)).birthtimeMs;
-  const [last, other] = Object.keys(phone.all()).sort(
-    (a, b) => born(b) - born(a),
-  );
+  const [last, other] = phone.names().sort((a, b) => born(b) - born(a));
   phone.save(last, "edited on the phone");
   // It can also be done before anyone notices it started.
   await phone.until(
@@ -187,11 +185,7 @@ test("a first download makes progress even if no connection lasts long", async (
     vault: homes[1],
     faults: { connect },
   });
-  await phone.until(
-    "all files",
-    () => Object.keys(phone.all()).length === 28,
-    40000,
-  );
+  await phone.until("all files", () => phone.names().length === 28);
   assert(links <= 5, links + " connections");
   await same(mac, phone);
 });

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkDevice, socketAllowed } from "../shared/device.mjs";
-import { toneOf, toneOfLabel, ago, Settle } from "../shared/status.mjs";
-import { clients } from "../scripts/fixtures.mjs";
+import { toneOfLabel } from "../shared/status.mjs";
+import { clients } from "./fixtures.mjs";
 
 const device = () => ({
   ...clients(1).devices[0],
@@ -50,60 +50,6 @@ test("plain WebSockets are allowed only on private networks, never with credenti
   assert(!socketAllowed("wss://host/v1?token=1"));
   assert(!socketAllowed("https://host/v1"));
   assert(!socketAllowed("not a url"));
-});
-
-const base = {
-  error: "",
-  paused: false,
-  online: true,
-  current: true,
-  pending: 0,
-  missing: 0,
-  unreadable: 0,
-  unmatched: false,
-};
-test("the indicator shows one state, problems before progress", () => {
-  assert.equal(toneOf(base).kind, "ok");
-  assert.equal(toneOf({ ...base, current: false }).kind, "busy");
-  assert.equal(
-    toneOf({ ...base, online: false, pending: 3 }).detail,
-    "3 changes saved on this device",
-  );
-  assert.equal(toneOf({ ...base, paused: true, online: false }).kind, "paused");
-  const missing = toneOf({ ...base, missing: 1, paused: true });
-  assert.equal(missing.kind, "issue");
-  assert.match(missing.detail, /^1 file is missing/);
-  assert.match(toneOf({ ...base, unreadable: 2 }).detail, /^2 files couldn’t/);
-  assert.equal(
-    toneOf({ ...base, error: "Server history changed", missing: 4 }).title,
-    "Sync paused",
-  );
-});
-
-test("typing stays in one syncing state until the last acknowledgement settles", () => {
-  const s = new Settle();
-  assert.equal(s.step("ok", 0), "ok");
-  for (let i = 0; i < 5000; i += 100) {
-    assert.equal(s.step("busy", i), "busy");
-    assert.equal(s.step("ok", i + 40), "busy");
-  }
-  assert.equal(s.step("ok", 6100), "busy");
-  assert.equal(s.step("ok", 6140), "ok");
-  assert.equal(s.syncedAt, 4940);
-  for (const kind of ["off", "paused", "issue"]) {
-    s.step("busy", 6200);
-    s.step("ok", 6300);
-    assert.equal(s.step(kind, 6400), kind);
-    assert.equal(s.step("ok", 6500), "ok");
-  }
-});
-
-test("relative times read naturally", () => {
-  assert.equal(ago(0), "");
-  assert.equal(ago(1000, 5000), "just now");
-  assert.equal(ago(0 + 1, 30_001), "30 seconds ago");
-  assert.equal(ago(1, 60_001 + 20_000), "a minute ago");
-  assert.equal(ago(1, 5 * 60_000 + 1), "5 minutes ago");
 });
 
 test("the phone indicator names every state of a snapshot session", () => {

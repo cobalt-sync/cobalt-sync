@@ -1,9 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { clients } from "../scripts/fixtures.mjs";
+import { clients } from "./fixtures.mjs";
 import { seal, open } from "../shared/box.mjs";
 import { validSignature, signature, id, proof } from "../shared/wire.mjs";
-import * as Y from "yjs";
 import { preflight } from "../shared/preflight.mjs";
 
 test("preflight separates installed, enabled, connected and unknown states", async () => {
@@ -75,34 +74,4 @@ test("device proof bound to one fresh challenge and one vault", async () => {
     !validSignature(a.keys[a.device], proof(a.space, id(), a.device), sig),
   );
   assert(!validSignature(a.keys[a.device], proof(id(), nonce, a.device), sig));
-});
-test("shared seed, reordered delivery, duplicate packets, relative cursor after insertion", async () => {
-  const {
-    devices: [a],
-  } = clients();
-  const docs = [new Y.Doc(), new Y.Doc(), new Y.Doc()];
-  for (const d of docs) Y.applyUpdate(d, Buffer.from(a.seed, "base64"));
-  const body = (d) => d.getText("body");
-  const bookmark = Y.createRelativePositionFromTypeIndex(
-    body(docs[0]),
-    body(docs[0]).toString().indexOf("pier"),
-  );
-  const deltas = [];
-  for (const [i, d] of docs.entries()) {
-    d.on("update", (u, o) => {
-      if (o !== "remote") deltas.push(u);
-    });
-    body(d).insert(i * 5, "device" + i);
-    body(d).insert(i * 5, "again");
-  }
-  for (const d of docs)
-    for (const u of [...deltas.reverse(), ...deltas])
-      Y.applyUpdate(d, u, "remote");
-  for (const d of docs) {
-    assert.equal(body(d).toString(), body(docs[0]).toString());
-    assert.equal(
-      Y.createAbsolutePositionFromRelativePosition(bookmark, d).index,
-      body(d).toString().indexOf("pier"),
-    );
-  }
 });

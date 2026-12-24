@@ -17,7 +17,7 @@ import {
 import { removeOldArchive } from "../shared/old-archive.mjs";
 import { AdapterStore } from "./adapter-store";
 import { checkProviders, forgetDevice, loadDevice, saveDevice } from "./boot";
-import type { Config } from "./channel";
+import type { Config } from "./config";
 import { SnapshotSession } from "./snapshot-session";
 import { listDevices, type PairMode } from "./snapshot-devices";
 
@@ -340,7 +340,7 @@ export function resumePaired(plugin: Plugin, device: Device | undefined) {
   const adapter = vault.adapter;
   const dir = plugin.manifest.dir!;
   const location = dir + "/writer";
-  const session = new SnapshotSession(plugin, connectPaired, true);
+  const session = new SnapshotSession(plugin, connectPaired);
   session.onSettled = () => removeOldArchive(adapter, dir);
   const { signal } = session;
   async function resume(identity: Device | undefined) {
@@ -352,6 +352,8 @@ export function resumePaired(plugin: Plugin, device: Device | undefined) {
       }
       const c = JSON.parse(identity.raw) as Config & {
         recovered?: { token: string };
+        seed?: unknown;
+        note?: unknown;
       };
       if (
         c.seed !== undefined ||

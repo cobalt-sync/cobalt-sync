@@ -30,11 +30,6 @@ export function seal(config, kind, message, frameId = id()) {
 }
 export function open(config, frame) {
   if (!authentic(config, frame)) throw Error("Untrusted event");
-  return unseal(config, frame);
-}
-// Decrypt a frame whose signature the caller has already checked, such as
-// one authenticated earlier in this session and held in memory since.
-export function unseal(config, frame) {
   const bytes = Buffer.from(frame.box, "base64");
   if (bytes.length < 28) throw Error("Untrusted event");
   const plain = decrypt(

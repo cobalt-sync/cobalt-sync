@@ -1,13 +1,8 @@
 import { preflight } from "../shared/preflight.mjs";
-import { productId, productName } from "../shared/product.mjs";
-import { FileSystemAdapter, normalizePath, type Plugin } from "obsidian";
-import type { Config } from "./channel";
-import { AdapterStore } from "./adapter-store";
-import { ObsidianDisk, type Disk, type Store } from "./io";
+import { productId } from "../shared/product.mjs";
+import type { Plugin } from "obsidian";
 import { checkDevice } from "../shared/device.mjs";
 
-export type Booted = { c: Config; store: Store; disk: Disk; root: string };
-export const notSetUp = "Not set up on this device";
 const legacyKey = "tandem-device";
 
 // Device keys live in Obsidian's SecretStorage, which encrypts them with the
@@ -55,62 +50,6 @@ export function forgetDevice(plugin: Plugin) {
   plugin.app.saveLocalStorage(legacyKey, null);
   plugin.app.secretStorage.setSecret(secretId(plugin), "");
   if (loadDevice(plugin)) throw Error("Could not remove the saved keys.");
-}
-
-// Commit the new epoch before accepting or producing any frames with it.
-export function saveEpoch(plugin: Plugin, c: Config) {
-  const existing = loadDevice(plugin);
-  if (
-    !existing ||
-    (JSON.parse(existing) as { device?: unknown })?.device !== c.device
-  )
-    throw Error("Wrong device");
-  const { note, seed, root, ...saved } = c;
-  const value = JSON.stringify(saved);
-  plugin.app.secretStorage.setSecret(secretId(plugin), value);
-  if (loadDevice(plugin) !== value)
-    throw Error("Could not save the updated vault key");
-}
-export async function boot(plugin: Plugin): Promise<Booted | string> {
-  const adapter = plugin.app.vault.adapter;
-  const desktop = adapter instanceof FileSystemAdapter;
-  const dir = plugin.manifest.dir!;
-  const oldId = "tandem-lab";
-  const oldState = plugin.app.vault.configDir + "/plugins/" + oldId + "/state";
-  const state = dir + "/state";
-  const plugins = (plugin.app as { plugins?: { enabledPlugins?: Set<string> } })
-    .plugins;
-  if (plugins?.enabledPlugins?.has(oldId))
-    return `Disable Tandem and restart Obsidian before enabling ${productName}`;
-  const saved = loadDevice(plugin);
-  let raw: unknown;
-  if (saved) raw = JSON.parse(saved);
-  else if (__COBALT_FIXTURES__) {
-    const file = dir + "/device.json";
-    if (!(await adapter.exists(file))) return notSetUp;
-    raw = JSON.parse(await adapter.read(file));
-  } else return notSetUp;
-  const problem = checkDevice(raw);
-  if (problem) return problem;
-  const c = raw as Config;
-  if (
-    !__COBALT_FIXTURES__ &&
-    (!c.relay || c.note !== undefined || c.seed !== undefined)
-  )
-    return "Invalid device configuration";
-  // Move the encrypted archive and unsent edits together on the first upgrade.
-  // Refuse to choose a winner if someone has already created two archives.
-  if (saved && (await adapter.exists(oldState))) {
-    if (await adapter.exists(state))
-      return "Two sync archives found. Back up both plugin folders before continuing.";
-    await adapter.rename(oldState, state);
-  }
-  return {
-    c,
-    store: await AdapterStore.load(adapter, normalizePath(state)),
-    disk: new ObsidianDisk(plugin.app, plugin.app.vault.configDir),
-    root: desktop ? adapter.getBasePath() : "",
-  };
 }
 
 export async function checkProviders(plugin: Plugin, root: string) {

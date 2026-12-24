@@ -4,17 +4,6 @@ on:
   push:
     branches: [main, develop]
   workflow_dispatch:
-    inputs:
-      seed:
-        description: First schedule seed
-        default: "1"
-        required: true
-      cases:
-        description: Number of schedules
-        default: "128"
-        required: true
-  schedule:
-    - cron: "37 3 * * *"
 
 permissions:
   contents: read
@@ -31,8 +20,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          # The compatibility test builds the original beta 6 engine from Git.
-          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "22.20.0"
@@ -41,28 +28,14 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm test
-      - name: Restart and resume an encrypted folder transfer
-        run: node --test test/large-vault.mjs
-      - name: Check dashboard and passkeys
+      - name: Check the dashboard, settings and startup in a browser
         if: runner.os == 'Linux'
         run: |
           npx playwright install --with-deps chromium --only-shell
           npm run test:release
-          node --test test/guided.mjs
-          node test/passkey-prf.mjs
       - name: Verify self-hosted image and Unraid template
         if: runner.os == 'Linux'
         run: |
           docker build -t cobalt-sync:ci .
           bash scripts/smoke-image.sh cobalt-sync:ci
           bash scripts/check-unraid.sh cobalt-sync:ci
-      - name: Extended mixed-writer schedules
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        shell: bash
-        env:
-          COBALT_SYNC_SEED: ${{ inputs.seed }}
-          COBALT_SYNC_CASES: ${{ inputs.cases || '128' }}
-        run: |
-          export COBALT_SYNC_SEED="${COBALT_SYNC_SEED:-$((GITHUB_RUN_NUMBER * 128))}"
-          echo "First seed $COBALT_SYNC_SEED, cases $COBALT_SYNC_CASES"
-          npm run test:schedules

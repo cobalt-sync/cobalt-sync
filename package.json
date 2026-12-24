@@ -10,8 +10,6 @@
     "lint": "eslint \"plugin/*.ts\" manifest.json",
     "build": "tsc --noEmit && node scripts/check-runtime.mjs && node scripts/build.mjs",
     "test": "node --test test/*.test.mjs",
-    "test:conflicts": "node --test test/*.conflict.test.mjs",
-    "test:schedules": "node --test test/schedules.conflict.test.mjs",
     "test:release": "node --test test/snapshot-settings.bundle.mjs test/snapshot-startup.browser.mjs test/snapshot-dashboard.browser.mjs"
   },
   "dependencies": {
@@ -26,21 +24,17 @@
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.43.13",
     "@types/node": "^22.18.0",
-    "aws4fetch": "1.0.20",
     "buffer": "6.0.3",
     "diff": "9.0.0",
     "esbuild": "0.28.2",
     "eslint": "9.39.5",
     "eslint-plugin-obsidianmd": "0.6.0",
-    "image-size": "2.3.0",
     "jsqr": "1.4.0",
     "obsidian": "1.16.0",
-    "pg": "8.23.1",
     "playwright": "1.66.0",
     "prettier": "^3.10.2",
     "typescript": "~5.9.3",
     "typescript-eslint": "8.75.0",
-    "yaml": "2.9.1",
     "yjs": "13.6.33"
   },
   "overrides": {

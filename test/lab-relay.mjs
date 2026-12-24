@@ -14,7 +14,6 @@ import {
   publication,
 } from "../shared/current-wire.mjs";
 import { decodeWrite } from "../shared/current-socket.mjs";
-import { packPage } from "../shared/current-pack.mjs";
 export async function currentRelay(
   roster,
   remote,

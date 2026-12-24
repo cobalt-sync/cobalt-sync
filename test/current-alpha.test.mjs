@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clients } from "../scripts/fixtures.mjs";
+import { clients } from "./fixtures.mjs";
 import { id } from "../shared/wire.mjs";
 import { hash, stamp } from "../shared/current-wire.mjs";
 import {

@@ -1,5 +1,5 @@
 import { setIcon } from "obsidian";
-import { icons, ago, type Tone } from "../shared/status.mjs";
+import { icons, type Tone } from "../shared/status.mjs";
 
 // The phone's sync indicator: a chip in the note header. Obsidian hides the
 // status bar on phones, so this is the only always-visible state.
@@ -40,21 +40,4 @@ export class SyncChip {
     this.el?.remove();
     this.el = undefined;
   }
-}
-
-// First row of the sync sheet: what is happening, in one sentence.
-export function sheetHeader(tone: Tone, syncedAt: number) {
-  return createFragment((f) => {
-    const box = f.createDiv({ cls: "cobalt-sync-sheet-head" });
-    box.dataset.kind = tone.kind;
-    box.createDiv({ cls: "cobalt-sync-sheet-title", text: tone.title });
-    box.createDiv({
-      cls: "cobalt-sync-sheet-sub",
-      text:
-        tone.kind === "ok"
-          ? (syncedAt ? "Last sync " + ago(syncedAt) + " · " : "") +
-            "End-to-end encrypted"
-          : tone.detail,
-    });
-  });
 }

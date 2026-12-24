@@ -33,10 +33,10 @@ export const { ObsidianDisk } = await import(
   "data:text/javascript;base64," +
     Buffer.from(bundle.outputFiles[0].contents).toString("base64")
 );
-export async function nativeDisk(b, mobile = false, Disk = ObsidianDisk) {
-  const adapter = diskAdapter(b.dir);
-  if (!mobile) adapter.getBasePath = () => b.dir;
-  const local = (p) => join(b.dir, p);
+export async function nativeDisk(dir, mobile = false) {
+  const adapter = diskAdapter(dir);
+  if (!mobile) adapter.getBasePath = () => dir;
+  const local = (p) => join(dir, p);
   adapter.stat = async (p) => {
     if (!(await adapter.exists(p))) return;
     const info = await stat(local(p));
@@ -59,9 +59,7 @@ export async function nativeDisk(b, mobile = false, Disk = ObsidianDisk) {
       writeFile(local(p), new Uint8Array(data), { flag: "wx" }),
   };
   await mkdir(local(".obsidian"));
-  const disk = new Disk({ vault }, ".obsidian");
-  await disk.detectCase?.(".obsidian");
-  b.files.io = disk;
+  const disk = new ObsidianDisk({ vault }, ".obsidian");
   return { disk, adapter, local };
 }
 

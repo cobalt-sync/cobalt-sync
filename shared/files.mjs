@@ -25,12 +25,6 @@ export class OversizedFile extends Error {
   }
 }
 export class ChangingFile extends Error {}
-export function fileProblem(error) {
-  if (error instanceof OversizedFile) return error.message;
-  if (error instanceof ChangingFile)
-    return "Still copying or saving. Cobalt will try again.";
-  return "Can’t read this file. Make sure it’s downloaded and readable on this device.";
-}
 // Only resident data counts here. Encrypted attachment chunks stay on disk.
 export const maxArchiveBytes = 64 * 1024 * 1024;
 export class SyncLimitError extends Error {}
@@ -64,11 +58,6 @@ export function conflictPath(path, hash, length = 8) {
     const name = path.slice(0, slash) + stem.join("") + suffix;
     if (supported(name)) return name;
   }
-}
-// Recognize an untouched copy, for example after an interrupted first sync.
-export function isConflictCopy(path, hash) {
-  const token = / \(conflict ([0-9a-f]{8,64})\)\.[^./]+$/.exec(path)?.[1];
-  return !!token && hash.startsWith(token);
 }
 /** Why a file in the vault stays on this device, or undefined if it syncs.
  * @param {string} path @param {number} size */

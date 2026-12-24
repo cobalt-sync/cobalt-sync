@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clients } from "../scripts/fixtures.mjs";
+import { clients } from "./fixtures.mjs";
 import { openCurrent } from "./lab-store.mjs";
 import {
   signMember,
@@ -34,7 +34,7 @@ import {
   checkMembers,
 } from "../shared/snapshot-pair.mjs";
 import { pairedConfig, restoreWriter } from "../shared/paired-state.mjs";
-import { NodeStore } from "../shared/node-store.mjs";
+import { NodeStore } from "./node-store.mjs";
 import { connectPaired } from "../shared/current-socket.mjs";
 import { download } from "../shared/current-pages.mjs";
 import { currentReplica } from "../shared/current-replica.mjs";

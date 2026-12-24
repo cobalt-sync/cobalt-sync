@@ -17,7 +17,7 @@ import {
 import { supported, digest, unsyncedReason } from "../shared/files.mjs";
 import { idleChecks } from "./current-idle";
 import { ObsidianDisk, type Store } from "./io";
-import type { Config } from "./channel";
+import type { Config } from "./config";
 import { SyncChip } from "./status";
 import { LiveEditor } from "./live-editor";
 import { toneOfLabel } from "../shared/status.mjs";
@@ -43,13 +43,11 @@ function shows(view: MarkdownView, expected?: string) {
   );
 }
 
-// Both entry points use this scheduler. Credentials and the transport come
-// from the caller. The session cannot fall back to a different protocol.
+// Decides when to sync. Credentials and the transport come from the caller.
 export class SnapshotSession {
   constructor(
     private host: Plugin,
     private connect: typeof connectCurrent,
-    private paired: boolean,
   ) {
     // Everything registered here ends with the session, not with the plugin.
     this.scope = host.addChild(new Component());
@@ -139,9 +137,7 @@ export class SnapshotSession {
   private store?: Store;
   set(text: string) {
     this.label = text;
-    this.status.setText(
-      (this.paired ? "Cobalt · " : "Cobalt Lab · ") + text + this.progress(),
-    );
+    this.status.setText("Cobalt · " + text + this.progress());
     if (!this.chip) return;
     // A save that syncs at once should not make the header flicker.
     if (toneOfLabel(text, this.failing).kind === "busy")
@@ -420,7 +416,7 @@ export class SnapshotSession {
       },
       yieldWork,
       sweepBudget: idleBudget,
-      mode: this.paired ? "paired" : "author",
+      mode: "paired",
       live: {
         relate: (path: string, local: string, incoming: string) =>
           this.live?.notes.relate(path, local, incoming),
@@ -492,24 +488,22 @@ export class SnapshotSession {
       )
         .map((f) => f.path)
         .filter(supported);
-    if (this.paired)
-      this.scope.register(
-        watchDeletions(
-          this.app.fileManager,
-          (file) => {
-            const paths = this.stopped ? [] : inside(file);
-            return paths.length
-              ? { path: file.path, paths, rows: capture(paths) }
-              : undefined;
-          },
-          ({ rows, paths }) => record(rows, null, paths),
-        ),
-      );
+    this.scope.register(
+      watchDeletions(
+        this.app.fileManager,
+        (file) => {
+          const paths = this.stopped ? [] : inside(file);
+          return paths.length
+            ? { path: file.path, paths, rows: capture(paths) }
+            : undefined;
+        },
+        ({ rows, paths }) => record(rows, null, paths),
+      ),
+    );
     this.scope.registerEvent(
       vault.on("rename", (file, oldPath) => {
         if (this.stopped) return;
         if (
-          this.paired &&
           file instanceof TFile &&
           supported(file.path) &&
           supported(oldPath)

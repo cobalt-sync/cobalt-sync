@@ -251,6 +251,7 @@ export async function open(
     },
     text: (p) => (existsSync(at(p)) ? readFileSync(at(p), "utf8") : undefined),
     bytes: (p) => readFileSync(at(p)),
+    names: () => walk().sort(),
     all: () =>
       Object.fromEntries(
         walk()
@@ -314,8 +315,9 @@ export async function same(a, b, what = "both devices agree") {
   await a.until(
     what,
     () =>
-      JSON.stringify(a.all()) === JSON.stringify(b.all()) &&
-      [a, b].every((d) => d.session.label === "Up to date"),
-    30000,
+      // Reading every file again and again would slow both devices down.
+      [a, b].every((d) => d.session.label === "Up to date") &&
+      a.names().join() === b.names().join() &&
+      JSON.stringify(a.all()) === JSON.stringify(b.all()),
   );
 }

@@ -139,14 +139,6 @@ try {
       ).length,
   );
   assert.equal(badLinks, 0);
-  await page.goto(pathToFileURL(resolve("designs.html")).href);
-  for (const look of ["orbit", "lake", "paper"]) {
-    await page.locator("[data-look=" + look + "]").click();
-    await page
-      .frameLocator("iframe")
-      .locator("body." + look)
-      .waitFor({ timeout: 5000 });
-  }
   assert.deepEqual(errors, []);
   console.log(
     "Site passed. Nine widths, motion, keyboard, feature scenes, encryption, links, no network requests.",

@@ -1,5 +1,3 @@
-# Docker runs this file directly through its Unix shebang.
-server/cli.mjs text eol=lf
 scripts/*.sh text eol=lf
 manifest.json text eol=lf
 plugin/styles.css text eol=lf

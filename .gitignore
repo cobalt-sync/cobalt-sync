@@ -6,5 +6,4 @@ cobalt-sync-recovery*.txt
 *.sqlite*
 *.env
 /cobalt-sync.zip
-/Tandem-lab.zip
 .DS_Store

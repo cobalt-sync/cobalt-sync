@@ -7,9 +7,7 @@ const out = "dist";
 const manifest = JSON.parse(await readFile("manifest.json", "utf8"));
 const pkg = JSON.parse(await readFile("package.json", "utf8"));
 if (manifest.id !== productId || manifest.name !== productName)
-  throw Error(
-    "Run node scripts/product-docs.mjs to refresh the plugin identity.",
-  );
+  throw Error("Use the name and ID from shared/product.mjs in manifest.json.");
 if (
   manifest.version !== pkg.version ||
   !/^\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?$/.test(manifest.version)
@@ -40,75 +38,26 @@ const result = await build({
   format: "cjs",
   external: ["obsidian", "electron", "@codemirror/*", "fs", "path", "node:*"],
   define: {
-    __COBALT_FIXTURES__: "false",
-    __DESKTOP_RECOVERY__: "false",
     __KEY_WORKER__: JSON.stringify(worker.outputFiles[0].text),
   },
-  minifySyntax: true, // Drop the disabled fixture branches without renaming symbols.
+  minifySyntax: true,
 });
 
 const code = result.outputFiles[0].text;
-for (const marker of [
-  "cobalt/upgrade/1/",
-  "Sync upgrade preview",
-  "upgrade-preview",
-  "/v1/claim",
-  "/v1/device-request",
-  "/v1/auth",
-  "ConnectModal",
-  "Use recovery passkey",
-  "cobalt/upgrade/check/1",
-  "Check files",
-  "Run rehearsal",
-  "rehearsal",
-  "migration-source",
-  "migration-export",
-  "migration-connect",
-  "migration-return",
-  "recoverDecision",
-  "Waiting for signed activation",
-  "Approve switch",
-  "/activate",
-]) {
-  if (code.includes(marker)) throw Error("Unexpected upgrade code in " + out);
-}
-{
-  // Inspect only emitted code. Type imports and tree-shaken modules are fine.
-  const legacy =
-    /^(?:plugin\/(?:channel|main|upgrade)\.ts|shared\/(?:(?:migration|upgrade)-[^/]+|feed|history|vault)\.mjs)$/;
-  for (const output of [
-    ...Object.values(result.metafile.outputs),
-    ...Object.values(worker.metafile.outputs),
-  ])
-    for (const [path, input] of Object.entries(output.inputs))
-      if (
-        input.bytesInOutput &&
-        (legacy.test(path) || /^(?:server|scripts|test)\//.test(path))
-      )
-        throw Error("Legacy sync code in snapshot build: " + path);
-  if (code.includes("refresh-snapshot") || code.includes("Check current files"))
-    throw Error("Unexpected check command in snapshot build");
-}
-{
-  for (const output of Object.values(result.metafile.outputs)) {
-    for (const { path, kind } of output.imports) {
-      if (
-        !((path === "fs" || path === "path") && kind === "require-call") &&
-        path !== "obsidian" &&
-        !path.startsWith("@codemirror/")
-      )
-        throw Error(
-          "Unsupported runtime dependency in community build: " + path,
-        );
-    }
-  }
-}
-if (
-  /COBALT_SYNC_(FIXTURE|MOBILE_IO)|device\.json|checkpoint\.json|Field notes\.md|shared\/node-(disk|store)\.mjs/.test(
-    code,
-  )
-)
-  throw Error("Test device provisioning leaked into the release bundle.");
+// Server code, scripts and tests must never reach the plugin.
+for (const { metafile } of [result, worker])
+  for (const { inputs } of Object.values(metafile.outputs))
+    for (const [path, { bytesInOutput }] of Object.entries(inputs))
+      if (bytesInOutput && /^(?:server|scripts|test)\//.test(path))
+        throw Error("Unexpected code in the plugin: " + path);
+for (const { imports } of Object.values(result.metafile.outputs))
+  for (const { path, kind } of imports)
+    if (
+      !((path === "fs" || path === "path") && kind === "require-call") &&
+      path !== "obsidian" &&
+      !path.startsWith("@codemirror/")
+    )
+      throw Error("Unsupported runtime dependency in the plugin: " + path);
 
 // Obsidian only installs three files. Keep notices with the code they cover.
 const packages = new Set();

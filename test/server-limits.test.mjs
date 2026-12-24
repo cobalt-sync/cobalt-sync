@@ -12,6 +12,7 @@ import { invite } from "./plugin-device.mjs";
 import { startPairedServer } from "../server/paired-host.mjs";
 import { dashboardAccess } from "../server/snapshot-access.mjs";
 import { totpCode } from "../server/core/factors.mjs";
+import { classify, mountOf, parseMounts } from "../server/filesystem.mjs";
 import {
   connectPaired,
   requestChannel,
@@ -67,7 +68,7 @@ test("before signing in, a client cannot make the server hold a large message", 
 // A socket under the test's control, already signed in.
 async function channel(t) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const c = (await import("../scripts/fixtures.mjs")).clients(1).devices[0];
+  const c = (await import("./fixtures.mjs")).clients(1).devices[0];
   const socket = {
     sent: [],
     send(x) {
@@ -255,4 +256,23 @@ test("setup continues after a crash and names a file that is in the way", async 
     assert.equal(statSync(join(dir, "setup-code.txt")).mode & 0o777, 0o600);
   writeFileSync(join(dir, "photo.jpg"), "x");
   await assert.rejects(startPairedServer({ dir, setup: true }), /photo\.jpg/);
+});
+
+test("network filesystems are refused for the database, union mounts warned", () => {
+  const mounts = parseMounts(
+    [
+      "22 1 0:21 / / rw - overlay overlay rw",
+      "40 22 0:40 / /data rw - nfs4 nas:/cobalt-sync rw",
+      "41 22 0:41 / /mnt/user rw - fuse.shfs shfs rw",
+      "42 22 8:1 / /mnt/cache rw - btrfs /dev/sdb1 rw",
+      "43 22 0:43 / /mnt/with\\040space rw - cifs //nas/x rw",
+    ].join("\n"),
+  );
+  const at = (p) => classify(mountOf(p, mounts).type).level;
+  assert.equal(at("/data"), "refuse");
+  assert.equal(at("/data/sub"), "refuse");
+  assert.equal(at("/database"), "ok");
+  assert.equal(at("/mnt/user/appdata/cobalt-sync"), "warn");
+  assert.equal(at("/mnt/cache/appdata/cobalt-sync"), "ok");
+  assert.equal(at("/mnt/with space/x"), "refuse");
 });

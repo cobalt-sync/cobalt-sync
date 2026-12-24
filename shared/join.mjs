@@ -17,7 +17,6 @@ import {
   createInvite,
   inviteLink,
   signMember,
-  trustedAtEpoch,
   cleanText,
   serverAllowed,
   origin,
@@ -368,30 +367,4 @@ export function invite(
     record: { ...issued.record, label, epoch: c.epoch ?? 0 },
     expires: made.record.expires,
   };
-}
-
-/**
- * Apply a roster from the server. Only entries MACed with the vault key are
- * trusted; keys of removed members stay so their past changes still verify.
- * @returns {{ members: object[], removed: boolean, untrusted: number }}
- */
-export function applyMembers(c, list) {
-  if (!Array.isArray(list)) throw Error("Invalid roster");
-  const members = [];
-  let untrusted = 0;
-  for (const m of list) {
-    if (!trustedAtEpoch(c, m)) {
-      untrusted++;
-      continue;
-    }
-    if (c.keys[m.device] && c.keys[m.device] !== m.key) {
-      untrusted++;
-      continue;
-    }
-    members.push(m);
-    c.keys[m.device] = m.key;
-    c.people[m.device] = { name: m.name, tone: m.tone };
-  }
-  const self = members.find((m) => m.device === c.device);
-  return { members, removed: !self || Boolean(self.removed), untrusted };
 }

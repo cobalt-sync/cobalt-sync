@@ -10,7 +10,7 @@ import { currentReplica } from "../shared/current-replica.mjs";
 import { hash } from "../shared/current-wire.mjs";
 import { deviceLink, receiveDevice } from "../shared/snapshot-pair.mjs";
 import { pairedConfig, restoreWriter } from "../shared/paired-state.mjs";
-import { NodeStore } from "../shared/node-store.mjs";
+import { NodeStore } from "./node-store.mjs";
 import { startPairedServer } from "../server/paired-host.mjs";
 
 // Two real devices with an in-memory disk each, and a real server.

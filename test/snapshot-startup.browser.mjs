@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
-import { clients } from "../scripts/fixtures.mjs";
+import { clients } from "./fixtures.mjs";
 import { socketUrl } from "../shared/pairing.mjs";
 
 const source = readFileSync("dist/main.js", "utf8");

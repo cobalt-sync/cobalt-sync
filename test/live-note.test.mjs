@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { LiveNotes, liveBox } from "../shared/live-note.mjs";
 import { digest } from "../shared/files.mjs";
-import { clients } from "../scripts/fixtures.mjs";
+import { clients } from "./fixtures.mjs";
 import { fresh, post } from "./dashboard-fixture.mjs";
 import { receiveDevice, deviceLink } from "../shared/snapshot-pair.mjs";
 import { connectPaired } from "../shared/current-socket.mjs";

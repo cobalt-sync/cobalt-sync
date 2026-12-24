@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { clients } from "../scripts/fixtures.mjs";
+import { clients } from "./fixtures.mjs";
 import { attestAuthor, prepareBatch } from "../shared/current-client.mjs";
 import { currentReplica } from "../shared/current-replica.mjs";
 import { hash } from "../shared/current-wire.mjs";
@@ -16,7 +16,7 @@ import { currentRelay } from "./lab-relay.mjs";
 import { createLab } from "./current-lab.mjs";
 import { ChangingFile } from "../shared/files.mjs";
 import { ObsidianDisk } from "./obsidian-disk.mjs";
-import { fixture } from "./bench/current-fixture.mjs";
+import { fixture } from "./sample-files.mjs";
 
 function lab(t, n = 20) {
   const {

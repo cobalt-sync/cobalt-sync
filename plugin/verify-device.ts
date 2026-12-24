@@ -1,5 +1,5 @@
 import { checkDeviceFields, checkDeviceKeys } from "../shared/device.mjs";
-import type { Config } from "./channel";
+import type { Config } from "./config";
 
 export type DeviceKeys = Pick<Config, "device" | "keys" | "privateKey">;
 

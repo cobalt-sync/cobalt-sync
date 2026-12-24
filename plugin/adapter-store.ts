@@ -18,16 +18,6 @@ export class AdapterStore implements Store {
   private staged = new Map<string, string>();
   // Keys with a write still queued. Their text must stay in memory.
   private writing = new Map<string, number>();
-  get storageBytes() {
-    let total = 0;
-    // A cold store has only listed some files. Omit the size in Sync details
-    // until it is known, without requesting extra stats at startup.
-    for (const size of this.sizes.values()) {
-      if (size < 0) return undefined;
-      total += size;
-    }
-    return total;
-  }
   private chain: Promise<void> = Promise.resolve();
   onFailure?: (reason: string) => void;
   private failed = false;
@@ -145,7 +135,7 @@ export class AdapterStore implements Store {
         names.add(key.slice(prefix.length));
     return [...names].sort();
   }
-  private queue(run: (again: boolean) => Promise<void>) {
+  private queue(run: () => Promise<void>) {
     // Later checkpoints must not get ahead of a write that never reached
     // disk. Keep trying that one, since a locked file or a full disk passes.
     const next = this.chain.then(() => this.attempt(run));
@@ -154,11 +144,11 @@ export class AdapterStore implements Store {
     });
     return next;
   }
-  private async attempt(run: (again: boolean) => Promise<void>) {
+  private async attempt(run: () => Promise<void>) {
     for (let n = 0; ; n++) {
       if (this.failed) throw Error("Local sync storage is unavailable");
       try {
-        return await run(n > 0);
+        return await run();
       } catch (error) {
         if (this.closed) throw error;
         if (n === 3)
@@ -175,28 +165,6 @@ export class AdapterStore implements Store {
   write(key: string, text: string) {
     this.pin(key, text);
     return this.persist(key, text);
-  }
-  // Add to the end of a log. Logs are never rewritten in place: a new log
-  // gets a new key, so a queued removal or write can't race an append. A
-  // crash can leave a torn last line, which readers ignore.
-  append(key: string, text: string) {
-    const prior = this.files.get(key);
-    const whole = (prior ?? "") + text;
-    this.pin(key, whole);
-    return this.queue(async (again) => {
-      const dest = this.full(key);
-      const parts = key.split("/").slice(0, -1);
-      for (let i = 1; i <= parts.length; i++)
-        await this.ensure(this.full(parts.slice(0, i).join("/")));
-      // A failed append may have left half a line behind.
-      if (again) await this.replace(dest, whole);
-      else if (!(await this.adapter.exists(dest)))
-        await this.adapter.write(dest, text);
-      else if (this.adapter.append) await this.adapter.append(dest, text);
-      // Without an append call, write the whole log. Each later queued
-      // append writes it again, so a skipped one is never lost.
-      else await this.adapter.write(dest, this.files.get(key) ?? text);
-    });
   }
   private async replace(dest: string, text: string) {
     await this.adapter.write(dest + ".tmp", text);

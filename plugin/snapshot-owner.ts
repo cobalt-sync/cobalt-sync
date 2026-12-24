@@ -6,7 +6,7 @@ import { loadDevice } from "./boot";
 import { http, deviceLabel, type Joined } from "./connect";
 import { browserLink } from "./browser-confirm";
 import { confirmOwner, ownerChannel } from "./snapshot-devices";
-import type { Config } from "./channel";
+import type { Config } from "./config";
 
 type Kit = { server: string; space: string; ownerRoot: string; epoch?: number };
 function kitFile(el: HTMLElement, kit: Kit) {

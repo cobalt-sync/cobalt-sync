@@ -30,7 +30,10 @@ export function sealLocal(c, name, data) {
     Buffer.from(name),
     Buffer.from(JSON.stringify(data), "utf8"),
   );
-  return JSON.stringify({ local: 1, box: Buffer.concat([iv, sealed]).toString("base64") });
+  return JSON.stringify({
+    local: 1,
+    box: Buffer.concat([iv, sealed]).toString("base64"),
+  });
 }
 
 // Also reads the signed format written by beta.9 and earlier. The next save

@@ -50,40 +50,8 @@ export function matchCode(link, request) {
 // challenges against the other side's displayed number.
 export const requestId = ({ device, key }) =>
   sha256Hex(bytes(["cobalt/pq2/request", device, key]));
-/** @param {typeof import("./crypto.mjs").generateKeyPair} generate */
-export function newRequest(generate) {
-  const me = { device: id(), ...generate() };
-  const key = me.publicKey;
-  return { me, request: { key, id: requestId({ device: me.device, key }) } };
-}
 const offerKey = (shared, id) =>
   hkdf(shared, Buffer.from(id, "hex"), bytes(["cobalt/pq2/offer"]), 32);
-export function acceptOffer(state, server, offer) {
-  if (
-    state.used ||
-    !validId(offer?.invite) ||
-    typeof offer.cipher !== "string" ||
-    !/^[a-f0-9]{64}$/.test(offer.pair) ||
-    !Number.isSafeInteger(offer.until) ||
-    offer.until <= Date.now()
-  )
-    throw Error("This request expired. Start again.");
-  state.used = true;
-  const cipher = Buffer.from(offer.cipher, "base64");
-  if (cipher.length !== kemBytes || cipher.toString("base64") !== offer.cipher)
-    throw Error("Invalid pairing offer");
-  const secret = offerKey(
-    decapsulate(state.me.privateKey, cipher),
-    state.request.id,
-  );
-  const url = new URL(inviteLink(server, offer.invite, secret));
-  url.searchParams.set("pair", offer.pair);
-  url.searchParams.set("until", String(offer.until));
-  const link = parseLink(url.href);
-  if (!link?.pair) throw Error("Invalid pairing link");
-  startScan(link, state.me);
-  return link;
-}
 /** @param {any} c @param {ReturnType<typeof import("./pairing.mjs").createInvite>} made @param {{key:string,id:string}} [request] */
 export function deviceInvite(c, made, request) {
   const kem = request && encapsulate(request.key);

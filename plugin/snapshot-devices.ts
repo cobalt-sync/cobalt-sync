@@ -11,7 +11,7 @@ import {
 import { loadDevice } from "./boot";
 import { deviceLabel, http, Unreachable, type Joined } from "./connect";
 import { scanView } from "./scan";
-import type { Config } from "./channel";
+import type { Config } from "./config";
 
 type Control = Awaited<ReturnType<typeof openDevices>>;
 type Invitation = Awaited<ReturnType<Control["create"]>>;

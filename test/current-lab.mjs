@@ -10,7 +10,7 @@ import {
 import { packPage } from "../shared/current-pages.mjs";
 import { id } from "../shared/wire.mjs";
 import { maxChanges } from "../shared/current-wire.mjs";
-import { fixture } from "./bench/current-fixture.mjs";
+import { fixture } from "./sample-files.mjs";
 
 export function createLab(path, owner, readers, count = 0) {
   const db = openCurrent(path, { space: owner.space, keys: owner.keys });

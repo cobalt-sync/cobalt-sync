@@ -80,25 +80,6 @@ test("a failed write holds the queue until the disk works again", async () => {
   assert.equal(adapter.data.get("state/members.json"), "[]");
 });
 
-test("an append that stopped halfway is not left inside the log", async () => {
-  const adapter = memory({ "state/log": "a\n" });
-  const store = await AdapterStore.load(adapter, "state");
-  let fail = true;
-  adapter.append = async (path, text) => {
-    const part = fail ? text.slice(0, 2) : text;
-    adapter.data.set(path, adapter.data.get(path) + part);
-    if (!fail) return;
-    fail = false;
-    throw Error("No space");
-  };
-  await Promise.all([
-    store.append("log", "bbbb\n"),
-    store.append("log", "cccc\n"),
-  ]);
-  assert.equal(adapter.data.get("state/log"), "a\nbbbb\ncccc\n");
-  assert.equal(store.read("log"), "a\nbbbb\ncccc\n");
-});
-
 test("a store that is closed while the disk fails gives up and changes nothing", async () => {
   const adapter = memory({ "state/frame": "1", "state/feed": "1" });
   const store = await AdapterStore.load(adapter, "state");

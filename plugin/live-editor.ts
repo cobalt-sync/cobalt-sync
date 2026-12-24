@@ -8,7 +8,7 @@ import {
   livePacket,
 } from "../shared/live-note.mjs";
 import { supported } from "../shared/files.mjs";
-import type { Config } from "./channel";
+import type { Config } from "./config";
 import type { Store } from "./io";
 
 const remote = Annotation.define<boolean>();

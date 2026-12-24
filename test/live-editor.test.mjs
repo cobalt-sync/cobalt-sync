@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import * as state from "@codemirror/state";
-import { clients } from "../scripts/fixtures.mjs";
+import { clients } from "./fixtures.mjs";
 import { liveBox } from "../shared/live-note.mjs";
 import { digest } from "../shared/files.mjs";
 

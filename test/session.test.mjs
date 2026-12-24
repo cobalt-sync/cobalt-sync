@@ -1,10 +1,4 @@
-import {
-  statSync,
-  mkdirSync,
-  rmSync,
-  truncateSync,
-  writeFileSync,
-} from "node:fs";
+import { truncateSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
@@ -90,10 +84,10 @@ test("a deleted folder is deleted everywhere, a vanished file waits for the owne
   const phone = await open(t, await bundle(), await invite(s), {
     mobile: true,
   });
-  await phone.until("down", () => Object.keys(phone.all()).length === 16);
+  await phone.until("down", () => phone.names().length === 16);
   await same(mac, phone);
   await mac.remove("Folder");
-  await phone.until("folder gone", () => Object.keys(phone.all()).length === 3);
+  await phone.until("folder gone", () => phone.names().length === 3);
   await same(mac, phone);
   assert.equal(phone.text(".trash/Folder/Sub/3.md"), "n3");
   // Deleted in a file manager: the other device keeps it until someone decides.
