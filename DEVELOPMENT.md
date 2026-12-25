@@ -47,7 +47,7 @@ These start two real apps, a Mac and a phone layout, with a real server. They ru
 2. Build the plugin, then run one or more scenarios:
 
 ```sh
-bash test/obsidian/run.sh first live offline restore launch
+bash test/obsidian/run.sh first live offline restore launch status
 OLD=path/to/an/older/dist bash test/obsidian/run.sh update
 ```
 
@@ -57,10 +57,11 @@ OLD=path/to/an/older/dist bash test/obsidian/run.sh update
 | `live`    | Two people in one note, undo, crashes, a lost and a slow connection  |
 | `offline` | Edits on both sides while the phone has no connection                |
 | `launch`  | How long a launch takes and what it reads, with a 115 MB vault       |
+| `status`  | The phone's sync button and the status in settings                   |
 | `restore` | An older backup on the server while the devices have newer notes     |
 | `update`  | An updated Mac with a phone on an older version                      |
 
-This is a phone layout, not a phone. Before a stable release, also check on a real iPhone and Android phone: pairing by camera, switching apps while typing, a day in the background, airplane mode.
+Use the newest Obsidian release, because its phone layout changes. This is a phone layout, not a phone. Before a stable release, also check on a real iPhone and Android phone: pairing by camera, switching apps while typing, a day in the background, airplane mode.
 
 ## Branches
 

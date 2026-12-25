@@ -1,43 +1,32 @@
-import { setIcon } from "obsidian";
-import { icons, type Tone } from "../shared/status.mjs";
+import { ItemView, setIcon, type View } from "obsidian";
+import { icons, type Kind } from "../shared/status.mjs";
 
-// The phone's sync indicator: a chip in the note header. Obsidian hides the
-// status bar on phones, so this is the only always-visible state.
-export class SyncChip {
+// The phone's sync indicator, a button in the note header. Obsidian hides the
+// status bar on phones. Since 1.16 phones draw the header natively and show
+// only buttons added with addAction, as an icon without text.
+export class SyncButton {
   private el?: HTMLElement;
-  private key = "";
-  constructor(private open: (anchor: HTMLElement) => void) {}
-  update(where: HTMLElement | null, tone: Tone, kind: Tone["kind"]) {
-    const labelled = kind !== "ok" && kind !== "busy";
-    if (!where) return this.remove();
-    if (!this.el || !where.contains(this.el)) {
-      this.el?.remove();
-      const el = (this.el = createEl("button", { cls: "cobalt-sync-chip" }));
-      el.onclick = () => this.open(el);
-      where.prepend(el);
-      this.key = "";
+  private view?: View;
+  constructor(private open: () => void) {}
+  update(view: View | undefined, kind: Kind, label: string) {
+    if (!(view instanceof ItemView)) return this.remove();
+    const title = "Sync · " + label;
+    if (this.view !== view || !this.el?.isConnected) {
+      this.remove();
+      this.view = view;
+      this.el = view.addAction(icons[kind], title, this.open);
+      this.el.addClass("cobalt-sync-button");
     }
     const el = this.el;
-    const detail =
-      kind === "busy" && tone.kind === "ok" ? "Syncing" : tone.detail;
-    if (el.getAttribute("aria-label") !== "Sync · " + detail)
-      el.setAttribute("aria-label", "Sync · " + detail);
-    // A new queue count must not restart the spinner.
-    const key = kind + (labelled ? tone.short : "");
-    if (key === this.key) return;
-    this.key = key;
+    if (el.getAttribute("aria-label") !== title)
+      el.setAttribute("aria-label", title);
+    // Drawing the same icon again would restart its animation.
+    if (el.dataset.kind === kind) return;
     el.dataset.kind = kind;
-    el.toggleClass("is-labelled", labelled);
-    el.empty();
-    setIcon(el.createSpan({ cls: "cobalt-sync-chip-icon" }), icons[kind]);
-    if (labelled)
-      el.createSpan({ cls: "cobalt-sync-chip-label", text: tone.short });
-  }
-  get element() {
-    return this.el;
+    setIcon(el, icons[kind]);
   }
   remove() {
     this.el?.remove();
-    this.el = undefined;
+    this.el = this.view = undefined;
   }
 }

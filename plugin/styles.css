@@ -297,69 +297,15 @@
 }
 
 /* The phone's sync indicator, in the note header. */
-.view-actions .cobalt-sync-chip,
-.cobalt-sync-chip {
-  --chip: var(--text-muted);
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
-  height: max(32px, var(--icon-size, 20px));
-  flex-shrink: 0;
-  padding: 0 6px;
-  margin-inline-end: 4px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--chip) !important;
-  font-size: var(--font-ui-smaller);
-  font-weight: var(--font-medium);
-  letter-spacing: 0.01em;
-  transition:
-    background-color 220ms ease,
-    color 220ms ease,
-    gap 220ms ease;
+.cobalt-sync-button[data-kind="off"],
+.cobalt-sync-button[data-kind="paused"] {
+  color: var(--text-muted);
 }
-.cobalt-sync-chip-icon,
-.cobalt-sync-chip-icon svg {
-  display: block;
-  width: max(24px, var(--icon-size, 24px));
-  height: max(24px, var(--icon-size, 24px));
-  color: inherit;
-  stroke: currentColor;
+.cobalt-sync-button[data-kind="issue"] {
+  color: var(--text-warning);
 }
-.cobalt-sync-chip-label {
-  max-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  opacity: 0;
-  transition:
-    max-width 260ms ease,
-    opacity 200ms ease;
-}
-.view-actions .cobalt-sync-chip.is-labelled,
-.cobalt-sync-chip.is-labelled {
-  gap: 5px;
-  padding: 0 10px 0 8px;
-  background: var(--chip-bg, var(--background-modifier-hover));
-}
-.cobalt-sync-chip.is-labelled .cobalt-sync-chip-label {
-  max-width: 120px;
-  opacity: 1;
-}
-.cobalt-sync-chip[data-kind="ok"] {
-  --chip: var(--icon-color, var(--text-normal));
-}
-.cobalt-sync-chip[data-kind="busy"] .cobalt-sync-chip-icon {
+.cobalt-sync-button[data-kind="busy"] svg {
   animation: cobalt-sync-turn 1.4s linear infinite;
-}
-.cobalt-sync-chip[data-kind="off"],
-.cobalt-sync-chip[data-kind="paused"] {
-  --chip: var(--text-muted);
-}
-.cobalt-sync-chip[data-kind="issue"] {
-  --chip: var(--text-normal);
-  --chip-bg: rgba(var(--color-orange-rgb), 0.12);
 }
 @keyframes cobalt-sync-turn {
   to {
@@ -367,11 +313,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cobalt-sync-chip[data-kind="busy"] .cobalt-sync-chip-icon {
+  .cobalt-sync-button[data-kind="busy"] svg {
     animation: none;
-  }
-  .cobalt-sync-chip,
-  .cobalt-sync-chip-label {
-    transition: none;
   }
 }

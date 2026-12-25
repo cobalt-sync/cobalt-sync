@@ -20,6 +20,7 @@ import { checkProviders, forgetDevice, loadDevice, saveDevice } from "./boot";
 import type { Config } from "./config";
 import { SnapshotSession } from "./snapshot-session";
 import { listDevices, type PairMode } from "./snapshot-devices";
+import { kindOfLabel } from "../shared/status.mjs";
 
 type Route = {
   keys: Config["keys"];
@@ -178,15 +179,21 @@ export class SnapshotSettings extends PluginSettingTab {
     status.addButton((b) =>
       b.setButtonText("Refresh").onClick(() => this.renderSettings()),
     );
-    if (current.review.length)
-      void this.showReview(el.createDiv(), current).catch(() => undefined);
-    const unsynced = current.unsynced();
-    if (unsynced.length)
-      new Setting(el)
-        .setName(plural(unsynced.length) + " not synced")
-        .setDesc(
-          names(unsynced.map(({ path, reason }) => path + " (" + reason + ")")),
-        );
+    const files = el.createDiv();
+    this.showFiles(files, current);
+    const listed = () => JSON.stringify([current.review, current.unsynced()]);
+    let shown = listed();
+    current.onLabel = () => {
+      if (!files.isConnected) return (current.onLabel = undefined);
+      status.setDesc(current.label);
+      // The lists are complete between passes. Leave the buttons alone while
+      // the same files wait for an answer.
+      if (kindOfLabel(current.label) === "busy") return;
+      const now = listed();
+      if (now === shown) return;
+      shown = now;
+      this.showFiles(files, current);
+    };
     new Setting(el).setName("Sync on this device").addToggle((b) => {
       void readPaused(this.plugin).then((paused) => {
         b.setValue(!paused).onChange(async (value) => {
@@ -253,6 +260,18 @@ export class SnapshotSettings extends PluginSettingTab {
             ).open(),
           ),
       );
+  }
+  private showFiles(el: HTMLElement, current: SnapshotSession) {
+    el.empty();
+    if (current.review.length)
+      void this.showReview(el.createDiv(), current).catch(() => undefined);
+    const unsynced = current.unsynced();
+    if (unsynced.length)
+      new Setting(el)
+        .setName(plural(unsynced.length) + " not synced")
+        .setDesc(
+          names(unsynced.map(({ path, reason }) => path + " (" + reason + ")")),
+        );
   }
   private async showReview(el: HTMLElement, current: SnapshotSession) {
     const missing = await current.missing();

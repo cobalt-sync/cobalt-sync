@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkDevice, socketAllowed } from "../shared/device.mjs";
-import { toneOfLabel } from "../shared/status.mjs";
+import { kindOfLabel } from "../shared/status.mjs";
 import { clients } from "./fixtures.mjs";
 
 const device = () => ({
@@ -52,23 +52,20 @@ test("plain WebSockets are allowed only on private networks, never with credenti
   assert(!socketAllowed("not a url"));
 });
 
-test("the phone indicator names every state of a snapshot session", () => {
-  const shown = (label, failing) => {
-    const tone = toneOfLabel(label, failing);
-    assert.equal(tone.detail, label);
-    return tone.kind + " " + tone.short;
-  };
-  assert.equal(shown("Up to date"), "ok Synced");
-  assert.equal(shown("Review files"), "issue Review");
+test("the phone indicator shows every state of a snapshot session", () => {
+  assert.equal(kindOfLabel("Up to date"), "ok");
+  assert.equal(kindOfLabel("Review files"), "issue");
+  assert.equal(kindOfLabel("This device was removed"), "issue");
   for (const label of ["Starting", "Syncing", "Checking local files"])
-    assert.equal(shown(label), "busy Syncing");
-  assert.equal(shown("Sync paused on this device"), "paused Paused");
+    assert.equal(kindOfLabel(label), "busy");
+  assert.equal(kindOfLabel("Sync paused on this device"), "paused");
   for (const label of [
     "Sync paused · could not verify snapshot",
     "Sync held · Turn off Obsidian Sync",
   ])
-    assert.equal(shown(label), "issue Sync paused");
+    assert.equal(kindOfLabel(label), "issue");
   // Retrying a lost connection must not look like progress.
-  assert.equal(shown("Sync paused", true), "off Not syncing");
-  assert.equal(shown("Syncing", true), "off Not syncing");
+  assert.equal(kindOfLabel("Offline · trying again", true), "off");
+  assert.equal(kindOfLabel("Sync paused", true), "off");
+  assert.equal(kindOfLabel("Syncing", true), "off");
 });

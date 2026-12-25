@@ -47,7 +47,7 @@ export async function bundle(root = process.cwd()) {
             namespace: "shim",
           }));
           b.onLoad({ filter: /.*/, namespace: "shim" }, () => ({
-            contents: `export const Platform={isDesktop:true,isMobile:false}; export class TFile{} export class TFolder{} export class MarkdownView{}
+            contents: `export const Platform={isDesktop:true,isMobile:false}; export class TFile{} export class TFolder{} export class MarkdownView{} export class ItemView{}
          export class Component{off=[]; children=[]; register(f){this.off.push(f)} registerEvent(f){this.off.push(f)} registerInterval(n){this.off.push(()=>clearInterval(n))} registerDomEvent(){}
           addChild(c){this.children.push(c);return c} removeChild(c){this.children=this.children.filter(x=>x!==c);c.unload()} unload(){this.children.splice(0).forEach(c=>c.unload());this.off.splice(0).reverse().forEach(f=>f())}}
          export class Notice{constructor(t){(globalThis.notices??=[]).push(t)}} export class FileSystemAdapter{} export class Modal{} export class PluginSettingTab{}

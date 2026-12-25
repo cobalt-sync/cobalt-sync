@@ -17,9 +17,9 @@ import { supported, digest, unsyncedReason } from "../shared/files.mjs";
 import { idleChecks } from "./current-idle";
 import { ObsidianDisk, type Store } from "./io";
 import type { Config } from "./config";
-import { SyncChip } from "./status";
+import { SyncButton } from "./status";
 import { LiveEditor } from "./live-editor";
-import { toneOfLabel } from "../shared/status.mjs";
+import { kindOfLabel } from "../shared/status.mjs";
 
 type Link = Awaited<ReturnType<typeof connectCurrent>>;
 // Someone is typing. The next attempt sees the saved text.
@@ -65,8 +65,8 @@ export class SnapshotSession {
     };
     // Obsidian hides the status bar on phones.
     if (Platform.isMobile) {
-      this.chip = new SyncChip(show);
-      const move = () => this.drawChip();
+      this.button = new SyncButton(show);
+      const move = () => this.drawButton();
       this.scope.registerEvent(
         this.app.workspace.on("active-leaf-change", move),
       );
@@ -76,9 +76,9 @@ export class SnapshotSession {
     this.scope.register(() => {
       this.stop();
       this.status.remove();
-      window.clearTimeout(this.chipTimer);
-      this.chip?.remove();
-      this.chip = undefined;
+      window.clearTimeout(this.buttonTimer);
+      this.button?.remove();
+      this.button = undefined;
     });
     host.addCommand({
       id: "snapshot-status",
@@ -106,9 +106,11 @@ export class SnapshotSession {
   published = 0;
   // Runs once, after every file matched the server with nothing to review.
   onSettled?: () => Promise<unknown>;
+  // The open settings page follows the status.
+  onLabel?: () => void;
   private status!: HTMLElement;
-  private chip?: SyncChip;
-  private chipTimer?: number;
+  private button?: SyncButton;
+  private buttonTimer?: number;
   private failing = false;
   private renewing = false;
   private opening?: AbortController;
@@ -135,11 +137,12 @@ export class SnapshotSession {
   set(text: string) {
     this.label = text;
     this.status.setText("Cobalt · " + text + this.progress());
-    if (!this.chip) return;
+    this.onLabel?.();
+    if (!this.button) return;
     // A save that syncs at once should not make the header flicker.
-    if (toneOfLabel(text, this.failing).kind === "busy")
-      this.chipTimer ??= window.setTimeout(() => this.drawChip(), 400);
-    else this.drawChip();
+    if (kindOfLabel(text, this.failing) === "busy")
+      this.buttonTimer ??= window.setTimeout(() => this.drawButton(), 400);
+    else this.drawButton();
   }
   private progress() {
     const left =
@@ -165,15 +168,13 @@ export class SnapshotSession {
     this.full = true;
     this.schedule(undefined, 0);
   }
-  private drawChip() {
-    window.clearTimeout(this.chipTimer);
-    this.chipTimer = undefined;
-    const tone = toneOfLabel(this.label, this.failing);
-    const view = this.app.workspace.getMostRecentLeaf()?.view;
-    this.chip?.update(
-      view?.containerEl.querySelector<HTMLElement>(".view-actions") ?? null,
-      tone,
-      tone.kind,
+  private drawButton() {
+    window.clearTimeout(this.buttonTimer);
+    this.buttonTimer = undefined;
+    this.button?.update(
+      this.app.workspace.getMostRecentLeaf()?.view,
+      kindOfLabel(this.label, this.failing),
+      this.label,
     );
   }
   private schedule(path?: string, ms = 200) {
