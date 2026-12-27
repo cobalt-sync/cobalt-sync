@@ -70,7 +70,13 @@ Put these in a file named `.env` beside `compose.yaml`, then run `docker compose
 Plugin and server can be updated in either order. Release notes say if a release needs more.
 
 1. Let your devices finish syncing.
-2. Stop the server and copy its database, so you can go back.
+2. Note the version you have now, in case you go back. Nothing is printed for a version you built yourself.
+
+   ```sh
+   docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' cobalt-sync
+   ```
+
+3. Stop the server and copy its database, so you can go back. Continue only if this prints `Saved`.
 
    ```sh
    docker compose stop
@@ -79,14 +85,14 @@ Plugin and server can be updated in either order. Release notes say if a release
      mkdir "$d" && cp -p /data/vault.sqlite* "$d"/ && echo "Saved $d"'
    ```
 
-3. Get the new image and start it. Leave setup off.
+4. Get the new image and start it. Leave setup off.
 
    ```sh
    docker compose pull
    docker compose up -d
    ```
 
-4. Check `docker compose ps` and that a device says **Up to date**.
+5. Check `docker compose ps` and that a device says **Up to date**.
 
 Once everything works, you can delete older `before-update` folders. A newer database does not always work with an older server, so follow [these steps to go back](recovery.md#go-back-to-an-older-server-version).
 

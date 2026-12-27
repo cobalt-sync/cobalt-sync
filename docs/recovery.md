@@ -73,12 +73,13 @@ Automatic backups are folders named `snapshot-…` in `/data/backups/snapshots`.
      console.log({ sequence, files });' "$BACKUP"
    ```
 
-3. Set the current database aside and put the backup in its place. Do not delete the old one. If this prints `Ready`, type `exit`. If there is no `vault.sqlite` left at all, leave out the `mv` part.
+3. Set the current database aside and put the backup in its place. Do not delete the old one. If this prints `Ready`, type `exit`. If it doesn’t, check the name in `BACKUP` and try again. If there is no `/data/vault.sqlite` left, leave out the `mv` line.
 
    ```sh
    umask 077
    OLD=/data/before-restore-$(date +%Y%m%d-%H%M%S)
-   mkdir "$OLD" && mv /data/vault.sqlite* "$OLD"/ &&
+   test -s "$BACKUP/vault.sqlite" && mkdir "$OLD" &&
+     mv /data/vault.sqlite* "$OLD"/ &&
      cp "$BACKUP/vault.sqlite" /data/vault.sqlite && echo Ready
    ```
 
@@ -90,13 +91,19 @@ Automatic backups are folders named `snapshot-…` in `/data/backups/snapshots`.
 
 5. Open Obsidian on every device soon, and let each finish syncing. Then check the device list in the dashboard.
 
-If the backup is somewhere else, copy it in after stopping the server, and give it to the server’s user:
+### Use a backup from another place
+
+Do this before the steps above. On a new server or an empty data folder, first create the container as in the setup guide, but leave setup off. It stops with “No vault”, which is expected.
 
 ```sh
+docker stop cobalt-sync
+docker run --rm --network none --user 0 --volumes-from cobalt-sync \
+  "$(docker inspect -f '{{.Config.Image}}' cobalt-sync)" \
+  mkdir -p /data/backups/snapshots
 docker cp snapshot-1766500000000 cobalt-sync:/data/backups/snapshots/
 docker run --rm --network none --user 0 --volumes-from cobalt-sync \
   "$(docker inspect -f '{{.Config.Image}}' cobalt-sync)" \
-  chown -R --reference=/data /data/backups/snapshots
+  chown -R --reference=/data /data/backups
 ```
 
 ### What happens to newer notes
@@ -114,7 +121,7 @@ Use the copy you made before the update. An older server must not open the newer
 
 1. Stop the server and open a shell on its data, as in [step 1 above](#restore-the-server-from-a-backup).
 
-2. Choose the copy and put it in place. If this prints `Ready`, type `exit`.
+2. Choose the copy and put it in place. If this prints `Ready`, type `exit`. If it doesn’t, check the name in `COPY` and try again. If there is no `/data/vault.sqlite` left, leave out the `mv` line.
 
    ```sh
    ls -d /data/before-update-*
@@ -124,7 +131,8 @@ Use the copy you made before the update. An older server must not open the newer
    ```sh
    umask 077
    OLD=/data/after-update-$(date +%Y%m%d-%H%M%S)
-   mkdir "$OLD" && mv /data/vault.sqlite* "$OLD"/ &&
+   test -s "$COPY/vault.sqlite" && mkdir "$OLD" &&
+     mv /data/vault.sqlite* "$OLD"/ &&
      cp -p "$COPY"/vault.sqlite* /data/ && echo Ready
    ```
 
@@ -132,4 +140,4 @@ Use the copy you made before the update. An older server must not open the newer
    - **Docker:** set `COBALT_SYNC_VERSION` in `.env` to the version you came from and run `docker compose up -d`.
    - **Unraid:** edit the container, change the end of **Repository** to that version, such as `:0.1.1-beta.32`, and choose **Apply**.
 
-Devices then [put back newer notes](#what-happens-to-newer-notes) as after a restore.
+Devices then [put back newer notes](#what-happens-to-newer-notes) as after a restore. A note changed since the update can appear twice, as a conflict copy.
