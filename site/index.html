@@ -87,7 +87,7 @@
           >
           <nav aria-label="Main">
             <a href="#sync">Features</a><a href="#encryption">Encryption</a
-            ><a href="#questions">FAQ</a>
+            ><a href="#questions">FAQ</a><a href="docs/">Docs</a>
           </nav>
           <a class="github" href="https://github.com/cobalt-sync/cobalt-sync"
             ><svg><use href="#git" /></svg>GitHub<svg><use href="#out" /></svg
@@ -100,7 +100,7 @@
             and encrypted end to end.
           </p>
           <div class="actions">
-            <a href="#start" class="button"
+            <a href="docs/" class="button"
               >Self-host the preview <svg><use href="#arrow" /></svg
             ></a>
             <a href="#encryption" class="text-link"
@@ -279,78 +279,20 @@ Meet at the south dock at sunrise.</textarea>
       </section>
       <section id="start">
         <div class="wrap">
-          <p class="eyebrow">Private preview</p>
+          <p class="eyebrow">Preview</p>
           <h2>Run it on <em>your server.</em></h2>
-          <p>
-            For testers with repository access. Keep a separate backup of your
-            notes.
-          </p>
-          <button class="button" id="open">
-            Setup instructions <svg><use href="#arrow" /></svg>
-          </button>
-          <noscript
-            ><a
-              href="https://github.com/cobalt-sync/cobalt-sync/blob/main/SELF-HOSTING.md"
-              >Read the guide</a
-            ></noscript
-          >
+          <p>With Docker or on Unraid. Keep a separate backup of your notes.</p>
+          <a class="button" href="docs/"
+            >Get started <svg><use href="#arrow" /></svg
+          ></a>
         </div>
       </section>
     </main>
     <footer class="wrap">
       <a class="brand" href="#top"
         ><img src="cobalt.svg" width="30" height="30" alt="" />Cobalt Sync</a
-      ><span>By Cobalt · © HDS Studios LLC</span
-      ><a href="#top">Back to top ↑</a>
+      ><span>By Cobalt · © HDS Studios LLC</span><a href="docs/">Docs</a
+      ><a href="docs/security">Security</a><a href="#top">Back to top ↑</a>
     </footer>
-    <dialog aria-labelledby="steps">
-      <form method="dialog"><button aria-label="Close">×</button></form>
-      <h3 id="steps">Try Cobalt Sync</h3>
-      <p>You’ll need Docker, Git and access to the private repository.</p>
-      <ol>
-        <li>Start the server with setup allowed.</li>
-      </ol>
-      <div class="terminal">
-        <pre id="cmd">
-git clone https://github.com/cobalt-sync/cobalt-sync.git
-cd cobalt-sync
-COBALT_SETUP=1 docker compose up -d --build</pre>
-        <button id="copy">Copy commands</button>
-      </div>
-      <ol start="2">
-        <li>
-          Read the setup code:
-          <code>docker compose exec cobalt-sync cat /data/setup-code.txt</code>
-        </li>
-        <li>
-          Download <code>main.js</code>, <code>manifest.json</code> and
-          <code>styles.css</code> from the
-          <a
-            href="https://github.com/cobalt-sync/cobalt-sync/releases"
-            target="_blank"
-            rel="noopener noreferrer"
-            >latest release</a
-          >
-          into <code>.obsidian/plugins/cobalt-sync/</code>. Restart Obsidian and
-          enable Cobalt Sync.
-        </li>
-        <li>
-          In its settings choose <b>Set up a new server</b> and enter your
-          server’s HTTPS address and the code. The guide explains how to set up
-          HTTPS. To try it on this computer only, use
-          <code>http://127.0.0.1:8787</code>. Save the recovery kit outside your
-          vault.
-        </li>
-        <li>
-          Turn setup off again with <code>docker compose up -d</code>. Then
-          choose <b>Open dashboard</b> and add a passkey or an authenticator.
-        </li>
-      </ol>
-      <a
-        class="guide"
-        href="https://github.com/cobalt-sync/cobalt-sync/blob/main/SELF-HOSTING.md"
-        >Full setup and update guide ↗</a
-      >
-    </dialog>
   </body>
 </html>

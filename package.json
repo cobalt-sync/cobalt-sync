@@ -10,7 +10,9 @@
     "lint": "eslint \"plugin/*.ts\" manifest.json",
     "build": "tsc --noEmit && node scripts/check-runtime.mjs && node scripts/build.mjs",
     "test": "node --test test/*.test.mjs",
-    "test:release": "node --test test/snapshot-settings.bundle.mjs test/snapshot-startup.browser.mjs test/snapshot-dashboard.browser.mjs"
+    "test:release": "node --test test/snapshot-settings.bundle.mjs test/snapshot-startup.browser.mjs test/snapshot-dashboard.browser.mjs",
+    "site": "node scripts/build-site.mjs",
+    "test:site": "node scripts/check-site.mjs"
   },
   "dependencies": {
     "@noble/ciphers": "2.4.0",
@@ -30,6 +32,7 @@
     "eslint": "9.39.5",
     "eslint-plugin-obsidianmd": "0.6.0",
     "jsqr": "1.4.0",
+    "marked": "18.4.4",
     "obsidian": "1.16.0",
     "playwright": "1.66.0",
     "prettier": "^3.10.2",

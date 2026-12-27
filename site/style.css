@@ -325,8 +325,7 @@ h2 {
   padding: 7.5%;
   font-size: clamp(14px, 1.12vw, 17px);
 }
-.page h3,
-dialog h3 {
+.page h3 {
   font-size: clamp(23px, 2.05vw, 33px);
   line-height: 1.2;
   letter-spacing: -0.055em;
@@ -527,54 +526,6 @@ footer span {
   color: var(--muted);
   font-weight: 500;
 }
-dialog {
-  border: none;
-  border-radius: 24px;
-  padding: 36px;
-  max-width: min(570px, 94vw);
-  max-height: 88dvh;
-  color: var(--ink);
-  font-size: 15px;
-}
-dialog::backdrop {
-  background: #03153599;
-  backdrop-filter: blur(5px);
-}
-dialog form button {
-  float: right;
-  width: 32px;
-  height: 32px;
-  line-height: 1;
-  font-size: 27px;
-}
-dialog ol {
-  padding-left: 22px;
-}
-dialog li {
-  margin-bottom: 10px;
-}
-dialog a {
-  color: var(--blue);
-  text-decoration: underline;
-}
-.terminal {
-  background: var(--ink);
-  padding: 16px;
-  border-radius: 12px;
-  color: white;
-}
-.terminal pre {
-  margin-top: 0;
-  overflow: auto;
-  font-size: 13px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.terminal button {
-  color: #b8d3ff;
-  font-size: 14px;
-  font-weight: 700;
-}
 @media (max-width: 960px) {
   .bar {
     height: 82px;
@@ -734,9 +685,6 @@ dialog a {
   }
   summary {
     font-size: 17px;
-  }
-  dialog {
-    padding: 24px;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

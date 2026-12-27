@@ -28,11 +28,13 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm test
-      - name: Check the dashboard, settings and startup in a browser
+      - name: Check the dashboard, settings, startup and website in a browser
         if: runner.os == 'Linux'
         run: |
           npx playwright install --with-deps chromium --only-shell
           npm run test:release
+          npm run site
+          npm run test:site
       - name: Verify self-hosted image and Unraid template
         if: runner.os == 'Linux'
         run: |

@@ -62,29 +62,3 @@ async function demo() {
   }
 }
 demo();
-const dialog = $("dialog");
-$("#open").onclick = () => {
-  $("#copy").textContent = "Copy commands";
-  dialog.showModal();
-};
-dialog.onclick = (event) => {
-  const b = dialog.getBoundingClientRect();
-  if (
-    event.target === dialog &&
-    (event.clientX < b.left ||
-      event.clientX > b.right ||
-      event.clientY < b.top ||
-      event.clientY > b.bottom)
-  )
-    dialog.close();
-};
-$("#copy").onclick = async () => {
-  try {
-    await navigator.clipboard.writeText($("#cmd").textContent);
-    $("#copy").textContent = "Copied";
-  } catch {
-    const selection = getSelection();
-    selection.selectAllChildren($("#cmd"));
-    $("#copy").textContent = "Selected · Use your device’s copy command";
-  }
-};

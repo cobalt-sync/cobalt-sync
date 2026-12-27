@@ -1,19 +1,41 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { extname, join } from "node:path";
 
+// Serves addresses without .html, like the real host.
+const types = {
+  ".css": "text/css",
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".svg": "image/svg+xml",
+};
+const server = createServer((req, res) => {
+  const path = new URL(req.url, "http://site").pathname;
+  const file = [path, path + ".html", path.replace(/\/$/, "/index.html")].find(
+    (p) => extname(p) && existsSync(join("dist/site", p)),
+  );
+  res.writeHead(file ? 200 : 404, {
+    "Content-Type": types[extname(file ?? "")] ?? "",
+  });
+  res.end(file && readFileSync(join("dist/site", file)));
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const origin = "http://127.0.0.1:" + server.address().port;
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ reducedMotion: "reduce" });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("request", (req) => {
-    if (!req.url().startsWith("file:")) errors.push(req.url());
+    if (!req.url().startsWith(origin)) errors.push(req.url());
   });
   page.on("requestfailed", (req) => errors.push(req.url()));
-  await page.goto(pathToFileURL(resolve("site/index.html")).href);
+  page.on("response", (res) => {
+    if (res.status() >= 400) errors.push(res.status() + " " + res.url());
+  });
+  await page.goto(origin + "/");
   const homepage = "https://cobaltsync.app/";
   const meta = (name) =>
     page.locator('meta[property="' + name + '"]').getAttribute("content");
@@ -74,15 +96,6 @@ try {
           document.querySelector(".actions").getBoundingClientRect().top,
       ),
     );
-    await page.locator("#open").click();
-    assert(await page.locator("dialog").isVisible());
-    assert(
-      await page
-        .locator("dialog")
-        .evaluate((d) => d.scrollWidth <= d.clientWidth + 1),
-    );
-    await page.keyboard.press("Escape");
-    assert(!(await page.locator("dialog").isVisible()));
   }
   assert.equal(
     await page.locator("#motion").getAttribute("aria-label"),
@@ -128,19 +141,50 @@ try {
     await summary.click();
     assert(await summary.evaluate((s) => s.parentElement.open));
   }
-  const badLinks = await page.evaluate(
-    () =>
-      [...document.links].filter(
-        (a) =>
-          a.getAttribute("href").startsWith("#") &&
-          !document.getElementById(a.hash.slice(1)),
-      ).length,
-  );
-  assert.equal(badLinks, 0);
+  const ids = new Map();
+  const links = new Set();
+  async function collect(path) {
+    const found = await page.evaluate(() => [
+      [...document.querySelectorAll("[id]")].map((e) => e.id),
+      [...document.links].map((a) => a.href),
+    ]);
+    ids.set(path, found[0]);
+    for (const href of found[1]) if (href.startsWith(origin)) links.add(href);
+  }
+  await collect("/");
+  const guides = readdirSync("docs").map((file) => file.replace(".md", ""));
+  for (const guide of guides) {
+    const path = "/docs/" + (guide === "index" ? "" : guide);
+    await page.goto(origin + path);
+    assert.equal(await page.locator("h1").count(), 1);
+    assert.equal(await page.locator("aside [aria-current]").count(), 1);
+    assert.equal(
+      await page.locator('link[rel="canonical"]').getAttribute("href"),
+      "https://cobaltsync.app" + path,
+    );
+    for (const width of [320, 390, 768, 861, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        width,
+        path + " is too wide at " + width,
+      );
+    }
+    await collect(path);
+  }
+  for (const href of links) {
+    const { pathname, hash } = new URL(href);
+    assert(ids.has(pathname), "Broken link " + pathname);
+    assert(
+      !hash || ids.get(pathname).includes(hash.slice(1)),
+      "Broken link " + pathname + hash,
+    );
+  }
   assert.deepEqual(errors, []);
   console.log(
-    "Site passed. Nine widths, motion, keyboard, feature scenes, encryption, links, no network requests.",
+    `Site passed. Home page, ${guides.length} guides, ${links.size} links, widths, motion, encryption demo, no outside requests.`,
   );
 } finally {
   await browser.close();
+  server.close();
 }

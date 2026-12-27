@@ -53,7 +53,7 @@ Automatic backups are folders named `snapshot-…` in `/data/backups/snapshots`.
 These commands use a data folder on the server. Set the first three lines to match yours. `99:100` is the usual user on Unraid, the Compose file uses `1000:1000`.
 
 ```sh
-DATA=/mnt/cache/appdata/cobalt-sync-snapshot
+DATA=/mnt/cache/appdata/cobalt-sync
 BACKUP=$DATA/backups/snapshots/snapshot-1766500000000
 OWNER=99:100
 IMAGE=$(docker inspect -f '{{.Config.Image}}' cobalt-sync)

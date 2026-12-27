@@ -10,9 +10,10 @@ Use made-up notes only. Never point a test at a real vault.
 | `shared/` | Used by the plugin and the server: encryption, the sync engine (`current-replica.mjs`), merging, pairing, recovery.                                                                        |
 | `server/` | The server, one process and one SQLite file. It starts in `main.mjs`.                                                                                                                      |
 | `test/`   | Tests. `test/obsidian/` runs the real app.                                                                                                                                                 |
+| `docs/`   | The guides. The website shows the same files.                                                                                                                                              |
 | `site/`   | The website and the icons.                                                                                                                                                                 |
 
-[Security design](SECURITY-DESIGN.md) describes how the parts trust each other.
+[Security](docs/security.md) describes how the parts trust each other.
 
 ## Build and test
 
@@ -38,6 +39,15 @@ bash scripts/smoke-image.sh cobalt-sync:local
 docker build --platform linux/amd64 -t cobalt-sync:amd64 .
 bash scripts/check-unraid.sh cobalt-sync:amd64
 ```
+
+## Website
+
+```sh
+npm run site       # site/ and docs/ into dist/site
+npm run test:site  # opens every page and checks the links, needs Chromium
+```
+
+A new guide must be added to the list in `scripts/build-site.mjs`.
 
 ## Real Obsidian
 
@@ -65,7 +75,7 @@ Use the newest Obsidian release, because its phone layout changes. This is a pho
 
 ## Branches
 
-Work happens on `develop`. A push there runs all checks. If it changes the code, it also publishes a private image, `ghcr.io/cobalt-sync/cobalt-sync:sha-<commit>`. `main` holds what was last released.
+Work happens on `develop`. A push there runs all checks. `main` holds what was last released, and the guides and the website are published from it.
 
 ## Release
 
@@ -73,7 +83,7 @@ Work happens on `develop`. A push there runs all checks. If it changes the code,
 2. Have someone who did not write the change review it. Run the scenarios above, with `OLD` set to the previous release.
 3. Push the same commit to `develop` and `main`, and wait for the checks.
 4. Run **Actions → Draft Obsidian release** on `main` with that version. It attaches `main.js`, `manifest.json`, `styles.css` and their checksums to a draft. Compare them with your own build.
-5. Publish the draft with a tag equal to the version. Mark a beta as a pre-release. BRAT finds it from there.
-6. Update the server as described in [self-hosting](SELF-HOSTING.md). Make a backup first.
+5. Publish the draft with a tag equal to the version. Mark a beta as a pre-release. BRAT finds it from there. **Server image** then tests and publishes `ghcr.io/cobalt-sync/cobalt-sync` for Intel, AMD and ARM, tagged with the version and `beta`. A stable release also gets `latest`. To repeat it, run that workflow with the tag.
+6. Update the server as described in [self-hosting](docs/self-hosting.md#update). Make a backup first.
 
 Devices and servers of neighbouring versions must work together, in any order of updating.

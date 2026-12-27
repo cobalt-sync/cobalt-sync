@@ -1,4 +1,4 @@
-# Security design
+# Security
 
 How Cobalt Sync protects your notes, and what it does not protect. This describes the code in this release. It has not had an independent security review.
 
@@ -66,7 +66,7 @@ It cannot read notes, change their text or add its own. Keep a backup of your va
 - HTTPS is required, except for `127.0.0.1` on the same computer.
 - The container needs no root, no capabilities and no writable file system except `/data`.
 - The database, the setup code and backups can be read only by the server’s user. The database holds sign-in methods and removed devices, so protect backups like the server.
-- Clearing sign-in methods needs a shell on the server. See [recovery](RECOVERY.md#lost-every-sign-in-method).
+- Clearing sign-in methods needs a shell on the server. See [recovery](recovery.md#lost-every-sign-in-method).
 
 ## The plugin
 
