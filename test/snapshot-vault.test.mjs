@@ -21,7 +21,8 @@ import {
   prepareBatch,
   signSuccessor,
 } from "../shared/current-client.mjs";
-import { certificateId } from "../shared/activation-identity.mjs";
+import { certificateId, vaultRoster } from "../shared/activation-identity.mjs";
+import { openCurrent } from "../server/storage/current.mjs";
 import { openVault } from "../server/snapshot-vault.mjs";
 import { backupPaired, inspectCopy } from "../server/paired-backup.mjs";
 import { startPairedServer } from "../server/paired-host.mjs";
@@ -100,11 +101,15 @@ function fixture(t) {
     store.close();
   }
   const activation = { token, initial };
-  return { dir, c: { ...c, activation }, members, devices, activation };
+  return { dir, plan, c: { ...c, activation }, members, devices, activation };
 }
 test("a standalone vault requires signed writes and restores from one database", async (t) => {
-  const { dir } = fixture(t);
+  const { dir, plan } = fixture(t);
   const copy = join(dir, "restored");
+  assert.throws(
+    () => openCurrent(join(dir, "vault.sqlite"), vaultRoster(plan), id()),
+    /Wrong vault/,
+  );
   const report = backupPaired(dir, copy);
   assert.equal(report.files, 1);
   assert.equal(report.sequence, 1);

@@ -1,6 +1,7 @@
 // Downloads of the signed list and the files on it, and what a reader refuses.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import { createLab } from "./current-lab.mjs";
 import {
   IndexedFiles,
@@ -115,6 +116,39 @@ test("a list that nobody signed is refused before anything is requested", async 
       openDownload(l.phone)({ ...pin, snapshot }, unexpected),
       /Unconfirmed/,
     );
+});
+
+test("a file listed under an upload that did not contain it is refused", async (t) => {
+  const l = await createLab(t);
+  l.write([note(id(), "A.md")]);
+  l.write([note(id(), "B.md")]);
+  const { snapshot } = head(l);
+  const [[batch], second] = snapshot.rows;
+  const list = { ...snapshot, rows: snapshot.rows.map((row) => [...row]) };
+  list.rows[1] = [batch, ...second.slice(1)];
+  list.rows.sort(([, a], [, b]) => (a < b ? -1 : 1));
+  // Signed by an owner, so only the uploads themselves show the mistake.
+  const proof = stamp(l.other, "paired-head", [
+    l.other.activation.token,
+    l.other.activation.initial,
+    hash(Buffer.from("wrong")),
+    commitment(list),
+  ]);
+  await assert.rejects(
+    openDownload(l.phone)({ proof, snapshot: list }, page(l)),
+    /Wrong publication/,
+  );
+});
+
+test("a download that was abandoned is forgotten", async (t) => {
+  const l = await createLab(t, 1);
+  l.db.pairedSnapshot(undefined, 1, undefined, l.phone.device);
+  assert.equal(l.holds(), 1);
+  await delay(5);
+  const { lease } = head(l).snapshot;
+  assert.equal(l.holds(), 1);
+  assert(l.db.release(lease));
+  assert.equal(l.holds(), 0);
 });
 
 test("a returning reader fetches only what changed and rejects rollback and forks", async (t) => {

@@ -1,8 +1,9 @@
 import { decrypt, encrypt, hkdf, randomBytes } from "./crypto.mjs";
 
-// Device-local state (the writer identity and unsent actions) never travels. It is sealed with a key only this
-// device can derive, bound to its file name, and not signed: a post-quantum
-// signature on every save cost far more than the save itself.
+// Device-local state (the writer identity and unsent actions) never travels.
+// It is sealed with a key only this device can derive, bound to its file name,
+// and not signed: a post-quantum signature on every save cost far more than
+// the save itself.
 const keys = new WeakMap();
 function localKey(c) {
   let key = keys.get(c);
