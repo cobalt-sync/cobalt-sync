@@ -541,7 +541,10 @@ test("a paged restart authenticates before any page read and falls back safely o
       return l.store.read(key);
     },
   };
-  const active = new Set([name(0)]);
+  // The files saved last are still recent changes and not on a page.
+  const early = [...l.files.keys()].find((path) => path.endsWith(".md"));
+  const slot = l.slots[l.slots.findIndex((_, i) => name(i) === early)];
+  const active = new Set([early]);
   const stale = await l.create({
     store,
     remote: {
@@ -556,13 +559,13 @@ test("a paged restart authenticates before any page read and falls back safely o
   assert.equal(result.checking, true);
   assert.equal(pages.length, 1);
   assert.equal(l.stats.bodies, 600);
-  l.files.set(name(0), Buffer.from("typed offline"));
+  l.files.set(early, Buffer.from("typed offline"));
   l.files.set("New note.md", Buffer.from("new"));
   const edited = await (
     await l.create({ store })
-  ).start(new Set([name(0), "New note.md"]));
+  ).start(new Set([early, "New note.md"]));
   assert.equal(edited.published, 2);
-  assert.equal(l.view.files.get(l.slots[0]).text, "typed offline");
+  assert.equal(l.view.files.get(slot).text, "typed offline");
   assert.equal(l.view.files.size, 601);
   assert.equal((await (await l.create()).sync()).published, 0);
   l.edit(42, 3);
