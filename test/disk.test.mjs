@@ -69,7 +69,12 @@ test("names spelled in another Unicode form are found, edited and recased", asyn
   put(raw, "first\r\nlast");
   assert.deepEqual(await disk.scan(), [path]);
   assert.equal((await disk.read(path)).toString(), "first\r\nlast");
-  await disk.replace(path, hash("first\r\nlast"), Buffer.from("changed"));
+  await disk.replace(
+    path,
+    hash("first\r\nlast"),
+    Buffer.from("changed"),
+    () => {},
+  );
   assert.equal(get(raw), "changed");
   await disk.recase(path, next);
   assert.deepEqual(await disk.scan(), [next]);
@@ -84,7 +89,7 @@ test("a locked file is left alone and can be replaced later", async (t) => {
   const { disk, put, get, local } = await folder(t);
   put("Locked.md", "first");
   const replace = () =>
-    disk.replace("Locked.md", hash("first"), Buffer.from("second"));
+    disk.replace("Locked.md", hash("first"), Buffer.from("second"), () => {});
   if (process.platform === "win32") {
     const unlock = await lock(local("Locked.md"));
     try {

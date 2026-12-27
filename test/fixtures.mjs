@@ -2,7 +2,7 @@
 import { generateKeyPair, randomBytes } from "../shared/crypto.mjs";
 import { id } from "../shared/wire.mjs";
 
-export function clients(count = 2) {
+export function clients(count) {
   const keys = {},
     space = id(),
     secret = randomBytes(32).toString("base64");
@@ -23,5 +23,5 @@ export function clients(count = 2) {
         people,
       };
     });
-  return { devices, roster: { space, keys } };
+  return { devices };
 }

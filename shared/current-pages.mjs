@@ -1,11 +1,9 @@
 // Binary download pages for an authenticated connection to a single vault.
 // Request only missing encrypted objects and keep the verified prefix across
-// interruptions. The client chooses the trust policy before making a request.
+// interruptions.
 import { check, hash, maxUpload } from "./current-wire.mjs";
 import { createReceiver } from "./current-client.mjs";
-
 import { maxItems, target } from "./current-pack.mjs";
-export { packPage } from "./current-pack.mjs";
 
 function stage(page, request, cache) {
   check(
@@ -59,16 +57,12 @@ export async function fetchPages(pending, request, cache, stored) {
 
 // A staging store needs get and set by digest. Reuse it across retries of an
 // interrupted download. Start a new store per snapshot to bound cache growth.
-export function openDownload(c, mode, resume) {
-  const refresh = createReceiver(c, mode, resume);
+export function openDownload(c, resume) {
+  const refresh = createReceiver(c, resume);
   return (invitation, request, cache = new Map()) =>
     refresh(
       invitation,
       (pending, store) => fetchPages(pending, request, store),
       cache,
     );
-}
-
-export function download(c, mode, invitation, request, cache) {
-  return openDownload(c, mode)(invitation, request, cache);
 }

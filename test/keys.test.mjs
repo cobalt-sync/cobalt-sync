@@ -8,14 +8,8 @@ import {
   totpCheck,
   totpCode,
 } from "../server/core/factors.mjs";
-import { open, seal } from "../shared/box.mjs";
 import { openLocal, sealLocal } from "../shared/local.mjs";
-import {
-  encrypt,
-  generateKeyPair,
-  hkdf,
-  randomBytes,
-} from "../shared/crypto.mjs";
+import { generateKeyPair } from "../shared/crypto.mjs";
 import { supported } from "../shared/files.mjs";
 import { invite, preview } from "../shared/join.mjs";
 import {
@@ -25,7 +19,6 @@ import {
   parseRecoveryKey,
   recoveryKey,
   serverAllowed,
-  setupLink,
   vaultSecret,
 } from "../shared/pairing.mjs";
 import { readRecoveryText, recoveryText } from "../shared/recovery.mjs";
@@ -38,25 +31,28 @@ test("links: only well-formed Cobalt Sync links on safe addresses are accepted",
     normalCode(code.toLowerCase().replaceAll("-", " ")),
     code.replaceAll("-", ""),
   );
-  const link = setupLink("https://notes.example.com", code);
+  const [issuer] = clients(1).devices;
+  const { link } = invite({ ...issuer, server: "https://notes.example.com" });
   assert(link.startsWith("obsidian://cobalt-sync?"));
-  assert.equal(parseLink(link.replace("cobalt-sync", "tandem")), null);
-  assert.equal(
-    parseLink(link.replace("cobalt-sync", "cobalt-sync-invalid")),
-    null,
-  );
-  assert.deepEqual(parseLink(link), {
-    kind: "setup",
-    server: "https://notes.example.com",
-    code: code.replaceAll("-", ""),
-  });
-  assert.equal(parseLink("https://evil.example/?setup=x"), null);
-  assert.equal(
-    parseLink(
-      setupLink("https://notes.example.com", code).replace("setup=", "setup=0"),
-    ),
-    null,
-  );
+  const parsed = parseLink(link);
+  assert.equal(parsed.server, "https://notes.example.com");
+  assert.equal(parsed.secret.length, 32);
+  // Obsidian hands over the parameters instead of the link.
+  const params = Object.fromEntries(new URL(link).searchParams);
+  assert.deepEqual(parseLink(params), parsed);
+  assert.equal(parseLink("https://evil.example/?" + link.split("?")[1]), null);
+  for (const name of ["tandem", "cobalt-sync-invalid"])
+    assert.equal(parseLink(link.replace("cobalt-sync", name)), null);
+  for (const bad of [
+    { server: "http://notes.example.com" },
+    { invite: "x." + params.invite.split(".")[1] },
+    { invite: params.invite + ".x" },
+    { invite: params.invite.slice(0, -1) },
+    { invite: undefined },
+    { pair: undefined },
+    { until: undefined },
+  ])
+    assert.equal(parseLink({ ...params, ...bad }), null);
   assert(serverAllowed("http://192.168.1.4:8787"));
   assert(!serverAllowed("http://notes.example.com"));
   assert(!serverAllowed("https://user:pw@notes.example.com"));
@@ -71,7 +67,7 @@ test("a stolen QR code, a swapped recipient, a second approval and a replay cann
     ownerRoot: Buffer.alloc(32, 5).toString("base64"),
   };
   owner.secret = vaultSecret(owner.space, owner.ownerRoot);
-  const made = invite(owner, { kind: "device" });
+  const made = invite(owner);
   const link = parseLink(made.link);
   assert(made.expires <= Date.now() + 300000);
   assert.equal(made.record.unlock, undefined);
@@ -79,7 +75,7 @@ test("a stolen QR code, a swapped recipient, a second approval and a replay cann
   let scan, packet;
   // What the server answers. It keeps the first device that asked.
   const http = async (path, body) => {
-    assert.equal(path, "/v1/invite");
+    assert.equal(path, "/v1/devices/scan");
     scan ??= body.request;
     return {
       status: 200,
@@ -146,27 +142,6 @@ test("the recovery kit reads back, and damaged or edited kits are refused", () =
     assert.throws(() => readRecoveryText(bad));
 });
 
-test("records written before the vault key was replaced still open", () => {
-  const [a] = clients(1).devices;
-  const before = seal(a, "change", { note: "old" });
-  const secret = randomBytes(32).toString("base64");
-  const info = Buffer.from(
-    JSON.stringify(["cobalt/pq2/epoch", a.space, 1, "history"]),
-  );
-  const iv = randomBytes(12);
-  const key = hkdf(Buffer.from(secret, "base64"), iv, info, 32);
-  const history = Buffer.concat([
-    iv,
-    encrypt(key, iv, info, Buffer.from(JSON.stringify([a.secret]))),
-  ]).toString("base64");
-  const now = { ...a, secret, history, epoch: 1 };
-  assert.deepEqual(open(now, before), { note: "old" });
-  assert.deepEqual(open(now, seal(now, "change", 1)), 1);
-  assert.throws(() =>
-    open({ ...now, history: "AAAA" + history.slice(4) }, before),
-  );
-});
-
 test("authenticator codes: RFC 6238 vector, clock drift, and no reuse", () => {
   const secret = base32(Buffer.from("12345678901234567890"));
   assert.equal(secret, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
@@ -212,15 +187,13 @@ test("PQ2 rejects classical keys, malformed ML-KEM keys and noncanonical signatu
   assert.notDeepEqual(pq.decapsulate(pair.privateKey, cipherText), shared);
 });
 
-test("this device's own records open in today's and in the first format", () => {
+test("this device's own records open only here, under their own name", () => {
   const [a, b] = clients(2).devices;
-  const saved = sealLocal(a, "marks", { n: 1 });
-  assert.deepEqual(openLocal(a, "marks", saved), { n: 1 });
+  const saved = sealLocal(a, "writer", { n: 1 });
+  assert.deepEqual(openLocal(a, "writer", saved), { n: 1 });
   assert.throws(() => openLocal(a, "other", saved));
-  assert.throws(() => openLocal(b, "marks", saved));
-  const first = JSON.stringify(seal(a, "change", { n: 2 }));
-  assert.deepEqual(openLocal(a, "marks", first), { n: 2 });
-  assert.throws(() => openLocal(b, "marks", first), /Invalid local state/);
+  assert.throws(() => openLocal(b, "writer", saved));
+  assert.throws(() => openLocal(a, "writer", "{}"), /Invalid local state/);
 });
 
 test("the last way to sign in cannot be removed", async () => {

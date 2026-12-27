@@ -7,7 +7,6 @@ import {
   commitment,
   count,
   hash,
-  inspect,
   isHash,
   json,
   maxChanges,
@@ -179,164 +178,6 @@ export function openObject(c, author, slot, bytes) {
   return unpack(c, author, slot, Buffer.from(bytes));
 }
 
-export function approveJoin(c, verified, challenge) {
-  check(validId(challenge));
-  return stamp(c, "join", [challenge, commitment(inventory(verified))]);
-}
-// A separate role makes the trust decision explicit. A standard join or
-// retention vote cannot be reused to skip original publication checks.
-export function attestAuthor(c, verified, challenge) {
-  check(validId(challenge));
-  return stamp(c, "author", [challenge, commitment(inventory(verified))]);
-}
-// A returning device can ask the same trusted author to confirm a root it
-// has already verified. Only the full response needs a page lease.
-// The owner updates its private view only through applyPublication, which
-// increments sequence on every change. Reuse the computed root, never the
-// challenge or a previous signature.
-export function authorSource(
-  c,
-  verified,
-  snapshot = () => inventory(verified),
-) {
-  let sequence, root;
-  return (challenge, knownRoot) => {
-    check(validId(challenge));
-    if (sequence !== verified.sequence) {
-      root = commitment(inventory(verified));
-      sequence = verified.sequence;
-    }
-    const proof = stamp(c, "author", [challenge, root]);
-    if (knownRoot === root) return { proof, unchanged: true };
-    return { proof, snapshot: snapshot() };
-  };
-}
-
-export function confirmAuthor(c, challenge, proof, root) {
-  check(isHash(root) && c.inviter !== c.device);
-  verifyPin(c, "author", c.inviter, challenge, proof, root);
-}
-
-export function attestCheckpoint(c, verified, challenge) {
-  check(validId(challenge));
-  return stamp(c, "checkpoint", [challenge, commitment(inventory(verified))]);
-}
-export function approveRetention(c, verified, windowMs, asOf) {
-  check(count(asOf) && count(windowMs) && windowMs > 0);
-  return stamp(c, "retention", [
-    windowMs,
-    asOf,
-    commitment(inventory(verified)),
-  ]);
-}
-
-// A history item may only be offered for copying under a fresh handle.
-// Check its original publication and ciphertext before returning any bytes.
-export function openVersion(c, slot, { batch, version }, read) {
-  check(validId(slot) && isHash(batch) && isHash(version));
-  const packet = read("batch", batch);
-  check(packet && hash(packet) === batch, "Missing publication");
-  const group = publication(c, packet);
-  check(
-    group.ops.some(([file, , next]) => file === slot && next === version),
-    "Wrong publication",
-  );
-  const bytes = read("body", version);
-  check(bytes && hash(bytes) === version, "Missing or damaged object");
-  return unpack(c, group.device, slot, Buffer.from(bytes));
-}
-
-// Client trust comes from an already authenticated pairing exchange.
-// Install only after the complete inventory passes. A verified cache can
-// satisfy unchanged objects, but is never trusted without checking its hash.
-export function receive(c, invitation, read, cache) {
-  return restore(
-    c,
-    invitation.snapshot,
-    read,
-    cache,
-    verifySource(c, "originals", invitation),
-  );
-}
-
-// For the first additional device, the inviter can sign its own files again
-// as a single set. Require the original signatures of every other author.
-export function receiveAuthorCheckpoint(c, invitation, read, cache) {
-  return restore(
-    c,
-    invitation.snapshot,
-    read,
-    cache,
-    verifySource(c, "author", invitation),
-  );
-}
-
-// Two independently trusted, already synced peers can vouch for their
-// verified projections. Both identities and the challenge come from pairing.
-// This route delegates original author verification to those peers.
-export function receiveCheckpoint(c, invitation, read, cache) {
-  return restore(
-    c,
-    invitation.snapshot,
-    read,
-    cache,
-    verifySource(c, "checkpoint", invitation),
-  );
-}
-
-// The receiver chooses the policy out of band. The returned predicate
-// identifies which authors still need their original signed packets.
-function verifySource(
-  c,
-  mode,
-  { inviter, proof, peers, proofs, challenge, snapshot },
-  root = commitment(snapshot),
-) {
-  if (mode === "paired") {
-    verifyHead(c, proof, root);
-    return () => true;
-  }
-  if (mode === "originals" || mode === "author") {
-    check(inviter !== c.device, "Cannot approve own join");
-    verifyPin(
-      c,
-      mode === "originals" ? "join" : "author",
-      inviter,
-      challenge,
-      proof,
-      root,
-    );
-    return (author) => mode === "originals" || author !== inviter;
-  }
-  check(mode === "checkpoint", "Unknown transfer policy");
-  check(
-    Array.isArray(peers) &&
-      peers.length === 2 &&
-      peers[0] !== peers[1] &&
-      c.keys[peers[0]] !== c.keys[peers[1]] &&
-      !peers.includes(c.device) &&
-      Array.isArray(proofs) &&
-      proofs.length === 2,
-    "Need two trusted peers",
-  );
-  for (let i = 0; i < 2; i++)
-    verifyPin(c, "checkpoint", peers[i], challenge, proofs[i], root);
-  return () => false;
-}
-
-function verifyPin(c, role, peer, challenge, proof, root) {
-  const { device, data } = inspect(c, role, proof);
-  check(
-    validId(challenge) &&
-      device === peer &&
-      Array.isArray(data) &&
-      data.length === 2 &&
-      data[0] === challenge &&
-      data[1] === root,
-    "Unexpected inventory",
-  );
-}
-
 function unchanged(previous, [batch, slot, version, author]) {
   const row = previous?.files.get(slot);
   return row &&
@@ -349,30 +190,27 @@ function unchanged(previous, [batch, slot, version, author]) {
 
 // Own the prior verified projection privately. Mutable copies returned to an
 // editor and untrusted bytes in the staging store cannot alter that projection.
-// A session is scoped to one fixed roster, epoch and verification policy.
-export function createReceiver(c, mode, resume) {
+export function createReceiver(c, resume) {
   let previous,
     root,
     busy = false;
-  return async function refresh(invitation, fetchMissing, cache) {
+  return async function refresh(
+    { proof, snapshot: offered },
+    fetchMissing,
+    cache,
+  ) {
     check(!busy, "Download already running");
     busy = true;
     try {
       // Keep the precise signed rows private across the asynchronous fetch.
-      const { inviter } = invitation;
-      const { sequence, names, rows } = invitation.snapshot;
+      const { sequence, names, rows } = offered;
       const snapshot = {
         sequence,
         names,
         rows: rows.map((row) => row.slice()),
       };
       const nextRoot = commitment(snapshot);
-      const needsProof = verifySource(
-        c,
-        mode,
-        { ...invitation, inviter },
-        nextRoot,
-      );
+      verifyHead(c, proof, nextRoot);
       if (previous) {
         check(
           sequence >= previous.sequence && names >= previous.names,
@@ -387,48 +225,31 @@ export function createReceiver(c, mode, resume) {
       // baseline. Verify the current signed inventory before reading disk.
       const base =
         previous ?? (await resume?.(snapshot.rows.map((row) => row.slice())));
-      // Only a verified session or an authenticated journal checked with
-      // the same author policy may vouch for a prior original signature.
-      // A new slot in an otherwise familiar batch still requires the packet.
-      const pin =
-        mode === "paired"
-          ? c.activation.token
-          : mode === "author"
-            ? inviter
-            : undefined;
-      const reuse = !!pin && base?.confirmedBy === pin;
+      // Only a verified session or an authenticated journal of the same vault
+      // may vouch for a prior original signature. A new slot in an otherwise
+      // familiar batch still requires the packet.
+      const pin = c.activation.token;
+      const reuse = base?.confirmedBy === pin;
       const pending = [],
         required = new Set();
       for (const row of snapshot.rows) {
-        const [group, , body, author] = row;
+        const [group, , body] = row;
         const prior = unchanged(base, row);
-        if (needsProof(author) && !(reuse && prior) && !required.has(group)) {
+        if (!(reuse && prior) && !required.has(group)) {
           pending.push(["batch", group]);
           required.add(group);
         }
         if (!prior) pending.push(["body", body]);
       }
       await fetchMissing(pending, cache);
-      const next = restore(
-        c,
-        snapshot,
-        () => {
-          throw Error("Missing staged object");
-        },
-        cache,
-        (author, batch) => needsProof(author) && required.has(batch),
-        base,
-      );
+      const next = restore(c, snapshot, cache, required, base);
       const files = new IndexedFiles();
       for (const [slot, row] of next.files)
         files.set(
           slot,
           row.bytes ? { ...row, bytes: Buffer.from(row.bytes) } : { ...row },
         );
-      previous = {
-        ...next,
-        confirmedBy: pin,
-      };
+      previous = { ...next, confirmedBy: pin };
       root = nextRoot;
       return { sequence, names, files };
     } finally {
@@ -437,18 +258,15 @@ export function createReceiver(c, mode, resume) {
   };
 }
 
-function restore(c, snapshot, read, cache, needsProof, previous) {
+function restore(c, snapshot, cache, required, previous) {
   const files = new IndexedFiles();
   let active, group, signer;
-  function load(kind, key) {
-    const cached = cache?.get(key);
-    if (cached instanceof Uint8Array && hash(cached) === key) return cached;
-    const bytes = read(kind, key);
+  function load(key) {
+    const bytes = cache.get(key);
     check(
       bytes instanceof Uint8Array && hash(bytes) === key,
       "Missing or damaged object",
     );
-    cache?.set(key, bytes);
     return bytes;
   }
   for (const row of snapshot.rows) {
@@ -466,9 +284,7 @@ function restore(c, snapshot, read, cache, needsProof, previous) {
       check(!active || batch > active);
       active = batch;
       signer = author;
-      group = needsProof(author, batch)
-        ? publication(c, load("batch", batch))
-        : null;
+      group = required.has(batch) ? publication(c, load(batch)) : null;
     }
     check(signer === author);
     if (group)
@@ -482,48 +298,8 @@ function restore(c, snapshot, read, cache, needsProof, previous) {
       files.set(slot, verified);
       continue;
     }
-    const opened = unpack(c, author, slot, Buffer.from(load("body", version)));
+    const opened = unpack(c, author, slot, Buffer.from(load(version)));
     files.set(slot, { ...opened, version, batch, author });
   }
   return { files, names: snapshot.names, sequence: snapshot.sequence };
-}
-
-// An ordered receiver independently checks each accepted publication. Hold
-// all changes until the complete set, including final path claims, is valid.
-export function applyPublication(c, view, sequence, { packet, bodies }) {
-  check(
-    count(sequence) && sequence === view.sequence + 1,
-    "Missing publication",
-  );
-  const { device, ops, names } = publication(c, packet);
-  check(names === null || names === view.names, "Stale namespace");
-  const batch = hash(packet),
-    changes = new IndexedFiles(),
-    moving = new Set();
-  let index = 0,
-    total = 0;
-  for (const [slot, expected, next] of ops) {
-    const prior = view.files.get(slot);
-    check((prior?.version ?? null) === expected, "Stale file");
-    moving.add(slot);
-    if (next === null) continue;
-    const bytes = bodies[index++];
-    check(
-      bytes instanceof Uint8Array &&
-        (total += bytes.length) <= maxUpload &&
-        hash(bytes) === next,
-      "Bad body",
-    );
-    const row = unpack(c, device, slot, Buffer.from(bytes));
-    check(names !== null || prior?.path === row.path, "Undeclared move");
-    changes.set(slot, { ...row, version: next, batch, author: device });
-  }
-  check(index === bodies.length);
-  if (names !== null) {
-    for (const [slot, row] of changes) view.files.check(slot, row.path, moving);
-    for (const slot of moving) view.files.delete(slot);
-    view.names++;
-  }
-  for (const [slot, row] of changes) view.files.set(slot, row);
-  view.sequence = sequence;
 }

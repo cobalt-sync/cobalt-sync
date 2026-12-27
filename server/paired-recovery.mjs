@@ -1,5 +1,10 @@
 import { VaultError } from "./core/error.mjs";
 
+// Obsidian on computers, iPhones and Android. Other web pages are refused.
+const apps = ["app://obsidian.md", "capacitor://localhost", "http://localhost"];
+export const fromObsidian = ({ headers: { origin } }) =>
+  !origin || apps.includes(origin);
+
 export function pairedRecovery(vault, handler) {
   let start = 0,
     attempts = 0,
@@ -16,16 +21,7 @@ export function pairedRecovery(vault, handler) {
     )
       return respond(404, {});
 
-    const origin = req.headers.origin;
-    if (
-      origin &&
-      ![
-        "app://obsidian.md",
-        "capacitor://localhost",
-        "http://localhost",
-      ].includes(origin)
-    )
-      return respond(403, {});
+    if (!fromObsidian(req)) return respond(403, {});
     if (Date.now() - start >= 60000) {
       start = Date.now();
       attempts = scans = polls = 0;

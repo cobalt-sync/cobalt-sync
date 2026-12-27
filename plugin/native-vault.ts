@@ -14,10 +14,10 @@ function missing(error: unknown) {
 type Swap = { leaf: string; expected: string };
 
 // Desktop only. Keep the exact on-disk spelling for native operations,
-// while the archive and Obsidian events use composed vault-relative keys.
+// while the sync records and Obsidian events use composed vault-relative keys.
 export class NativeVault {
   private readonly root: Promise<string>;
-  readonly recovered = new Set<string>();
+  private readonly recovered = new Set<string>();
   constructor(
     base: string,
     private skip: string,
@@ -85,26 +85,16 @@ export class NativeVault {
     const file = await this.resolve(name);
     return file ? this.bytes(file) : undefined;
   }
-  // Size and modified time, so a scan can skip a file it has already read.
-  async info(name: string) {
-    const file = await this.resolve(name);
-    const info = file ? await this.stat(file) : undefined;
-    return info?.isFile()
-      ? { size: info.size, mtime: info.mtimeMs }
-      : undefined;
-  }
-  async scan(readOnly = false, betweenFolders?: () => Promise<void>) {
+  async scan() {
     const found: string[] = [];
     const visit = async (dir: string, prefix: string, depth: number) => {
       const entries = await this.fs.readdir(dir, { withFileTypes: true });
-      if (betweenFolders) await betweenFolders();
       for (const entry of entries) {
         if (
           !entry.isFile() ||
           !/^\.cobalt-swap-[a-f0-9-]{36}\.json$/.test(entry.name)
         )
           continue;
-        if (readOnly) throw Error("Unfinished file replacement");
         const marker = this.path.join(dir, entry.name);
         try {
           const swap = JSON.parse(
@@ -126,7 +116,6 @@ export class NativeVault {
       // A crash while a new file was being written leaves only its staged copy.
       for (const { name } of entries)
         if (
-          !readOnly &&
           /^\.cobalt-swap-[a-f0-9-]{36}\.json\.new$/.test(name) &&
           !entries.some((entry) => entry.name === name.slice(0, -4))
         ) {
@@ -142,15 +131,13 @@ export class NativeVault {
         if (entry.isDirectory() && depth < 23 && name.length < 400) {
           try {
             await visit(this.path.join(dir, entry.name), name + "/", depth + 1);
-          } catch (error) {
-            if (readOnly) throw error;
+          } catch {
             /* Tracked paths get individual read retries. */
           }
         } else if (entry.isFile() && supported(name)) found.push(name);
       }
     };
     await visit(await this.root, "", 0);
-    if (readOnly) return found;
     const paths = [...new Set([...found, ...this.recovered])];
     this.recovered.clear();
     return paths;
@@ -179,18 +166,13 @@ export class NativeVault {
   }
   // The journal and both siblings are in the destination directory. On
   // restart either restore a missing file or preserve any displaced edit.
-  private async finish(
-    marker: string,
-    prefix: string,
-    swap: Swap,
-    removed = false,
-  ) {
+  private async finish(marker: string, prefix: string, swap: Swap) {
     const backup = marker + ".old",
       dir = this.path.dirname(marker);
     const dest = this.path.join(dir, swap.leaf);
     const old = await this.bytes(backup);
     if (old) {
-      if (!removed && !(await this.stat(dest))) {
+      if (!(await this.stat(dest))) {
         await this.publish(backup, dest);
         this.recovered.add(prefix + swap.leaf.normalize("NFC"));
       } else if (digest(old) !== swap.expected) {
@@ -216,11 +198,11 @@ export class NativeVault {
   }
   async replace(
     name: string,
-    expected?: string,
-    bytes?: Buffer,
-    beforeWrite?: () => void,
+    expected: string | undefined,
+    bytes: Buffer,
+    beforeWrite: () => void,
   ) {
-    const dest = await this.resolve(name, bytes !== undefined);
+    const dest = await this.resolve(name, true);
     if (!dest) throw new ChangingFile("Directory missing");
     const current = await this.bytes(dest);
     if ((current && digest(current)) !== expected)
@@ -239,27 +221,19 @@ export class NativeVault {
         flush: true,
         mode: 0o600,
       });
-    let installed = false;
     try {
-      if (bytes) {
-        const mode = current ? (await this.fs.stat(dest)).mode & 0o777 : 0o600;
-        await this.fs.writeFile(staged, bytes, {
-          flag: "wx",
-          flush: true,
-          mode,
-        });
-      }
-      beforeWrite?.();
+      const mode = current ? (await this.fs.stat(dest)).mode & 0o777 : 0o600;
+      await this.fs.writeFile(staged, bytes, { flag: "wx", flush: true, mode });
+      beforeWrite();
       if (current) {
         await this.fs.rename(dest, backup);
         const displaced = await this.bytes(backup);
         if (!displaced || digest(displaced) !== expected)
           throw new ChangingFile("External save during replacement");
       }
-      if (bytes) await this.publish(staged, dest);
-      installed = true;
+      await this.publish(staged, dest);
     } finally {
-      if (current) await this.finish(marker, prefix, swap, installed && !bytes);
+      if (current) await this.finish(marker, prefix, swap);
       else await this.discard(staged);
     }
   }

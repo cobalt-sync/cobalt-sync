@@ -82,7 +82,6 @@ export function openVault(dir) {
     return {
       plan,
       ready,
-      initial,
       checkRecovery(auth) {
         check(
           isHash(auth) && recoveryHash(auth) === recovery,

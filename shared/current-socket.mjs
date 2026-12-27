@@ -12,7 +12,7 @@ export class RemovedDevice extends Error {}
 export const slowest = 64 * 1024;
 const patience = (bytes) => 30000 + (bytes / slowest) * 1000;
 
-export function encodeWrite({ packet, bodies }) {
+function encodeWrite({ packet, bodies }) {
   const parts = [];
   for (const item of [packet, ...bodies]) {
     const size = Buffer.alloc(4);
@@ -21,7 +21,7 @@ export function encodeWrite({ packet, bodies }) {
   }
   return Buffer.concat(parts);
 }
-export function decodeWrite(bytes) {
+function decodeWrite(bytes) {
   const parts = [];
   check(bytes.length <= maxUpload + 32768 + (maxChanges + 1) * 4);
   for (let offset = 0; offset < bytes.length;) {
@@ -71,40 +71,38 @@ export function pairedEndpoint(c) {
  * @param {AbortSignal} [signal] Gives up on a connection still being opened.
  * @param {(from: string, box: string) => void} [live]
  */
-export function connectPaired(c, changed, disconnected, signal, live) {
+export async function connectPaired(c, changed, disconnected, signal, live) {
   check(validId(c.activation?.token));
-  const socket = new WebSocket(pairedEndpoint(c) + "/current");
-  return authenticateCurrent(
-    socket,
+  const { close, request, type } = await requestChannel(
+    new WebSocket(pairedEndpoint(c) + "/current"),
     c,
     changed,
     disconnected,
-    true,
     signal,
     live,
   );
+  return {
+    close,
+    type,
+    // With a sequence, a newer server sends only what changed since then.
+    /** @param {string} challenge @param {string} [knownRoot] @param {number} [since] */
+    async snapshot(challenge, knownRoot, since) {
+      const { snapshot, unchanged, proof, added } = await request({
+        challenge,
+        knownRoot,
+        since,
+      });
+      if (added) acceptAdded(c, added);
+      return { snapshot, unchanged, proof: Buffer.from(proof, "base64") };
+    },
+    // An older server does not announce the size, so allow for a large file.
+    read: (items) => request({ items, sized: true }, 5 * 60000),
+    release: (lease) => request({ release: lease }),
+    publish: async (write) =>
+      (await request(encodePairedWrite(write))).sequence,
+  };
 }
 
-/**
- * @param {AbortSignal} [signal]
- * @param {(from: string, box: string) => void} [live]
- */
-export async function connectCurrent(c, changed, disconnected, signal, live) {
-  // This lab adapter deliberately has no path to a configured live server.
-  check(Number.isInteger(c.port) && c.port >= 1 && c.port <= 65535);
-  const socket = new WebSocket("ws://127.0.0.1:" + c.port + "/current");
-  return authenticateCurrent(
-    socket,
-    c,
-    changed,
-    disconnected,
-    false,
-    signal,
-    live,
-  );
-}
-
-// The isolated device harness can also supply its own local Wi-Fi socket.
 /**
  * @param {AbortSignal} [signal]
  * @param {(from: string, box: string) => void} [live]
@@ -112,7 +110,6 @@ export async function connectCurrent(c, changed, disconnected, signal, live) {
 export async function requestChannel(
   socket,
   c,
-  role,
   changed,
   disconnected,
   signal,
@@ -120,7 +117,6 @@ export async function requestChannel(
 ) {
   socket.binaryType = "arraybuffer";
   let pending,
-    history = false,
     typing = false,
     ended = false,
     ready = false;
@@ -189,10 +185,9 @@ export async function requestChannel(
   try {
     const { nonce } = await request();
     check(validId(nonce));
-    const result = await request(stamp(c, role, [nonce]));
+    const result = await request(stamp(c, "paired-connect", [nonce]));
     check(result.ready === true);
     check(!ended);
-    history = result.history === true;
     ready = true;
     // Older servers close the connection on messages they do not know.
     typing = !!live && result.live === true;
@@ -208,55 +203,5 @@ export async function requestChannel(
     socket.send(JSON.stringify({ live: box }));
     return true;
   }
-  return { close, request, history, type };
-}
-
-export async function authenticateCurrent(
-  socket,
-  c,
-  changed,
-  disconnected,
-  paired = false,
-  signal,
-  live,
-) {
-  const { close, request, history, type } = await requestChannel(
-    socket,
-    c,
-    paired ? "paired-connect" : "connect",
-    changed,
-    disconnected,
-    signal,
-    live,
-  );
-  return {
-    close,
-    type,
-    // With a sequence, a newer server sends only what changed since then.
-    /** @param {string} challenge @param {string} [knownRoot] @param {number} [since] */
-    async snapshot(challenge, knownRoot, since) {
-      const { snapshot, unchanged, proof, added } = await request({
-        challenge,
-        knownRoot,
-        since,
-      });
-      if (paired && added) acceptAdded(c, added);
-      return { snapshot, unchanged, proof: Buffer.from(proof, "base64") };
-    },
-    // An older server does not announce the size, so allow for a large file.
-    read: (items) => request({ items, sized: true }, 5 * 60000),
-    // One superseded object, for merging. Older servers do not offer it.
-    /** @param {string} version @returns {Promise<Buffer | undefined>} */
-    async base(version) {
-      if (!history) return;
-      const reply = await request({ base: version });
-      return Buffer.isBuffer(reply) ? reply : undefined;
-    },
-    release: (lease) => request({ release: lease }),
-    async publish(write) {
-      return (
-        await request(paired ? encodePairedWrite(write) : encodeWrite(write))
-      ).sequence;
-    },
-  };
+  return { close, request, type };
 }

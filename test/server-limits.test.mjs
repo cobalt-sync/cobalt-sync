@@ -19,11 +19,13 @@ import {
   RemovedDevice,
   slowest,
 } from "../shared/current-socket.mjs";
-import { download } from "../shared/current-pages.mjs";
+import { openDownload } from "../shared/current-pages.mjs";
 import { recover } from "../shared/join.mjs";
 import { recoveryKey } from "../shared/pairing.mjs";
 import { openDevices } from "../shared/snapshot-pair.mjs";
 import { id } from "../shared/wire.mjs";
+import { generateKeyPair } from "../shared/crypto.mjs";
+import { clients } from "./fixtures.mjs";
 
 const nothing = () => {};
 
@@ -42,7 +44,7 @@ test("more than 32 devices can be added and every one of them connects", async (
   ]) {
     const link = await connectPaired(c, nothing, nothing);
     const first = await link.snapshot(id());
-    await download(c, "paired", first, link.read);
+    await openDownload(c)(first, link.read);
     link.close();
   }
 });
@@ -60,6 +62,9 @@ test("before signing in, a client cannot make the server hold a large message", 
     await delay(2);
   }
   await closed;
+  // A key that is not on the list does not get in, even with a valid signature.
+  const { privateKey } = generateKeyPair();
+  await assert.rejects(connectPaired({ ...s.c, privateKey }, nothing, nothing));
   assert(process.memoryUsage().arrayBuffers - before < 4 * 1024 * 1024);
   // A normal device still gets in.
   (await connectPaired(s.c, nothing, nothing)).close();
@@ -68,7 +73,7 @@ test("before signing in, a client cannot make the server hold a large message", 
 // A socket under the test's control, already signed in.
 async function channel(t) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const c = (await import("./fixtures.mjs")).clients(1).devices[0];
+  const c = clients(1).devices[0];
   const socket = {
     sent: [],
     send(x) {
@@ -80,7 +85,7 @@ async function channel(t) {
   };
   const say = (x) =>
     socket.onmessage({ data: typeof x === "string" ? x : JSON.stringify(x) });
-  const opening = requestChannel(socket, c, "paired-connect", nothing, nothing);
+  const opening = requestChannel(socket, c, nothing, nothing);
   say({ nonce: id() });
   await Promise.resolve();
   while (!socket.sent.length) await Promise.resolve();

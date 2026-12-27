@@ -212,7 +212,6 @@ export async function open(
   const session = new SnapshotSession(
     host,
     faults.connect?.(connectPaired) ?? connectPaired,
-    true,
   );
   const routing = await AdapterStore.load(a, dir + "/writer");
   const projection = await AdapterStore.load(a, dir + "/current");
@@ -227,11 +226,8 @@ export async function open(
   defer(t, close);
   const d = {
     session,
-    labels,
     home,
     close,
-    app,
-    events,
     at,
     get reads() {
       return reads;

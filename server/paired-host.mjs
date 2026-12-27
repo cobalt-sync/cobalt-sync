@@ -2,7 +2,7 @@ import { chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { prepareSetup } from "./snapshot-setup.mjs";
 import { dashboardPage, dashboardRequest } from "./snapshot-dashboard.mjs";
-import { pairedRecovery } from "./paired-recovery.mjs";
+import { fromObsidian, pairedRecovery } from "./paired-recovery.mjs";
 import { createServer } from "node:http";
 import { openVault } from "./snapshot-vault.mjs";
 import { pairedHandler } from "./current-relay.mjs";
@@ -49,13 +49,7 @@ export async function startPairedServer({
         if (
           req.method === "POST" &&
           req.url === "/v1/setup" &&
-          claim &&
-          (!req.headers.origin ||
-            [
-              "app://obsidian.md",
-              "capacitor://localhost",
-              "http://localhost",
-            ].includes(req.headers.origin))
+          fromObsidian(req)
         )
           return void claim(req, res, open);
         return res.writeHead(404).end();
@@ -65,17 +59,7 @@ export async function startPairedServer({
       void recover(req, res);
     });
     http.on("upgrade", (req, socket, head) => {
-      const origin = req.headers.origin;
-      if (
-        !handler ||
-        req.url !== "/v1/current" ||
-        (origin &&
-          ![
-            "app://obsidian.md",
-            "capacitor://localhost",
-            "http://localhost",
-          ].includes(origin))
-      )
+      if (!handler || req.url !== "/v1/current" || !fromObsidian(req))
         return socket.destroy();
       handler.upgrade(req, socket, head);
     });
@@ -95,7 +79,6 @@ export async function startPairedServer({
     };
   } catch (error) {
     await handler?.close();
-
     throw error;
   }
 }

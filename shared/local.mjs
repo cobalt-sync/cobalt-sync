@@ -1,8 +1,6 @@
 import { decrypt, encrypt, hkdf, randomBytes } from "./crypto.mjs";
-import { open } from "./box.mjs";
 
-// Device-local state (projection, marks, feed checkpoint, history index,
-// saved note states) never travels. It is sealed with a key only this
+// Device-local state (the writer identity and unsent actions) never travels. It is sealed with a key only this
 // device can derive, bound to its file name, and not signed: a post-quantum
 // signature on every save cost far more than the save itself.
 const keys = new WeakMap();
@@ -35,22 +33,17 @@ export function sealLocal(c, name, data) {
   });
 }
 
-// Also reads the signed format written by beta.9 and earlier. The next save
-// rewrites it in the local format.
 export function openLocal(c, name, text) {
   const value = JSON.parse(text);
-  if (value?.local === 1 && typeof value.box === "string") {
-    const bytes = Buffer.from(value.box, "base64");
-    if (bytes.length < 28) throw Error("Invalid local state");
-    const plain = decrypt(
-      localKey(c),
-      bytes.subarray(0, 12),
-      Buffer.from(name),
-      bytes.subarray(12),
-    );
-    return JSON.parse(plain.toString("utf8"));
-  }
-  if (value?.device !== c.device || value?.kind !== "change")
+  if (value?.local !== 1 || typeof value.box !== "string")
     throw Error("Invalid local state");
-  return open(c, value);
+  const bytes = Buffer.from(value.box, "base64");
+  if (bytes.length < 28) throw Error("Invalid local state");
+  const plain = decrypt(
+    localKey(c),
+    bytes.subarray(0, 12),
+    Buffer.from(name),
+    bytes.subarray(12),
+  );
+  return JSON.parse(plain.toString("utf8"));
 }

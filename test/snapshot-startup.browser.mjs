@@ -76,14 +76,10 @@ async function boot({ source, raw, mode }) {
       }
       async loadData() {
         calls.push("prefs");
-        return { paused: mode === "paused", sharing: true, color: "blue" };
+        return { paused: mode === "paused", color: "blue" };
       }
-      async saveData(d) {
-        calls.push(
-          d.paused && d.color === "blue" && !("sharing" in d)
-            ? "cleaned"
-            : "saved",
-        );
+      async saveData() {
+        calls.push("saved");
       }
     },
     PluginSettingTab: class {
@@ -178,11 +174,10 @@ test("packaged startup defers storage, validates off-thread and stops before syn
     await page.close();
     const start = ["secret", "secret", "prefs"];
     if (mode === "paused") {
-      assert.deepEqual(calls, [...start, "cleaned"]);
+      assert.deepEqual(calls, start);
       assert.match(label, /paused on this device/);
       continue;
     }
-    start.push("saved");
     if (mode === "unload") {
       assert.deepEqual(calls, [...start, "worker", "terminated"]);
       continue;

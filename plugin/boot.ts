@@ -59,12 +59,7 @@ export async function checkProviders(plugin: Plugin, root: string) {
         plugin.app.vault.configDir + "/community-plugins.json",
       ),
     );
-    return preflight({
-      community,
-      root,
-      isolated: true,
-      coreEnabled: undefined,
-    }).reason;
+    return preflight(community, root);
   } catch {
     return "Could not verify enabled plugins";
   }

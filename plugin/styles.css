@@ -1,11 +1,4 @@
-.is-mobile
-  .cobalt-sync-settings
-  .setting-item-control:has(.cobalt-sync-dashboard-link) {
-  flex-direction: column;
-  align-items: stretch;
-}
-:is(.cobalt-sync-settings, .cobalt-sync-verify-owner)
-  .cobalt-sync-dashboard-link {
+.cobalt-sync-dashboard-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -30,8 +23,7 @@
 .cobalt-sync-ui
   :is(.setting-item-control, .cobalt-sync-invite-actions, .modal-content)
   > button,
-:is(.cobalt-sync-settings, .cobalt-sync-verify-owner)
-  a.cobalt-sync-dashboard-link {
+.cobalt-sync-ui a.cobalt-sync-dashboard-link {
   border-radius: var(--button-radius);
   font-weight: var(--font-semibold, 600);
   white-space: normal;
@@ -44,9 +36,7 @@
   .cobalt-sync-ui
   :is(.setting-item-control, .cobalt-sync-invite-actions, .modal-content)
   > button,
-.is-mobile
-  :is(.cobalt-sync-settings, .cobalt-sync-verify-owner)
-  a.cobalt-sync-dashboard-link {
+.is-mobile .cobalt-sync-ui a.cobalt-sync-dashboard-link {
   min-height: 44px;
   font-size: var(--font-ui-medium);
 }
@@ -66,8 +56,7 @@
 }
 
 .cobalt-sync-ui button.mod-cta:not(.mod-warning, .mod-destructive),
-:is(.cobalt-sync-settings, .cobalt-sync-verify-owner)
-  a.cobalt-sync-dashboard-link {
+.cobalt-sync-ui a.cobalt-sync-dashboard-link {
   background: var(--cobalt-action);
   color: var(--cobalt-sync-on-primary, white);
   box-shadow: none;
@@ -92,21 +81,18 @@
 }
 .cobalt-sync-ui
   button.mod-cta:not(.mod-warning, .mod-destructive, :disabled):hover,
-:is(.cobalt-sync-settings, .cobalt-sync-verify-owner)
-  a.cobalt-sync-dashboard-link:hover {
+.cobalt-sync-ui a.cobalt-sync-dashboard-link:hover {
   background: color-mix(in srgb, var(--cobalt-action) 90%, black);
 }
 
-.is-mobile .cobalt-sync-settings .setting-item-control:has(button.mod-cta),
-.is-mobile .cobalt-sync-invite .setting-item-control {
+.is-mobile .cobalt-sync-settings .setting-item-control:has(button.mod-cta) {
   flex-wrap: wrap;
   gap: 10px;
 }
 .is-mobile
   .cobalt-sync-settings
   .setting-item-control:has(button.mod-cta)
-  > button,
-.is-mobile .cobalt-sync-invite .setting-item-control > button {
+  > button {
   flex: 1 1 8em;
   min-width: 0;
 }
@@ -176,9 +162,6 @@
   justify-content: center;
   margin-bottom: 8px;
 }
-.cobalt-sync-invite .setting-item-description {
-  text-align: center;
-}
 
 .cobalt-sync-invite input.cobalt-sync-pair-code {
   width: 100%;
@@ -188,10 +171,6 @@
   text-align: center;
   letter-spacing: 0.14em;
   direction: ltr;
-}
-
-.cobalt-sync-invite .cobalt-sync-connect-error:empty {
-  display: none;
 }
 
 /* Recovery kit */

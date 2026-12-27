@@ -79,25 +79,18 @@ export function totpCheck(secret, code, after = 0, now = Date.now()) {
 }
 
 // ---- Factors over records ----------------------------------------------------
-export function factors({ records, rpName = productName }) {
+export function factors({ records }) {
   const credentials = () => records.list("passkey");
   const totp = () => records.get("meta", "totp");
   let codeQueue = Promise.resolve();
   const self = {
-    async enabled() {
-      return (
-        Boolean((await totp())?.confirmed) || (await credentials()).length > 0
-      );
-    },
     async summary() {
       const t = await totp();
       return {
         totp: Boolean(t?.confirmed),
-        passkeys: (await credentials()).map(({ id, name, created, used }) => ({
+        passkeys: (await credentials()).map(({ id, name }) => ({
           id,
           name,
-          created,
-          used,
         })),
       };
     },
@@ -155,10 +148,10 @@ export function factors({ records, rpName = productName }) {
     },
 
     // Passkeys and security keys ---------------------------------------------
-    async registerOptions({ rpID, userName, first = false }) {
+    async registerOptions({ rpID, userName }) {
       const existing = await credentials();
       const options = await generateRegistrationOptions({
-        rpName,
+        rpName: productName,
         rpID,
         userName,
         userDisplayName: userName,
@@ -171,23 +164,20 @@ export function factors({ records, rpName = productName }) {
         })),
         authenticatorSelection: {
           residentKey: "preferred",
-          userVerification: first ? "required" : "preferred",
+          userVerification: "required",
         },
       });
-      await challenge(first ? "first-owner" : "register", options.challenge);
+      await challenge("register", options.challenge);
       return options;
     },
-    async register({ response, origin, rpID, name, first = false }) {
-      const expectedChallenge = await takeChallenge(
-        first ? "first-owner" : "register",
-        response,
-      );
+    async register({ response, origin, rpID, name }) {
+      const expectedChallenge = await takeChallenge("register", response);
       const result = await verifyRegistrationResponse({
         response,
         expectedChallenge,
         expectedOrigin: origin,
         expectedRPID: rpID,
-        requireUserVerification: first,
+        requireUserVerification: true,
       }).catch(() => fail(400, "That passkey could not be verified"));
       if (!result.verified) fail(400, "That passkey could not be verified");
       const c = result.registrationInfo.credential;
@@ -197,7 +187,6 @@ export function factors({ records, rpName = productName }) {
         counter: c.counter,
         transports: c.transports ?? [],
         name: String(name || "Passkey").slice(0, 40),
-        created: Date.now(),
       });
     },
     async passkeyRename(id, name) {
@@ -214,12 +203,12 @@ export function factors({ records, rpName = productName }) {
       if (!(await records.take("passkey", String(id))))
         fail(404, "This passkey is no longer registered.");
     },
-    async signInOptions({ rpID, purpose = "signin" }) {
+    async signInOptions({ rpID, purpose }) {
       const existing = await credentials();
       if (!existing.length) fail(404, "No passkeys are set up");
       const options = await generateAuthenticationOptions({
         rpID,
-        userVerification: purpose === "signin" ? "preferred" : "required",
+        userVerification: "required",
         // Listing them lets non-discoverable hardware keys work too.
         allowCredentials: existing.map((c) => ({
           id: c.id,
@@ -230,7 +219,7 @@ export function factors({ records, rpName = productName }) {
       return options;
     },
     /** @returns true when a registered passkey signed this challenge. */
-    async signIn({ response, origin, rpID, purpose = "signin" }) {
+    async signIn({ response, origin, rpID, purpose }) {
       const expectedChallenge = await takeChallenge(purpose, response);
       const stored =
         response?.id && (await records.get("passkey", String(response.id)));
@@ -246,22 +235,14 @@ export function factors({ records, rpName = productName }) {
           counter: stored.counter,
           transports: stored.transports,
         },
-        requireUserVerification: purpose !== "signin",
+        requireUserVerification: true,
       }).catch(() => fail(403, "That passkey could not be verified"));
       if (!result.verified) fail(403, "That passkey could not be verified");
       await records.put("passkey", stored.id, {
         ...stored,
         counter: result.authenticationInfo.newCounter,
-        used: Date.now(),
       });
       return true;
-    },
-    reset: async () => {
-      await records.remove("meta", "totp-pending");
-      await records.remove("setup", "first-device");
-      await records.remove("meta", "totp");
-      for (const c of await credentials())
-        await records.remove("passkey", c.id);
     },
   };
   // Challenges are single use and short lived.

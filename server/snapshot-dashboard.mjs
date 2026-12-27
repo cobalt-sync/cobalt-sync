@@ -358,7 +358,7 @@ export function dashboardPage(req, res, setup) {
       type = "text/html";
       break;
     case "/app.css?v=4":
-      body = css + "code{overflow-wrap:anywhere} .verify{margin-top:18px}";
+      body = css;
       type = "text/css";
       break;
     case "/app.js?v=6":

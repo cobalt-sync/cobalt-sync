@@ -46,5 +46,5 @@ export async function fresh(t) {
     const ticket = await channel.authorize(purpose);
     return { link: new URL(ticket.url).hash.slice(1), wait: ticket.wait };
   };
-  return { dir, host, origin, setup, c, ch, api, browser, code };
+  return { dir, host, origin, setup, c, ch, api, browser };
 }

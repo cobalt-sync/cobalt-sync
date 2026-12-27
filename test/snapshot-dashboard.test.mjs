@@ -16,7 +16,7 @@ import { recoveryKey, socketUrl } from "../shared/pairing.mjs";
 import { recover } from "../shared/join.mjs";
 import { connectPaired } from "../shared/current-socket.mjs";
 import { id } from "../shared/wire.mjs";
-import { download } from "../shared/current-pages.mjs";
+import { openDownload } from "../shared/current-pages.mjs";
 import { prepareBatch, signSuccessor } from "../shared/current-client.mjs";
 import { commitment } from "../shared/current-wire.mjs";
 import { fresh, temp, post } from "./dashboard-fixture.mjs";
@@ -134,7 +134,7 @@ test("removal drops online writers and pending approvals, survives backups and r
     () => {},
   );
   const first = await socket.snapshot(id());
-  const view = await download(d, "paired", first, socket.read);
+  const view = await openDownload(d)(first, socket.read);
   await socket.release(first.snapshot.lease);
   const write = prepareBatch(d, 1, view, [
     { slot: id(), value: { path: "saved.md", text: "survives" } },
@@ -192,11 +192,8 @@ test("removal drops online writers and pending approvals, survives backups and r
   );
   const head = await active.snapshot(id());
   assert.equal(
-    [
-      ...(
-        await download(reload(c), "paired", head, active.read)
-      ).files.values(),
-    ][0].text,
+    [...(await openDownload(reload(c))(head, active.read)).files.values()][0]
+      .text,
     "survives",
   );
   active.close();

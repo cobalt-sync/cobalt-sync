@@ -67,7 +67,7 @@ function startScan(link, me) {
   scans.set(link, { me, request: { ...request, mac: mac(link, request) } });
 }
 export function scanner(link, generate) {
-  if (!link.pair || link.until <= Date.now())
+  if (link.until <= Date.now())
     throw Error("This code expired. Scan a new one.");
   if (!scans.has(link)) startScan(link, { device: id(), ...generate() });
   return scans.get(link);
@@ -79,7 +79,7 @@ const responseBytes = (id, r, packet) =>
 export function approveScan(c, made, r) {
   const link = parseLink(made.link);
   if (
-    !link?.pair ||
+    !link ||
     link.until <= Date.now() ||
     link.pair !== sha256Hex(c.keys[c.device]) ||
     made.record.epoch !== (c.epoch ?? 0)

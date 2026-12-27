@@ -58,13 +58,7 @@ export async function pairedHandler(vault, lastBackup) {
       },
       lastBackup,
     );
-    const devices = snapshotDevices(
-      vault.plan,
-      db.enrollments,
-      enroll,
-      Date.now,
-      access,
-    );
+    const devices = snapshotDevices(vault.plan, db.enrollments, enroll, access);
     const handler = await currentRelay(roster, {
       devices,
       access,
@@ -245,7 +239,7 @@ function currentRelay(roster, remote) {
           send({
             snapshot,
             proof: proof.toString("base64"),
-            added: remote.enrollments?.(),
+            added: remote.enrollments(),
           });
         } else if (Array.isArray(query.items)) {
           check(
@@ -272,12 +266,13 @@ function currentRelay(roster, remote) {
     upgrade(req, socket, head) {
       if (req.url !== "/v1/current" || server.clients.size >= 64)
         return socket.destroy();
+      // A phone that left without a word must not hold its place forever.
+      socket.setKeepAlive(true, 60000);
       server.handleUpgrade(req, socket, head, (ws) =>
         server.emit("connection", ws, req),
       );
     },
-    notify,
-    disconnect(shouldClose = () => true) {
+    disconnect(shouldClose) {
       for (const s of online) if (shouldClose(s.cobaltDevice)) s.terminate();
     },
     async close() {

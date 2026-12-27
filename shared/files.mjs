@@ -5,7 +5,7 @@ import { sha256Hex } from "./crypto.mjs";
 
 // Obsidian reads the source as one ArrayBuffer even when transport is chunked.
 export const maxBytes = 64 * 1024 * 1024;
-export function fileSize(size) {
+function fileSize(size) {
   if (size < 1024) return size + " B";
   if (size < 1048576) return Math.ceil(size / 1024) + " KiB";
   return (

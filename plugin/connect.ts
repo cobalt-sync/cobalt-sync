@@ -12,14 +12,13 @@ import {
 import { readRecoveryText } from "../shared/recovery.mjs";
 import { recover } from "../shared/join.mjs";
 import {
-  type parseLink,
   serverAddress,
   parseRecoveryKey,
   serverAllowed,
 } from "../shared/pairing.mjs";
 
 export type Joined = Record<string, unknown>;
-type Link = NonNullable<ReturnType<typeof parseLink>>;
+type Kit = ReturnType<typeof readRecoveryText>;
 function fields(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw Error("Unexpected server response.");
@@ -64,22 +63,18 @@ export function deviceLabel() {
   return "Device";
 }
 
-/** Count notes and files already in this vault, to warn before sharing them. */
-const count = (n: number) => n + (n === 1 ? " file" : " files");
-function vaultFiles(app: App) {
-  return app.vault.getFiles().length;
-}
+export const plural = (n: number) => n + (n === 1 ? " file" : " files");
 
 /** Restore a vault with the recovery kit. */
 export class KitModal extends Modal {
   private closed = false;
   private prompt?: AbortController;
   private server = "";
-  private source?: Link | Omit<ReturnType<typeof readRecoveryText>, "key">;
+  private source?: Kit;
   constructor(
     app: App,
     private done: (config: Joined) => Promise<void>,
-    private preflight?: () => Promise<void>,
+    private preflight: () => Promise<void>,
   ) {
     super(app);
   }
@@ -171,7 +166,7 @@ export class KitModal extends Modal {
       }
     };
   }
-  private acceptKit(parsed: ReturnType<typeof readRecoveryText>) {
+  private acceptKit(parsed: Kit) {
     this.source = parsed;
     this.server = parsed.server ?? "";
   }
@@ -196,13 +191,15 @@ export class KitModal extends Modal {
       "You’ll find it in your latest recovery kit.",
     );
 
-    const address = this.server
-      ? null
-      : this.field("Server address", "url", "https://notes.example.com");
+    const address = this.field(
+      "Server address",
+      "url",
+      "https://notes.example.com",
+    );
     const input = this.field("Recovery key", "password", "Recovery key");
     input.value = key;
     const next = this.button("Continue", () => {
-      if (address) this.server = serverAddress(address.value);
+      this.server = serverAddress(address.value);
       if (!serverAllowed(this.server))
         return this.problem("Check your server address.");
       if (!parseRecoveryKey(input.value))
@@ -213,15 +210,15 @@ export class KitModal extends Modal {
       if (e.key === "Enter") next.click();
     };
     this.button("Choose a file instead", () => this.file(), true);
-    (address ?? input).focus();
+    address.focus();
   }
   private ready(key: string) {
-    const files = vaultFiles(this.app);
+    const files = this.app.vault.getFiles().length;
     this.screen(
       "Start syncing?",
       files
         ? "This will also share the " +
-            count(files) +
+            plural(files) +
             " in this vault. Use an empty vault to keep existing files private."
         : "Sync this vault and its existing files with the server above.",
     );
@@ -232,18 +229,16 @@ export class KitModal extends Modal {
     if (this.closed) return;
     this.screen("Connecting…", "Getting your notes ready.");
     try {
-      await this.preflight?.();
+      await this.preflight();
       if (this.closed) return;
       const config = await recover({
         server: this.server,
         key,
         name: "Owner",
         label: deviceLabel(),
-        autoLabel: true,
         source: this.source,
         http: async (route: string, body: Record<string, unknown>) => {
-          if (route !== "/v1/recover" || !this.preflight)
-            return this.post(route, body);
+          if (route !== "/v1/recover") return this.post(route, body);
           const origin = new URL(this.server).origin;
           if (
             new URL(origin).protocol !== "https:" &&

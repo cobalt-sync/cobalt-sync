@@ -253,7 +253,6 @@ export function dashboardAccess(
         return factor.registerOptions({
           rpID,
           userName: "Cobalt owner",
-          first: true,
         });
       case "register":
         await factor.register({
@@ -261,7 +260,6 @@ export function dashboardAccess(
           rpID,
           response: q.response,
           name: cleanText(q.name, 40) || "Passkey",
-          first: true,
         });
         break;
       case "rename":

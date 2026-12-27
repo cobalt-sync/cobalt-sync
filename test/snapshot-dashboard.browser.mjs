@@ -15,7 +15,6 @@ test("dashboard with a virtual platform authenticator on desktop and phone", asy
   const socket = await requestChannel(
     new WebSocket(c.relay + "/current"),
     c,
-    "paired-connect",
     () => {},
     () => {},
   );

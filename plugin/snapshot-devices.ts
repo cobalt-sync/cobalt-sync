@@ -267,7 +267,7 @@ export class JoinSnapshotDevice extends Modal {
   private timer?: number;
   private stopCamera?: () => void;
   constructor(
-    private plugin: Plugin,
+    plugin: Plugin,
     private mode: PairMode,
     private preflight: () => Promise<void>,
     private finish: (data: Joined) => Promise<void>,
@@ -384,7 +384,7 @@ export class JoinSnapshotDevice extends Modal {
       } catch (error) {
         if (this.closed) return;
         // A dropped request is not an answer. The link still counts.
-        if (error instanceof Unreachable && Date.now() < link.until!) {
+        if (error instanceof Unreachable && Date.now() < link.until) {
           this.timer = window.setTimeout(() => void poll(), 2000);
           return;
         }

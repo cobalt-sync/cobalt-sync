@@ -21,8 +21,8 @@ export function openCurrent(path, roster, token) {
   const now = Date.now;
   check(validId(token) && validId(roster.space) && count(roster.epoch));
   const db = new DatabaseSync(path);
-  function transaction(fn, begin = "BEGIN IMMEDIATE") {
-    db.exec(begin);
+  function transaction(fn) {
+    db.exec("BEGIN IMMEDIATE");
     try {
       const result = fn();
       db.exec("COMMIT");
@@ -33,6 +33,7 @@ export function openCurrent(path, roster, token) {
       throw error;
     }
   }
+  const enrolled = [];
   try {
     db.exec("PRAGMA busy_timeout=15000; PRAGMA foreign_keys=ON;");
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
@@ -41,30 +42,22 @@ export function openCurrent(path, roster, token) {
       "Wrong vault",
     );
     roster = { ...roster, keys: { ...roster.keys } };
+    for (const row of db.prepare("SELECT * FROM paired_members").iterate()) {
+      const m = JSON.parse(row.member);
+      check(
+        m.device === row.device &&
+          !roster.keys[m.device] &&
+          memberShape(m) &&
+          !m.removed &&
+          m.role === "owner",
+        "Invalid recovery device",
+      );
+      roster.keys[m.device] = m.key;
+      enrolled.push(m);
+    }
   } catch (error) {
     db.close();
     throw error;
-  }
-  const enrolled = [];
-  {
-    try {
-      for (const row of db.prepare("SELECT * FROM paired_members").iterate()) {
-        const m = JSON.parse(row.member);
-        check(
-          m.device === row.device &&
-            !roster.keys[m.device] &&
-            memberShape(m) &&
-            !m.removed &&
-            m.role === "owner",
-          "Invalid recovery device",
-        );
-        roster.keys[m.device] = m.key;
-        enrolled.push(m);
-      }
-    } catch (e) {
-      db.close();
-      throw e;
-    }
   }
   const state = db.prepare("SELECT * FROM alpha");
   const signed = db.prepare(
@@ -102,7 +95,7 @@ export function openCurrent(path, roster, token) {
       WHERE removed IS NOT NULL
         AND (length(body)>0 OR slot IN (SELECT slot FROM current))
         AND NOT EXISTS (SELECT 1 FROM holds WHERE expires>?
-          AND (seq IS NULL OR (seq>=o.created AND seq<o.removed)))
+          AND seq>=o.created AND seq<o.removed)
       ORDER BY removed`,
   );
   const drop = db.prepare("DELETE FROM objects WHERE digest=?");
@@ -185,13 +178,12 @@ export function openCurrent(path, roster, token) {
         "Missing signed publication",
       );
       const nextHead = inspectHead(roster, write.head, head.token);
-      if (nextHead)
-        check(
-          nextHead.device === device && nextHead.request === request,
-          "Wrong publication proof",
-        );
+      check(
+        nextHead.device === device && nextHead.request === request,
+        "Wrong publication proof",
+      );
       if (last?.request === request) return last.seq;
-      if (nextHead && nextHead.previous !== head.root) return false;
+      if (nextHead.previous !== head.root) return false;
       check((last?.counter ?? 0) + 1 === counter, "Counter reused or skipped");
       const meta = state.get();
       if (names !== null && names !== meta.names) return false;
@@ -212,28 +204,22 @@ export function openCurrent(path, roster, token) {
         }
       }
       tick.run(seq, Number(names !== null));
-      if (nextHead) {
-        check(
-          commitment(view()) === nextHead.root,
-          "Wrong successor inventory",
-        );
-        check(updateSigned.run(nextHead.root, write.head).changes === 1);
-      }
+      check(commitment(view()) === nextHead.root, "Wrong successor inventory");
+      check(updateSigned.run(nextHead.root, write.head).changes === 1);
       receipt.run(device, counter, request, seq);
       discard();
       return seq;
     });
   }
 
-  // A download pins the exact view it starts from. A backup or an open
-  // dispute can freeze all reclamation, including older history.
+  // A download pins the exact view it starts from.
   const expire = db.prepare("DELETE FROM holds WHERE expires<=?");
   function hold(seq, ttl) {
     const token = id(),
       at = now(),
       expiry = at + ttl;
     check(count(at) && count(ttl) && ttl > 0 && count(expiry));
-    // Abandoned transfers must age out even with history collection off.
+    // Forget abandoned downloads.
     expire.run(at);
     db.prepare("INSERT INTO holds VALUES (?,?,?)").run(token, seq, expiry);
     return token;
@@ -298,7 +284,7 @@ export function openCurrent(path, roster, token) {
           !Object.values(roster.keys).includes(member.key),
         "Invalid new owner",
       );
-      const m = publicMember({ ...member, added: Date.now(), seen: undefined });
+      const m = publicMember({ ...member, added: Date.now() });
       transaction(() => {
         check(signed.get()?.token === token, "Inactive writer");
         db.prepare("INSERT INTO paired_members VALUES(?,?)").run(
@@ -313,7 +299,6 @@ export function openCurrent(path, roster, token) {
     publish,
     pairedSnapshot,
     renew: (token, ttl) => extend.run(now() + ttl, token),
-    holdHistory: (ttl) => transaction(() => hold(null, ttl)),
     release: (token) =>
       transaction(() => {
         const { changes } = db
@@ -331,32 +316,6 @@ export function openCurrent(path, roster, token) {
       return bytes?.length
         ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
         : undefined;
-    },
-    history(slot, before = Number.MAX_SAFE_INTEGER, limit = 50) {
-      check(
-        validId(slot) &&
-          count(before) &&
-          count(limit) &&
-          limit > 0 &&
-          limit <= 100,
-      );
-      return db
-        .prepare(
-          `SELECT p.digest AS batch,o.digest AS version,o.created,o.retired
-        FROM objects o JOIN publications p ON p.seq=o.created
-        WHERE o.slot=? AND o.created<? ORDER BY o.created DESC LIMIT ?`,
-        )
-        .all(slot, before, limit);
-    },
-    stats() {
-      return db
-        .prepare(
-          `SELECT (SELECT count(*) FROM current) AS files,
-        (SELECT count(*) FROM objects) AS objects,
-        (SELECT count(*) FROM publications) AS batches,
-        (SELECT count(*) FROM holds) AS holds`,
-        )
-        .get();
     },
   };
 }

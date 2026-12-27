@@ -68,11 +68,7 @@ export class SnapshotOwner extends Modal {
   }
   async onOpen() {
     const el = this.contentEl;
-    this.modalEl.addClass(
-      "cobalt-sync-ui",
-      "cobalt-sync-connect",
-      "cobalt-sync-verify-owner",
-    );
+    this.modalEl.addClass("cobalt-sync-ui", "cobalt-sync-connect");
     this.titleEl.setText(
       this.purpose === "dashboard" ? "Dashboard" : "Recovery kit",
     );

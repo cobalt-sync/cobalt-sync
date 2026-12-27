@@ -1,4 +1,4 @@
-// Projection and publication for a single fixed-roster alpha vault. No Node or
+// The sync engine: projection and publication for one vault. No Node or
 // editor dependencies. Keep the accepted remote boundary distinct from what
 // has actually been installed on disk, including files held for review.
 import { fileActions } from "./current-actions.mjs";
@@ -22,7 +22,6 @@ import {
   verifyHead,
 } from "./current-wire.mjs";
 import {
-  confirmAuthor,
   IndexedFiles,
   inventory,
   openObject,
@@ -94,8 +93,6 @@ export async function currentReplica(
     onUnreadable = (_path, _error) => {},
     onProgress = (_left) => {},
     live = /** @type {Live | undefined} */ (undefined),
-    mode = "author",
-    actions = mode === "paired",
     yieldWork = async () => {},
     subtle = globalThis.crypto?.subtle,
   },
@@ -119,14 +116,9 @@ export async function currentReplica(
     },
   });
   const storage = journal(c, store, subtle);
-  const pin =
-    mode === "paired"
-      ? c.activation.token
-      : mode === "author"
-        ? c.inviter
-        : undefined;
+  const pin = c.activation.token;
   const outbox = snapshotOutbox(store);
-  const events = actions ? fileActions(c, store) : undefined;
+  const events = fileActions(c, store);
   let state = await storage.load({ lazy: true }),
     busy = false,
     cold = true,
@@ -144,7 +136,7 @@ export async function currentReplica(
     const confirmedBy = vouched === state ? pin : state.confirmedBy;
     return { files: new Map(state.rows), confirmedBy };
   };
-  let receive = openDownload(c, mode, resume);
+  let receive = openDownload(c, resume);
   let cache = new Map();
   // Files found on this device that did not fit in the last upload.
   let waiting = new Set();
@@ -217,7 +209,7 @@ export async function currentReplica(
   }
   async function matched(path, bytes) {
     const sent = state.pending?.entries.find(([, f]) => f?.path === path);
-    const row = await rowFor(events?.from(path) ?? path);
+    const row = await rowFor(events.from(path) ?? path);
     const digest = hashOrMissing(bytes);
     const known = [sent, row].flatMap((entry) => entry?.[1] ?? []);
     const file = known.find((file) => file.digest === digest);
@@ -236,13 +228,9 @@ export async function currentReplica(
   }
   // The text both edits started from. Without a sound copy of that very
   // version, the two edits are kept side by side.
-  async function lastSynced(slot, row) {
+  async function lastSynced(row) {
     const copy = await storage.readCopy(row.version).catch(() => undefined);
-    if (copy && hash(copy) === row.digest) return copy;
-    // A server from before beta 26 may still have it.
-    return (
-      remote.base && openSaved(c, slot, row, await remote.base(row.version))
-    );
+    return copy && hash(copy) === row.digest ? copy : undefined;
   }
   function unsaved(path, digest) {
     try {
@@ -287,8 +275,8 @@ export async function currentReplica(
     state = next;
     // The journal now vouches for every file. Start the next download from
     // it instead of keeping the contents of the whole vault in memory.
-    if (pin && next.confirmedBy === pin && !next.pending)
-      receive = openDownload(c, mode, resume);
+    if (next.confirmedBy === pin && !next.pending)
+      receive = openDownload(c, resume);
     if (prior && !next.pending) await outbox.retire(prior.bodies);
   }
   let indexedRows, index;
@@ -352,11 +340,7 @@ export async function currentReplica(
           const at = intents.has(slot) ? intents.get(slot).to : row.path;
           if (at !== path) await events.record({ slot, path, version }, at);
           const size = theirs.size ?? data(theirs).length;
-          const binary = theirs.binary ?? !!theirs.bytes;
-          rows.push([
-            slot,
-            { path, version, batch, author, binary, size, digest },
-          ]);
+          rows.push([slot, { path, version, batch, author, size, digest }]);
         } else if (digest === row.digest) rows.push([slot, row]);
       }
     }
@@ -421,9 +405,8 @@ export async function currentReplica(
       return () => {
         cache.delete(version);
         names.add(fold(path));
-        const binary = !!file.bytes;
         const size = bytes.length;
-        const added = { path, ...row, binary, size, digest };
+        const added = { path, ...row, size, digest };
         placed.push([slot, added]);
         arrived.add(slot);
         live?.synced(path, digest, slot);
@@ -483,13 +466,13 @@ export async function currentReplica(
     );
     if (!arrived.size) return;
     if (sound) vouched = state;
-    receive = openDownload(c, mode, resume);
+    receive = openDownload(c, resume);
   }
   async function fetchView(complete = false) {
     const challenge = id();
     arrived = new Set();
     const knownRoot =
-      pin && state.confirmedBy === pin && !state.pending && !state.held.length
+      state.confirmedBy === pin && !state.pending && !state.held.length
         ? state.root
         : undefined;
     const reply = await remote.snapshot(
@@ -501,8 +484,7 @@ export async function currentReplica(
     let { snapshot } = reply;
     if (unchanged === true) {
       check(knownRoot && !snapshot, "Unexpected confirmation");
-      if (mode === "paired") verifyHead(c, proof, knownRoot);
-      else confirmAuthor(c, challenge, proof, knownRoot);
+      verifyHead(c, proof, knownRoot);
       return {
         view: state.rows ? installedView() : undefined,
         unchanged: true,
@@ -533,11 +515,10 @@ export async function currentReplica(
         root !== state.root;
       const back = older || other || lost || complete;
       if (back) {
-        check(events, older ? "Snapshot rollback" : "Conflicting snapshot");
         verifyHead(c, proof, root);
-        receive = openDownload(c, mode, resume);
+        receive = openDownload(c, resume);
       }
-      if (events && !back) {
+      if (!back) {
         // The plugin was reinstalled, or its folder came from a backup. The
         // server knows how many uploads this device has already made.
         if (counter > state.counter && !state.pending)
@@ -545,7 +526,7 @@ export async function currentReplica(
         await install(snapshot, () => verifyHead(c, proof, root));
       }
       const view = await receive(
-        { inviter: c.inviter, challenge, proof, snapshot },
+        { proof, snapshot },
         (items) => remote.read(items),
         cache,
       );
@@ -572,7 +553,7 @@ export async function currentReplica(
     const bodies = await outbox.load(state.pending);
     const accepted = await remote.publish({
       packet: decode(packet),
-      ...(mode === "paired" ? { head: decode(state.pending.head) } : {}),
+      head: decode(state.pending.head),
       bodies,
     });
     if (accepted === false) {
@@ -599,7 +580,6 @@ export async function currentReplica(
       if (file === null) rows.delete(slot);
       else
         rows.set(slot, {
-          binary: false,
           ...file,
           batch,
           author: c.device,
@@ -629,7 +609,7 @@ export async function currentReplica(
    */
   async function reconcile(dirty, checking = false) {
     if (state.pending) await send();
-    const intents = await events?.list();
+    const intents = await events.list();
     if (dirty) {
       dirty = new Set([...dirty, ...waiting]);
       for (const { path, to } of intents?.values() ?? [])
@@ -810,7 +790,7 @@ export async function currentReplica(
         Math.max(old.size ?? 0, local.length, incoming.length) > mergeLimit
       )
         return;
-      const saved = await lastSynced(slot, old);
+      const saved = await lastSynced(old);
       const merged = saved && mergeText(path, saved, local, incoming);
       if (merged) {
         const { version, author } = view.files.get(slot);
@@ -979,7 +959,7 @@ export async function currentReplica(
           review.add(source);
           review.add(path);
         };
-        if (!events || !disk.trashVerified || file.digest) return conflict();
+        if (file.digest) return conflict();
         const incoming = data(file),
           digest = hash(incoming);
         const from = await disk.read(source);
@@ -1053,7 +1033,6 @@ export async function currentReplica(
           version: file.version,
           batch: file.batch,
           author: file.author,
-          binary: !!file.bytes,
           size: incoming.length,
           digest,
         });
@@ -1117,7 +1096,6 @@ export async function currentReplica(
         version: file.version,
         batch: file.batch,
         author: file.author,
-        binary: !!file.bytes,
         size: incoming.length,
         digest,
       });
@@ -1161,7 +1139,7 @@ export async function currentReplica(
           seen.add(fold(old.path));
           if (!view.files.has(slot)) {
             const renamed = intents?.get(slot)?.to && !done.has(slot);
-            if (!events || !disk.trashVerified || renamed) {
+            if (renamed) {
               review.add(old.path);
               continue;
             }
@@ -1256,9 +1234,7 @@ export async function currentReplica(
       next.pending = {
         packet: encode(packet),
         root: result,
-        ...(mode === "paired"
-          ? { head: encode(signSuccessor(c, view, root, packet, result)) }
-          : {}),
+        head: encode(signSuccessor(c, view, root, packet, result)),
         bodies: await outbox.stage(write.bodies),
         entries: changes.map(({ slot, value }) => [
           slot,
@@ -1266,7 +1242,6 @@ export async function currentReplica(
             ? null
             : {
                 path: value.path,
-                binary: !!value.bytes,
                 size: data(value).length,
                 digest: hash(data(value)),
                 version: hash(write.bodies[bodyIndex++]),
@@ -1439,7 +1414,6 @@ export async function currentReplica(
   /** The versions these files have now, for an action about to be recorded.
    * @param {string[]} paths */
   async function captureAll(paths) {
-    if (!events) return [];
     const wanted = paths.filter(
       (path) => supported(path) && !state.held.includes(path),
     );
@@ -1458,7 +1432,7 @@ export async function currentReplica(
   // Files this device had that are gone, without anything saying why.
   /** @returns {Promise<{slot: string, path: string, version: string}[]>} */
   async function missing() {
-    if (!events || !state.held.length) return [];
+    if (!state.held.length) return [];
     const intents = await events.list();
     const held = new Set(state.held);
     const rows = state.rows ?? (await storage.materialize());
@@ -1488,18 +1462,16 @@ export async function currentReplica(
       held: state.held.filter((path) => !paths.has(path)),
       confirmedBy: undefined,
     });
-    receive = openDownload(c, mode, resume);
+    receive = openDownload(c, resume);
   }
   return {
     captureAll,
-    /** @param {string} path */
-    capture: async (path) => (await captureAll([path]))[0],
     missing,
     settleMissing,
     /** @param {{slot: string, path: string, version: string}[]
      *   | {slot: string, path: string, version: string} | undefined} rows
      * @param {string | null} to */
-    record: async (rows, to) => events?.record(rows, to),
+    record: async (rows, to) => events.record(rows, to),
     /** @param {string} path @returns {Promise<{digest: string, slot: string} | undefined>} */
     installed: async (path) => {
       const row = await rowFor(path);

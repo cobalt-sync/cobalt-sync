@@ -18,6 +18,7 @@ import { removeOldArchive } from "../shared/old-archive.mjs";
 import { AdapterStore } from "./adapter-store";
 import { checkProviders, forgetDevice, loadDevice, saveDevice } from "./boot";
 import type { Config } from "./config";
+import { plural } from "./connect";
 import { SnapshotSession } from "./snapshot-session";
 import { listDevices, type PairMode } from "./snapshot-devices";
 import { kindOfLabel } from "../shared/status.mjs";
@@ -117,7 +118,6 @@ function names(paths: string[]) {
     paths.slice(0, 8).join(" · ") + (more > 0 ? " · and " + more + " more" : "")
   );
 }
-const plural = (n: number) => n + (n === 1 ? " file" : " files");
 
 export class SnapshotSettings extends PluginSettingTab {
   constructor(
@@ -324,15 +324,8 @@ async function setPaused(plugin: Plugin, paused: boolean) {
 }
 
 async function readPaused(plugin: Plugin) {
-  const preferences = (await plugin.loadData()) as Record<
-    string,
-    unknown
-  > | null;
-  if (preferences && typeof preferences.sharing === "boolean") {
-    delete preferences.sharing;
-    await plugin.saveData(preferences).catch(() => undefined);
-  }
-  return !!preferences?.paused;
+  const state = (await plugin.loadData()) as Record<string, unknown> | null;
+  return !!state?.paused;
 }
 
 type Device = { raw: string; paused: boolean };

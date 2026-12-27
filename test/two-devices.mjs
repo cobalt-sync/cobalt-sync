@@ -14,10 +14,7 @@ import { NodeStore } from "./node-store.mjs";
 import { startPairedServer } from "../server/paired-host.mjs";
 
 // Two real devices with an in-memory disk each, and a real server.
-export async function pair(
-  t,
-  base = () => assert.fail("No older version is ever needed"),
-) {
+export async function pair(t) {
   const server = await fresh(t);
   const { c, ch, origin, dir } = server;
   const invite = await ch.create();
@@ -90,15 +87,12 @@ export async function pair(
           read: async (...a) => (await online()).read(...a),
           release: async (...a) => (await online()).release(...a),
           publish: async (...a) => (await online()).publish(...a),
-          base,
         },
         onConflict: (...a) => copies.push(a),
-        mode: "paired",
       });
     let replica = await open();
     t.after(() => link?.close());
     devices.push({
-      id: dev.device,
       files,
       copies,
       get replica() {
@@ -125,12 +119,12 @@ export async function pair(
         assert.fail("Never settled");
       },
       async remove(path) {
-        const row = await replica.capture(path);
+        const row = (await replica.captureAll([path]))[0];
         files.delete(path);
         await replica.record(row, null);
       },
       async rename(path, to) {
-        const row = await replica.capture(path);
+        const row = (await replica.captureAll([path]))[0];
         files.set(to, files.get(path));
         files.delete(path);
         await replica.record(row, to);
@@ -169,5 +163,5 @@ export async function pair(
     const current = host;
     defer(t, () => current.close());
   }
-  return { ...server, devices, count, query, restore };
+  return { ...server, devices, count, restore };
 }

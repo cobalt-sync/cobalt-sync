@@ -1,4 +1,4 @@
-export type Person = { name: string; tone: "jade" | "iris" };
+type Person = { name: string; tone: "jade" | "iris" };
 export type Config = {
   space: string;
   device: string;
@@ -10,5 +10,4 @@ export type Config = {
   secret: string;
   ownerRoot?: string;
   epoch?: number;
-  history?: string;
 };

@@ -35,7 +35,7 @@ function png(side, index, rev) {
 
 // Each group has 17 notes, one Canvas and two images. Hold both path and
 // body size constant within the age experiment.
-export function kind(i) {
+function kind(i) {
   if (i % 20 === 17) return "canvas";
   if (i % 20 < 17) return "note";
   const n = Math.floor(i / 20) * 2 + (i % 20) - 18;

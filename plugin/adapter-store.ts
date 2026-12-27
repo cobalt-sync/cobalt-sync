@@ -42,7 +42,7 @@ export class AdapterStore implements Store {
         if (temp && paths.has(dest)) return;
         const key = dest.slice(home.length + 1);
         const lazy =
-          /^(?:history|pieces|index)\/\d{12}\.json$|^(?:outbox|uploads)\/\d{12}-[0-9a-f]{48}\.json$|^notes\/[0-9a-f]{48}\.json$/.test(
+          /^index\/\d{12}\.json$|^uploads\/\d{12}-[0-9a-f]{48}\.json$|^notes\/[0-9a-f]{48}\.json$/.test(
             key,
           );
         // A record read later is size-checked then. Listing it is enough.
@@ -179,9 +179,6 @@ export class AdapterStore implements Store {
     this.staged.set(key, text);
     return this.persist(key, text);
   }
-  size(key: string) {
-    return this.sizes.get(key);
-  }
   // Drop a record from memory once it is safely on disk. The next read
   // fetches it again.
   unpin(key: string) {
@@ -225,8 +222,7 @@ export class AdapterStore implements Store {
       if (await this.adapter.exists(dest)) await this.adapter.remove(dest);
     });
   }
-  // Callers waiting for an attachment must stop immediately on a failed
-  // write, even before the channel's error handler is installed on startup.
+  // Wait until everything written so far is on disk.
   async checkpoint() {
     await this.chain;
     if (this.failed) throw Error("Could not save local sync data");

@@ -22,32 +22,64 @@ import {
   unanimous,
 } from "../shared/current-wire.mjs";
 const schema = `
-CREATE TABLE IF NOT EXISTS alpha (
+CREATE TABLE alpha (
   singleton INTEGER PRIMARY KEY CHECK(singleton=1), space TEXT, epoch INTEGER,
   sequence INTEGER, names INTEGER, approved INTEGER, cutoff INTEGER, window INTEGER
 );
-CREATE TABLE IF NOT EXISTS publications (
+CREATE TABLE publications (
   seq INTEGER PRIMARY KEY, digest TEXT NOT NULL UNIQUE, packet BLOB NOT NULL
 );
-CREATE TABLE IF NOT EXISTS objects (
+CREATE TABLE objects (
   digest TEXT PRIMARY KEY, slot TEXT NOT NULL, body BLOB NOT NULL,
   created INTEGER NOT NULL REFERENCES publications(seq),
   removed INTEGER REFERENCES publications(seq), retired INTEGER
 );
-CREATE INDEX IF NOT EXISTS obsolete ON objects(retired,removed) WHERE removed IS NOT NULL;
-CREATE INDEX IF NOT EXISTS superseded ON objects(removed);
-CREATE INDEX IF NOT EXISTS original ON objects(created);
-CREATE INDEX IF NOT EXISTS timeline ON objects(slot,created DESC);
-CREATE TABLE IF NOT EXISTS current (
+CREATE INDEX obsolete ON objects(retired,removed) WHERE removed IS NOT NULL;
+CREATE INDEX superseded ON objects(removed);
+CREATE INDEX original ON objects(created);
+CREATE INDEX timeline ON objects(slot,created DESC);
+CREATE TABLE current (
   slot TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE REFERENCES objects(digest), batch TEXT NOT NULL, author TEXT NOT NULL
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS transfer ON current(batch,slot,digest,author);
-CREATE TABLE IF NOT EXISTS receipts (
+CREATE INDEX transfer ON current(batch,slot,digest,author);
+CREATE TABLE receipts (
   device TEXT PRIMARY KEY, counter INTEGER NOT NULL, request TEXT NOT NULL, seq INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS holds (token TEXT PRIMARY KEY, seq INTEGER, expires INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS expiry ON holds(expires);
+CREATE TABLE holds (token TEXT PRIMARY KEY, seq INTEGER, expires INTEGER NOT NULL);
+CREATE INDEX expiry ON holds(expires);
+CREATE TABLE vault_identity(singleton INTEGER PRIMARY KEY, roster TEXT, signatures TEXT, profiles BLOB, recovery TEXT);
+CREATE TABLE signed_head(singleton INTEGER PRIMARY KEY,token TEXT,root TEXT,proof BLOB);
+CREATE TABLE paired_members(device TEXT PRIMARY KEY,member TEXT);
 `;
+
+// A complete, signed database without any file yet.
+export function createVault(
+  path,
+  { plan, ready, profiles, recovery, initial },
+) {
+  const db = new DatabaseSync(path);
+  chmodSync(path, 0o600);
+  try {
+    db.exec("PRAGMA synchronous=FULL; BEGIN IMMEDIATE;" + schema);
+    db.prepare("INSERT INTO alpha VALUES(1,?,0,0,0,0,NULL,NULL)").run(
+      plan.space,
+    );
+    db.prepare("INSERT INTO vault_identity VALUES (1,?,?,?,?)").run(
+      JSON.stringify(plan),
+      JSON.stringify(ready),
+      profiles,
+      recovery,
+    );
+    db.prepare("INSERT INTO signed_head VALUES (1,?,?,?)").run(
+      plan.token,
+      initial,
+      Buffer.alloc(0),
+    );
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+}
 
 // Opt-in initialization only. A lost mount or a damaged database must never
 // cause the service to offer an unauthenticated first-owner path.
@@ -112,38 +144,16 @@ export function prepareSetup(dir) {
         [certificateId(plan), 0, 0, initial, hash(profiles)],
       );
       busy = true;
-      // Publish a complete, signed database without ever replacing a file.
+      // Publish it under its name without ever replacing a file.
       const temporary = join(dir, "creating-" + id() + ".sqlite");
       try {
-        const db = new DatabaseSync(temporary);
-        chmodSync(temporary, 0o600);
-        try {
-          db.exec(
-            "PRAGMA synchronous=FULL; BEGIN IMMEDIATE;" +
-              schema +
-              `
-          CREATE TABLE vault_identity(singleton INTEGER PRIMARY KEY, roster TEXT, signatures TEXT, profiles BLOB, recovery TEXT);
-          CREATE TABLE signed_head(singleton INTEGER PRIMARY KEY,token TEXT,root TEXT,proof BLOB);
-          CREATE TABLE paired_members(device TEXT PRIMARY KEY,member TEXT);`,
-          );
-          db.prepare("INSERT INTO alpha VALUES(1,?,0,0,0,0,NULL,NULL)").run(
-            plan.space,
-          );
-          db.prepare("INSERT INTO vault_identity VALUES (1,?,?,?,?)").run(
-            JSON.stringify(plan),
-            JSON.stringify([proof]),
-            profiles,
-            recovery,
-          );
-          db.prepare("INSERT INTO signed_head VALUES (1,?,?,?)").run(
-            plan.token,
-            initial,
-            Buffer.alloc(0),
-          );
-          db.exec("COMMIT");
-        } finally {
-          db.close();
-        }
+        createVault(temporary, {
+          plan,
+          ready: [proof],
+          profiles,
+          recovery,
+          initial,
+        });
         linkSync(temporary, join(dir, "vault.sqlite"));
       } finally {
         unlinkSync(temporary);

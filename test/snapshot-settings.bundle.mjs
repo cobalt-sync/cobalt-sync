@@ -19,8 +19,7 @@ const clipboard = {
     this.text = text;
   },
 };
-let svg,
-  requests = 0;
+let requests = 0;
 class Element {
   children = [];
   isConnected = true;
@@ -126,14 +125,14 @@ class Plugin extends Component {
     },
     secretStorage: {
       getSecret: (id) => (id.startsWith("cobalt-") ? this.stored : null),
-      setSecret: (id, value) => {
+      setSecret: (_, value) => {
         this.stored = value;
       },
     },
     loadLocalStorage: () => null,
     saveLocalStorage() {},
   };
-  registerObsidianProtocolHandler(id, fn) {
+  registerObsidianProtocolHandler(_, fn) {
     this.protocol = fn;
   }
   addCommand() {}
@@ -213,8 +212,7 @@ class Setting {
   }
 }
 class Parser {
-  parseFromString(s) {
-    svg = s;
+  parseFromString() {
     return { documentElement: new Element("svg") };
   }
 }

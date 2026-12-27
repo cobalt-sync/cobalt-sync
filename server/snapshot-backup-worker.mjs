@@ -16,7 +16,7 @@ try {
   rmSync(destination, { recursive: true, force: true });
   throw error;
 }
-// Retention applies only to successful backups in the new namespace.
+// Older copies make room only after this one succeeded.
 const previous = copies(out).filter((c) => c.path !== destination);
 for (const { path } of previous.slice(keep - 1))
   rmSync(path, { recursive: true });

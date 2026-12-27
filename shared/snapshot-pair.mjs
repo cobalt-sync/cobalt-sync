@@ -51,7 +51,6 @@ export async function openDevices(c, disconnected = () => {}) {
   const { request, close } = await requestChannel(
     socket,
     c,
-    "paired-connect",
     () => {},
     disconnected,
   );
@@ -83,7 +82,7 @@ export async function openDevices(c, disconnected = () => {}) {
         vaultSecret(c.space, c.ownerRoot) === c.secret,
       "Use an owner device.",
     );
-    const made = invite(c, { kind: "device", serverTime });
+    const made = invite(c, serverTime);
     const { record, expires, link } = made;
     const result = await request({ devices: "create", record, wait });
     check(result.created);
@@ -130,12 +129,7 @@ export async function openDevices(c, disconnected = () => {}) {
 
 export function deviceLink(input) {
   const link = parseLink(input);
-  if (
-    link?.kind !== "invite" ||
-    !link.pair ||
-    !link.until ||
-    link.until <= Date.now()
-  )
+  if (!link || link.until <= Date.now())
     throw Error("Use a current device link or QR code.");
   pairedEndpoint({ server: link.server, relay: socketUrl(link.server) });
   return link;
@@ -144,32 +138,15 @@ export function deviceLink(input) {
 // Keep the scan identity across polls. Only a verified device grant can
 // reach enrollment, and only after explicit local confirmation of the vault.
 export function receiveDevice(link, http, label) {
-  const post = (path, body) => {
-    check(path === "/v1/invite" || path === "/v1/join");
-    return http(
-      path === "/v1/invite" ? "/v1/devices/scan" : "/v1/devices/join",
-      body,
-    );
-  };
   let busy = false,
     complete = false;
   return async function poll() {
     check(!busy && !complete, "Pairing already in progress.");
     busy = true;
     try {
-      const approved = await preview(link, post);
-      const { waiting, grant } = approved;
+      const { waiting, grant } = await preview(link, http);
       if (waiting) return { waiting };
-      check(
-        grant?.kind === "device" && grant.role === "owner" && grant.name,
-        "Invalid owner invitation",
-      );
-      const config = await acceptInvitation(link, approved, {
-        label,
-        autoLabel: true,
-        http: post,
-      });
-      check(config.recovered, "Missing signed snapshot");
+      const config = await acceptInvitation(link, grant, { label, http });
       complete = true;
       return { config };
     } finally {

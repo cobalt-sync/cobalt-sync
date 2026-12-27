@@ -1,39 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkDevice, socketAllowed } from "../shared/device.mjs";
+import { preflight } from "../shared/preflight.mjs";
 import { kindOfLabel } from "../shared/status.mjs";
 import { clients } from "./fixtures.mjs";
 
 const device = () => ({
   ...clients(1).devices[0],
-  port: 8787,
-  note: "Field notes.md",
+  relay: "wss://notes.example.com/v1",
 });
 
 test("a provisioned device file is fully checked before use", () => {
   assert.equal(checkDevice(device()), "");
   const bad = (patch) => checkDevice({ ...device(), ...patch });
-  assert.match(bad({ note: "../test.md" }), /note path/);
   assert.match(bad({ device: "x" }), /Invalid device/);
   assert.match(bad({ secret: btoa("short") }), /vault key/);
   assert.match(bad({ privateKey: "not a key" }), /device key/);
   assert.match(bad({ keys: {} }), /not in its own roster/);
-  assert.match(bad({ port: 0 }), /port/);
   assert.match(bad({ relay: "ws://server.example:8787/v1" }), /wss/);
   assert.equal(bad({ relay: "ws://192.168.1.5:8787/v1" }), "");
-  assert.equal(
-    bad({
-      note: undefined,
-      seed: undefined,
-      port: undefined,
-      relay: "wss://r.example/v1",
-    }),
-    "",
-  );
-  assert.match(bad({ port: undefined }), /port/);
+  assert.match(bad({ relay: undefined }), /wss/);
   assert.match(bad({ server: "http://server.example" }), /server/);
   assert.equal(bad({ relay: "wss://server.example/v1" }), "");
   assert.match(checkDevice(null), /not an object/);
+});
+
+test("another sync service on the same vault holds sync back", () => {
+  assert.equal(preflight(["field-study"], "/local/demo"), "");
+  assert.match(preflight(["obsidian-livesync"], "/local/demo"), /enabled here/);
+  assert.match(preflight([], "C:/Users/demo/OneDrive/Notes"), /cloud drive/);
+  assert.match(preflight(null, "/local/demo"), /Could not verify/);
 });
 
 test("plain WebSockets are allowed only on private networks, never with credentials", () => {

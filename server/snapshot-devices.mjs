@@ -8,13 +8,7 @@ import { memberShape, authHash } from "../shared/pairing.mjs";
 import { check, isHash } from "../shared/current-wire.mjs";
 import { validResponse, enrollment } from "../shared/scan.mjs";
 
-export function snapshotDevices(
-  plan,
-  additions,
-  enroll,
-  now = Date.now,
-  access,
-) {
+export function snapshotDevices(plan, additions, enroll, access) {
   const pending = new Map();
   const members = () => [
     ...plan.members.filter((m) => !m.removed),
@@ -34,9 +28,9 @@ export function snapshotDevices(
         return {
           members: members(),
           token: plan.token,
-          now: now(),
-          blocked: access?.removed(),
-          protected: access?.protected(),
+          now: Date.now(),
+          blocked: access.removed(),
+          protected: access.protected(),
         };
       check(me.role === "owner");
       if (q.devices === "authorize") {
@@ -52,7 +46,7 @@ export function snapshotDevices(
         };
       }
       if (q.devices === "create") {
-        if (access?.protected())
+        if (access.protected())
           check(access.approved(q.wait, by, "pair", true));
         const {
           id,
@@ -63,7 +57,7 @@ export function snapshotDevices(
           epoch,
           role,
         } = q.record;
-        const time = now();
+        const time = Date.now();
         check(
           !active &&
             !pending.has(id) &&
@@ -85,7 +79,7 @@ export function snapshotDevices(
       }
       check(active && active.id === q.id);
       if (active.finished) return { finished: true };
-      check(active.expires > now() && pending.get(q.id) === active);
+      check(active.expires > Date.now() && pending.get(q.id) === active);
       if (q.devices === "approve") {
         check(
           active.scan &&
@@ -103,7 +97,10 @@ export function snapshotDevices(
   function receive(path, { id, auth, request, member, sig }) {
     const a = pending.get(id);
     check(
-      a && a.expires > now() && isHash(auth) && same(a.auth, authHash(auth)),
+      a &&
+        a.expires > Date.now() &&
+        isHash(auth) &&
+        same(a.auth, authHash(auth)),
     );
     if (path === "/v1/devices/scan") {
       const { device, key, mac } = request;

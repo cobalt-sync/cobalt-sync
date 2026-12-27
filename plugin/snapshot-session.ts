@@ -11,7 +11,7 @@ import { watchDeletions } from "./deletions";
 import { currentReplica } from "../shared/current-replica.mjs";
 import {
   RemovedDevice,
-  type connectCurrent,
+  type connectPaired,
 } from "../shared/current-socket.mjs";
 import { supported, digest, unsyncedReason } from "../shared/files.mjs";
 import { idleChecks } from "./current-idle";
@@ -21,7 +21,7 @@ import { SyncButton } from "./status";
 import { LiveEditor } from "./live-editor";
 import { kindOfLabel } from "../shared/status.mjs";
 
-type Link = Awaited<ReturnType<typeof connectCurrent>>;
+type Link = Awaited<ReturnType<typeof connectPaired>>;
 // Someone is typing. The next attempt sees the saved text.
 const unsaved = "Open note has unsaved changes";
 const removed = "This device was removed";
@@ -46,7 +46,7 @@ function shows(view: MarkdownView, expected?: string) {
 export class SnapshotSession {
   constructor(
     private host: Plugin,
-    private connect: typeof connectCurrent,
+    private connect: typeof connectPaired,
   ) {
     // Everything registered here ends with the session, not with the plugin.
     this.scope = host.addChild(new Component());
@@ -101,7 +101,6 @@ export class SnapshotSession {
   private left = 0;
   private conflicts = new Map<string, string>();
   sequence = 0;
-  nativeDisk = false;
   writes = 0;
   published = 0;
   // Runs once, after every file matched the server with nothing to review.
@@ -358,11 +357,9 @@ export class SnapshotSession {
     store.onFailure = (reason) => this.set("Sync paused · " + reason);
     if (this.stopped) return;
     const disk = new ObsidianDisk(this.app, vault.configDir);
-    this.nativeDisk = !!disk.native;
     const remote = {
       snapshot: (challenge: string, knownRoot?: string, since?: number) =>
         this.link!.snapshot(challenge, knownRoot, since),
-      base: (version: string) => this.link!.base(version),
       read: (items: unknown) => this.link!.read(items),
       release: (lease: string) => this.link!.release(lease),
       publish: (write: unknown) => this.link!.publish(write),
@@ -402,7 +399,6 @@ export class SnapshotSession {
         this.set(this.label);
       },
       yieldWork,
-      mode: "paired",
       live: {
         relate: (path: string, local: string, incoming: string) =>
           this.live?.notes.relate(path, local, incoming),
@@ -421,13 +417,13 @@ export class SnapshotSession {
       },
     });
     if (this.stopped) return;
-    const { replica: files } = this;
+    const { replica } = this;
     this.live = new LiveEditor(
       this.host,
       this.scope,
       c,
       store,
-      (path) => files.installed(path),
+      (path) => replica.installed(path),
       (path) => this.schedule(path, 0),
     );
     const onChange = (file: unknown) => {
@@ -437,7 +433,7 @@ export class SnapshotSession {
     this.scope.registerEvent(
       this.app.workspace.on("editor-change", (_, { file }) => {
         // Without the synced text, clashing edits become two notes instead.
-        if (file) void files.editing(file.path).catch(() => undefined);
+        if (file) void replica.editing(file.path).catch(() => undefined);
       }),
     );
     this.scope.registerEvent(this.app.workspace.on("file-open", onChange));
@@ -448,7 +444,6 @@ export class SnapshotSession {
       }),
     );
     this.scope.registerEvent(vault.on("delete", onChange));
-    const replica = this.replica;
     // Read the installed versions before the file is gone.
     const capture = (paths: string[]) =>
       replica.captureAll(paths).catch(() => []);

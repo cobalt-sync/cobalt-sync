@@ -14,9 +14,8 @@ import { validId } from "./wire.mjs";
 // Joining a vault, shared by the plugin, the server and tests. Portable: no
 // Node or Obsidian APIs.
 //
-// Setup link   first device of an empty server. Carries a one-time code that
-//              only lets you become the owner of an empty server. No keys.
-// Team link   a one-time bearer secret opens a member grant.
+// Setup code   typed on the first device. Only lets you become the owner of
+//              an empty server.
 // Device QR   separate QR and grant secrets. See scan.mjs for key binding.
 // Member proof each roster entry is MACed with a key derived from the vault
 //              key, so devices only trust members added by someone holding
@@ -24,19 +23,18 @@ import { validId } from "./wire.mjs";
 
 const B = Buffer;
 // The browser buffer package only exposes standard base64.
-export const b64url = (buf) =>
+const b64url = (buf) =>
   B.from(buf)
     .toString("base64")
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "");
-export const fromB64url = (s) =>
+const fromB64url = (s) =>
   B.from(s.replaceAll("-", "+").replaceAll("_", "/"), "base64");
 const json = (v) => B.from(JSON.stringify(v), "utf8");
 
-export const roles = ["owner", "member"];
-export const tones = ["iris", "jade"];
-const inviteMaxHours = 24 * 7;
+const roles = ["owner", "member"];
+const tones = ["iris", "jade"];
 
 // ---- Setup codes: 80 bits, typed as XXXX-XXXX-XXXX-XXXX --------------------
 const alphabet = "ABCDEFGHJKMNPQRSTVWXYZ23456789"; // no 0/O, 1/I/L, U
@@ -114,13 +112,6 @@ export const origin = (server) => new URL(server).origin;
 export const socketUrl = (server) =>
   origin(server).replace(/^http/, "ws") + "/v1";
 
-export function setupLink(server, code) {
-  const q = new URLSearchParams({
-    server: origin(server),
-    setup: normalCode(code),
-  });
-  return `obsidian://${productId}?` + q;
-}
 export function inviteLink(server, id, secret) {
   const q = new URLSearchParams({
     server: origin(server),
@@ -131,11 +122,7 @@ export function inviteLink(server, id, secret) {
 /**
  * Accepts a full obsidian:// link or the parameters Obsidian's protocol
  * handler passes. Returns null for anything malformed.
- * @returns {null | ({server:string} & (
- *   {kind:"setup",code:string} |
- *   {kind:"invite",id:string,secret:Buffer,pair?:string,until?:number} |
- *   {kind:"restore",ticket:string,space:string,epoch:number,until:number}
- * ))}
+ * @returns {null | {server:string,id:string,secret:Buffer,pair:string,until:number}}
  */
 export function parseLink(input) {
   let params = input;
@@ -152,58 +139,22 @@ export function parseLink(input) {
   }
   const server = params?.server;
   if (typeof server !== "string" || !serverAllowed(server)) return null;
-  if (params.restore !== undefined) {
-    if (
-      params.setup !== undefined ||
-      params.invite !== undefined ||
-      params.pair !== undefined ||
-      !validId(params.restore) ||
-      !validId(params.space) ||
-      !/^\d{1,10}$/.test(params.epoch) ||
-      !/^\d{13}$/.test(params.until)
-    )
-      return null;
-    return {
-      kind: "restore",
-      server: origin(server),
-      ticket: params.restore,
-      space: params.space,
-      epoch: Number(params.epoch),
-      until: Number(params.until),
-    };
-  }
-  if (params.setup && !params.invite) {
-    const code = normalCode(params.setup);
-    return code ? { kind: "setup", server: origin(server), code } : null;
-  }
-  if (params.invite && !params.setup) {
-    const parts = String(params.invite).split(".");
-    if (parts.length !== 2) return null;
-    const [id, secret] = parts;
-    const raw =
-      secret && /^[A-Za-z0-9_-]{43}$/.test(secret) && fromB64url(secret);
-    if (params.pair !== undefined || params.until !== undefined) {
-      if (
-        !validId(id) ||
-        raw?.length !== 32 ||
-        !/^[0-9a-f]{64}$/.test(params.pair) ||
-        !/^\d{13}$/.test(params.until)
-      )
-        return null;
-      return {
-        kind: "invite",
-        server: origin(server),
-        id,
-        secret: raw,
-        pair: params.pair,
-        until: Number(params.until),
-      };
-    }
-    return validId(id) && raw?.length === 32
-      ? { kind: "invite", server: origin(server), id, secret: raw }
-      : null;
-  }
-  return null;
+  const [id, secret, ...more] = String(params.invite).split(".");
+  if (
+    more.length ||
+    !validId(id) ||
+    !/^[A-Za-z0-9_-]{43}$/.test(secret) ||
+    !/^[0-9a-f]{64}$/.test(params.pair) ||
+    !/^\d{13}$/.test(params.until)
+  )
+    return null;
+  return {
+    server: origin(server),
+    id,
+    secret: fromB64url(secret),
+    pair: params.pair,
+    until: Number(params.until),
+  };
 }
 
 // ---- Invites ---------------------------------------------------------------
@@ -222,7 +173,7 @@ export const authHash = (auth) => sha256Hex("cobalt/pq2/invite-auth|", auth);
 /**
  * @param {{space:string, secret:string, role:string, name?:string, tone?:string, by:string}} grant
  */
-export function createInvite(grant, hours = 24) {
+export function createInvite(grant) {
   if (!validId(grant.space) || !roles.includes(grant.role))
     throw Error("Invalid invite");
   const id = randomBytes(24).toString("hex");
@@ -233,18 +184,14 @@ export function createInvite(grant, hours = 24) {
     iv,
     encrypt(inviteKey(id, secret), iv, aad, json({ ...grant, v: 2 })),
   ]);
-  const auth = inviteAuth(id, secret);
-  const expires = Date.now() + Math.min(hours, inviteMaxHours) * 3_600_000;
   return {
     id,
     secret,
-    auth,
     record: {
       id,
-      authHash: authHash(auth),
       bundle: box.toString("base64"),
       role: grant.role,
-      expires,
+      expires: Date.now() + 300_000,
     },
   };
 }
@@ -354,7 +301,6 @@ export const publicMember = (m) => ({
   tone: m.tone,
   proof: m.proof,
   added: m.added,
-  seen: m.seen || undefined,
   removed: m.removed || undefined,
 });
 

@@ -1,5 +1,4 @@
 import { validKeyPair, validPublicKey } from "./crypto.mjs";
-import { segment } from "./files.mjs";
 import { validId } from "./wire.mjs";
 import { privateHost, serverAllowed } from "./pairing.mjs";
 
@@ -49,24 +48,9 @@ export function checkDeviceFields(c) {
     return "Earlier vault. Use the matching earlier build to export it.";
   if (!c.keys || typeof c.keys !== "object") return "Missing roster";
   if (!c.people?.[c.device]?.name) return "Missing display name";
-  if (c.relay === undefined) {
-    // Lab devices reach a server on this machine by port.
-    if (!Number.isInteger(c.port) || c.port < 1 || c.port > 65535)
-      return "Invalid port";
-  } else if (!socketAllowed(c.relay))
+  if (!socketAllowed(c.relay))
     return "Use wss:// for servers outside your private network.";
   if (c.server !== undefined && !serverAllowed(c.server))
     return "Invalid server address";
-  // The seeded demo note exists only in lab vaults.
-  if (
-    c.note !== undefined &&
-    (typeof c.note !== "string" || !segment(c.note) || !c.note.endsWith(".md"))
-  )
-    return "Invalid note path";
-  if (
-    c.seed !== undefined &&
-    (typeof c.seed !== "string" || !base64.test(c.seed))
-  )
-    return "Invalid seed";
   return "";
 }

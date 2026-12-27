@@ -1,5 +1,4 @@
 import { recoveryPin } from "./paired-enrollment.mjs";
-import { productName } from "./product.mjs";
 import { randomBytes, generateKeyPair, sha256Hex } from "./crypto.mjs";
 import {
   deviceInvite,
@@ -15,7 +14,6 @@ import {
   inviteAuth,
   openInvite,
   createInvite,
-  inviteLink,
   signMember,
   cleanText,
   serverAllowed,
@@ -37,23 +35,18 @@ function identity() {
   const keys = generateKeyPair();
   return { device: id(), ...keys };
 }
-function config({
-  space,
-  secret,
-  me,
-  member,
-  server,
-  epoch = 0,
-  history = undefined,
-  ownerRoot = undefined,
-}) {
+/** Two phones of the same kind stay apart in the device list. */
+const uniqueLabel = (label, me) =>
+  (cleanText(label, 53) || "Device") +
+  " · " +
+  me.device.slice(0, 4).toUpperCase();
+function config({ space, secret, me, member, server, epoch = 0, ownerRoot }) {
   return {
     space,
     device: me.device,
     privateKey: me.privateKey,
     ownerRoot,
     epoch,
-    history,
     secret,
     keys: { [me.device]: me.publicKey },
     people: { [me.device]: { name: member.name, tone: member.tone } },
@@ -98,81 +91,56 @@ export function newOwner(server, name, label) {
 async function call(http, path, body) {
   const { status, json } = await http(path, body);
   if (status !== 200) {
-    const error = Error(json?.error || "The server refused (" + status + ")");
-    // 401 on an invite: approve with an authenticator code or a passkey.
-    error.approval = status === 401;
-    throw error;
+    throw Error(json?.error || "The server refused (" + status + ")");
   }
   return json;
 }
 
 /**
- * Look at an invite before joining: who sent it and for whom.
- * Decrypts locally; the server never sees the link secret.
- * @param {any} link
+ * Ask whether the owner approved this device, and open the grant once they
+ * did. Decrypts locally; the server never sees the link secret.
+ * @param {NonNullable<ReturnType<typeof parseLink>>} link
  * @param {Function} http
- * @param {string} [code] authenticator code, when the vault asks for approval
- * @returns {Promise<{waiting?:string,grant?:{kind:string,role:string,name?:string,from:string}}>}
+ * @returns {Promise<{waiting?:string,grant?:any}>}
  */
-export async function preview(link, http, code) {
-  const parsed = typeof link === "string" ? parseLink(link) : link;
-  if (!parsed) throw Error(`This isn't a ${productName} link`);
-  if (parsed.kind === "restore")
-    throw Error("Use Restore for a dashboard link.");
-  if (parsed.kind === "setup") return { ...parsed };
-  const auth = inviteAuth(parsed.id, parsed.secret);
-  const scan = parsed.pair ? scanner(parsed, generateKeyPair) : null;
-  const found = await call(http, "/v1/invite", {
-    id: parsed.id,
-    auth,
-    code,
-    request: scan?.request,
+export async function preview(link, http) {
+  const { request } = scanner(link, generateKeyPair);
+  const found = await call(http, "/v1/devices/scan", {
+    id: link.id,
+    auth: inviteAuth(link.id, link.secret),
+    request,
   });
-  if (scan && found.waiting)
-    return { ...parsed, waiting: matchCode(parsed, scan.request) };
-  const key = scan ? unlockScan(parsed, found) : parsed.secret;
-  const grant = openInvite(parsed.id, key, found.bundle);
-  if (!!parsed.pair !== (grant.kind === "device"))
-    throw Error("Wrong invitation type");
+  if (found.waiting) return { waiting: matchCode(link, request) };
+  const grant = openInvite(link.id, unlockScan(link, found), found.bundle);
   if (grant.space !== found.space)
     throw Error("This invite does not match its server");
-  return { ...parsed, grant };
+  return { grant };
 }
 
 // Finish the grant already checked by the scan poll. Preserve its identity
 // and avoid another round trip to ask for the same grant.
-export async function acceptInvitation(
-  link,
-  p,
-  { name = "", label, http, autoLabel = false },
-) {
-  const me = p.pair ? scanner(link, generateKeyPair).me : identity();
-  label = cleanText(label, 60) || "Device";
-  const { grant } = p;
+export async function acceptInvitation(link, grant, { label, http }) {
+  const person = cleanText(grant.name, 60);
   if (
-    grant.role === "owner" &&
-    (!p.pair || vaultSecret(grant.space, grant.ownerRoot) !== grant.secret)
+    grant.kind !== "device" ||
+    grant.role !== "owner" ||
+    !person ||
+    vaultSecret(grant.space, grant.ownerRoot) !== grant.secret
   )
-    throw Error("Invalid owner grant");
-  if (grant.role !== "owner" && grant.ownerRoot !== undefined)
-    throw Error("Invalid member grant");
-  // "My device" invites carry your own name; people invited choose theirs.
-  const person = cleanText(grant.name, 60) || cleanText(name, 60);
-  if (!person) throw Error("Enter your name");
-  if (autoLabel)
-    label = label.slice(0, 53) + " · " + me.device.slice(0, 4).toUpperCase();
+    throw Error("Invalid owner invitation");
+  const { me } = scanner(link, generateKeyPair);
   const member = signMember(grant.space, grant.secret, {
     device: me.device,
     key: me.publicKey,
     name: person,
-    label,
-    role: grant.role,
+    label: uniqueLabel(label, me),
+    role: "owner",
     tone: grant.tone ?? "jade",
   });
-  const joined = await call(http, "/v1/join", {
-    id: p.id,
-    auth: inviteAuth(p.id, p.secret),
-    sig: signature(me.privateKey, enrollment(p.id, member)),
+  const joined = await call(http, "/v1/devices/join", {
+    id: link.id,
+    auth: inviteAuth(link.id, link.secret),
+    sig: signature(me.privateKey, enrollment(link.id, member)),
     member,
   });
   const device = config({
@@ -181,21 +149,14 @@ export async function acceptInvitation(
     ownerRoot: grant.ownerRoot,
     me,
     member,
-    server: p.server,
+    server: link.server,
     epoch: grant.epoch,
-    history: joined.history,
   });
-  if (joined.paired) {
-    const pin = recoveryPin(device, joined.paired);
-    if (
-      !p.pair ||
-      !pin.keys[grant.by] ||
-      sha256Hex(pin.keys[grant.by]) !== p.pair
-    )
-      throw Error("This invitation does not match the vault owner.");
-    return { ...device, recovered: pin };
-  }
-  return device;
+  if (!joined.paired) throw Error("Missing signed snapshot");
+  const pin = recoveryPin(device, joined.paired);
+  if (!pin.keys[grant.by] || sha256Hex(pin.keys[grant.by]) !== link.pair)
+    throw Error("This invitation does not match the vault owner.");
+  return { ...device, recovered: pin };
 }
 
 async function recoveryState(server, http, source) {
@@ -213,17 +174,9 @@ async function recoveryState(server, http, source) {
     (state.space !== source.space || (state.epoch ?? 0) !== source.epoch)
   )
     throw Error("Use the latest recovery kit for this vault.");
-  if (
-    state.approvers !== undefined &&
-    (!Array.isArray(state.approvers) ||
-      !state.approvers.every(
-        (label) => typeof label === "string" && label.length <= 60,
-      ))
-  )
-    throw Error("Invalid device list.");
   return state;
 }
-/** @param {{ server: string, key: string, name?: string, label?: string, http: Function, autoLabel?:boolean, source?: any }} o */
+/** @param {{ server: string, key: string, name?: string, label?: string, http: Function, source?: any }} o */
 export async function recover({
   server,
   key,
@@ -231,7 +184,6 @@ export async function recover({
   label,
   http,
   source = null,
-  autoLabel = false,
 }) {
   if (!serverAllowed(server))
     throw Error("Enter the server address, like https://notes.example.com");
@@ -247,11 +199,7 @@ export async function recover({
     device: me.device,
     key: me.publicKey,
     name: person,
-    label: autoLabel
-      ? (cleanText(label, 53) || "Device") +
-        " · " +
-        me.device.slice(0, 4).toUpperCase()
-      : cleanText(label, 60) || "Device",
+    label: uniqueLabel(label, me),
     role: "owner",
     tone: "iris",
   });
@@ -267,55 +215,40 @@ export async function recover({
     ownerRoot,
     server: origin(server),
     epoch: restored.epoch,
-    history: restored.history,
   });
-  if (paired || restored.paired) {
-    if (!paired || !restored.paired)
-      throw Error("Server changed during recovery");
-    return { ...device, recovered: recoveryPin(device, restored.paired) };
-  }
-  return device;
+  if (!paired || !restored.paired)
+    throw Error("Server changed during recovery");
+  return { ...device, recovered: recoveryPin(device, restored.paired) };
 }
 
 /**
- * Invite another of your devices (kind "device") or someone else ("person").
- * Returns the link to show as a QR code, and the record for the server.
+ * Invite another of your devices. Returns the link to show as a QR code, and
+ * the record for the server.
  * @param {any} c
- * @param {{kind:string, name?:string,role?:string,serverTime?:number}} options
+ * @param {number} [serverTime]
  */
-export function invite(
-  c,
-  { kind, name, role = "owner", serverTime = undefined },
-) {
+export function invite(c, serverTime) {
   const me = c.people[c.device];
-  const mine = kind === "device";
-  // Your own devices get your role; people you invite are members.
-  const made = createInvite(
-    {
-      space: c.space,
-      secret: c.secret,
-      ownerRoot: mine && role === "owner" ? c.ownerRoot : undefined,
-      epoch: c.epoch ?? 0,
-      kind,
-      role: mine ? role : "member",
-      name: mine ? me.name : cleanText(name, 60) || undefined,
-      tone: mine ? me.tone : "jade",
-      from: me.name,
-      by: c.device,
-    },
-    mine ? 5 / 60 : 24 * 3,
-  );
-  const label = mine ? "Your device" : cleanText(name, 60) || "Someone new";
+  const made = createInvite({
+    space: c.space,
+    secret: c.secret,
+    ownerRoot: c.ownerRoot,
+    epoch: c.epoch ?? 0,
+    kind: "device",
+    role: "owner",
+    name: me.name,
+    tone: me.tone,
+    from: me.name,
+    by: c.device,
+  });
   // The server rejects QR codes even a millisecond beyond its five-minute
   // window. Only shorten the deadline, before binding it to the handshake.
-  if (mine && Number.isFinite(serverTime))
+  if (Number.isFinite(serverTime))
     made.record.expires = Math.min(made.record.expires, serverTime + 300_000);
-  const issued = mine
-    ? deviceInvite(c, made)
-    : { link: inviteLink(c.server, made.id, made.secret), record: made.record };
+  const issued = deviceInvite(c, made);
   return {
     ...issued,
-    record: { ...issued.record, label, epoch: c.epoch ?? 0 },
+    record: { ...issued.record, label: "Your device", epoch: c.epoch ?? 0 },
     expires: made.record.expires,
   };
 }

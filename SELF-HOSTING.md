@@ -80,7 +80,7 @@ The server checks and saves a copy of the whole database every 24 hours and keep
 
 `COBALT_SYNC_BACKUP_HOURS` (up to 720) and `COBALT_SYNC_BACKUP_KEEP` (up to 365) change this. Zero turns backups off. In the Unraid template they are called **Hours between SQLite backups** and **SQLite backups to keep**.
 
-They are in `/data/backups/snapshots`, on the same disk. **Copy them to another place.** Before you need one, read [how to restore](RECOVERY.md#restore-the-server-from-a-backup).
+They are in `/data/backups/snapshots`, on the same disk. Outside Docker, `BACKUP_DIR` chooses another folder. **Copy them to another place.** Before you need one, read [how to restore](RECOVERY.md#restore-the-server-from-a-backup).
 
 ## What syncs
 

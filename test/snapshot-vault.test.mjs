@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clients } from "./fixtures.mjs";
-import { openCurrent } from "./lab-store.mjs";
+import { createVault } from "../server/snapshot-setup.mjs";
 import {
   signMember,
   vaultSecret,
@@ -36,12 +36,12 @@ import {
 import { pairedConfig, restoreWriter } from "../shared/paired-state.mjs";
 import { NodeStore } from "./node-store.mjs";
 import { connectPaired } from "../shared/current-socket.mjs";
-import { download } from "../shared/current-pages.mjs";
+import { openDownload } from "../shared/current-pages.mjs";
 import { currentReplica } from "../shared/current-replica.mjs";
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "cobalt-vault-"));
   defer(t, () => rmSync(dir, { recursive: true, force: true }));
-  const { devices, roster } = clients(3);
+  const { devices } = clients(3);
   const [c] = devices;
   const ownerRoot = randomBytes(32).toString("base64");
   for (const d of devices) {
@@ -69,7 +69,7 @@ function fixture(t) {
   };
   const initial = commitment({ sequence: 0, names: 0, rows: [] });
   const profiles = Buffer.from("profiles");
-  const signatures = devices.map((d) =>
+  const ready = devices.map((d) =>
     stamp(d, "migration-ready", [
       certificateId(plan),
       0,
@@ -78,27 +78,13 @@ function fixture(t) {
       hash(profiles),
     ]).toString("base64"),
   );
-  const file = join(dir, "vault.sqlite");
-  openCurrent(file, roster).close();
-  const db = new DatabaseSync(file);
-  try {
-    db.exec(
-      "CREATE TABLE vault_identity(singleton INTEGER PRIMARY KEY, roster TEXT, signatures TEXT, profiles BLOB, recovery TEXT); CREATE TABLE signed_head(singleton INTEGER PRIMARY KEY,token TEXT,root TEXT,proof BLOB); CREATE TABLE paired_members(device TEXT PRIMARY KEY,member TEXT);",
-    );
-    db.prepare("INSERT INTO vault_identity VALUES (1,?,?,?,?)").run(
-      JSON.stringify(plan),
-      JSON.stringify(signatures),
-      profiles,
-      recoveryHash(recoveryAuth(c.space, ownerRoot)),
-    );
-    db.prepare("INSERT INTO signed_head VALUES (1,?,?,?)").run(
-      token,
-      initial,
-      Buffer.alloc(0),
-    );
-  } finally {
-    db.close();
-  }
+  createVault(join(dir, "vault.sqlite"), {
+    plan,
+    ready,
+    profiles,
+    recovery: recoveryHash(recoveryAuth(c.space, ownerRoot)),
+    initial,
+  });
   const store = openVault(dir).openActive();
   try {
     const view = { sequence: 0, names: 0, files: new IndexedFiles() };
@@ -155,10 +141,10 @@ async function live(t) {
   };
   const owner = await openDevices(c);
   defer(t, () => owner.close());
-  return { owner, post, dir, c, members, host };
+  return { owner, post, dir, c, members };
 }
 test("a fourth device joins only after approval, reads existing files, and syncs back to the original three", async (t) => {
-  const { owner, post, dir, c, host } = await live(t);
+  const { owner, post, dir, c } = await live(t);
   const list = await owner.list();
   assert.equal(list.members.length, 3);
   assert.equal(list.members.filter((m) => m.self).length, 1);
@@ -213,7 +199,7 @@ test("a fourth device joins only after approval, reads existing files, and syncs
     );
   const read = async (dev, socket) => {
     const head = await socket.snapshot(id());
-    const view = await download(dev, "paired", head, socket.read);
+    const view = await openDownload(dev)(head, socket.read);
     await socket.release(head.snapshot.lease);
     return { root: commitment(head.snapshot), view };
   };
@@ -289,7 +275,6 @@ test("an edit sends only what changed, and two edits merge from the older versio
       asked = [];
     const d = { files, asked, link, tamper: (reply) => reply };
     const replica = await currentReplica(c, {
-      mode: "paired",
       store: {
         has: (k) => records.has(k),
         read: (k) => records.get(k),
@@ -354,7 +339,6 @@ test("an edit sends only what changed, and two edits merge from the older versio
   assert.equal(phone.asked.length, 1);
   assert.equal(phone.asked[0].rows.length, 1);
   assert.equal(phone.files.get("1.md").toString(), "a1\n\nb\n\nc1\n");
-  assert.equal(await phone.link.base("0".repeat(64)), undefined);
 
   // A wrong list of changes is detected and replaced by the complete one.
   mac.put("2.md", "a\n\nb\n\nc\n");

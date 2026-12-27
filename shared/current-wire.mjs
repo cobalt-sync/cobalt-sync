@@ -1,5 +1,5 @@
-// Experimental current-state protocol. These binary packets never enter the
-// legacy event log. The signed operation list stays with its encrypted bodies.
+// Signed packets of the snapshot protocol. The signed list of operations
+// stays with its encrypted bodies.
 import { sign, verify, signatureBytes, sha256Hex } from "./crypto.mjs";
 import { validId } from "./wire.mjs";
 import { maxBytes } from "./files.mjs";

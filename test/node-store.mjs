@@ -62,7 +62,4 @@ export class NodeStore {
     if (existsSync(path)) unlinkSync(path);
     return Promise.resolve();
   }
-  settled() {
-    return Promise.resolve();
-  }
 }

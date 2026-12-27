@@ -2,7 +2,7 @@ import { readFileSync, realpathSync } from "node:fs";
 
 // SQLite's WAL mode needs working file locks and shared memory, which network
 // filesystems do not reliably provide. A database there can corrupt silently,
-// so refuse to start. Encrypted file pieces have no such requirement.
+// so refuse to start.
 const network = new Set([
   "nfs",
   "nfs4",
