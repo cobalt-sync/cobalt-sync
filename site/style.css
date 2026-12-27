@@ -224,7 +224,6 @@ em {
   transition: 0.24s;
 }
 .button:hover {
-  transform: translateY(-2px);
   box-shadow: 0 9px 22px #3460d749;
 }
 .text-link svg {
@@ -333,13 +332,6 @@ h2 {
   align-items: center;
   gap: 10px;
 }
-.crumb b {
-  margin-left: auto;
-  padding: 6px;
-  border-radius: 50%;
-  color: #2756d8;
-  background: #e0ebff;
-}
 .page {
   padding: 7.5%;
   font-size: clamp(14px, 1.12vw, 17px);
@@ -362,24 +354,11 @@ dialog h3 {
   background: #ccddff;
   border-right: 2px solid #3466fa;
 }
-.cursor b {
-  position: absolute;
-  right: -1px;
-  bottom: 100%;
-  background: #2458ee;
-  font-size: 10px;
-  color: #fff;
-  border-radius: 4px 4px 0 4px;
-  padding: 0 5px;
-}
 .stage:not([data-mode="live"]) .cursor {
   border: none;
   background: none;
 }
-.stage:not([data-mode="live"]) .cursor b {
-  display: none;
-}
-.stage[data-mode="history"] #change {
+.stage[data-mode="conflict"] #change {
   background: #e1f6eb;
 }
 .notefoot {
@@ -817,9 +796,6 @@ dialog a {
   }
   .cursor {
     white-space: nowrap;
-  }
-  .cursor b {
-    display: none;
   }
   .github svg:last-child {
     display: none;

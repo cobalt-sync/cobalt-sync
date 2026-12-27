@@ -6,22 +6,28 @@
     <title>Cobalt Sync — Self-hosted, encrypted sync for Obsidian</title>
     <meta
       name="description"
-      content="Sync your Obsidian vault through your own server. Edit together, keep working offline and recover earlier versions. End-to-end encrypted."
+      content="Sync your Obsidian vault through your own server. Type on one device and see it on the other, or keep working offline. End-to-end encrypted."
     />
     <meta name="theme-color" content="#edf6ff" />
     <link rel="canonical" href="https://cobaltsync.app/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Cobalt Sync" />
     <meta property="og:url" content="https://cobaltsync.app/" />
-    <meta property="og:title" content="Cobalt Sync — Switch devices. Keep writing." />
+    <meta
+      property="og:title"
+      content="Cobalt Sync — Switch devices. Keep writing."
+    />
     <meta
       property="og:description"
-      content="Sync your Obsidian vault across devices. Edit together, work offline and keep your notes end-to-end encrypted."
+      content="Sync your Obsidian vault across devices. Work live or offline, with your notes end-to-end encrypted."
     />
     <meta property="og:image" content="https://cobaltsync.app/cover.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Cobalt Sync — Switch devices. Keep writing." />
+    <meta
+      property="og:image:alt"
+      content="Cobalt Sync — Switch devices. Keep writing."
+    />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="cobalt.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
@@ -85,9 +91,7 @@
             <a href="#sync">Features</a><a href="#encryption">Encryption</a
             ><a href="#questions">FAQ</a>
           </nav>
-          <a
-            class="github"
-            href="https://github.com/cobalt-sync/cobalt-sync"
+          <a class="github" href="https://github.com/cobalt-sync/cobalt-sync"
             ><svg><use href="#git" /></svg>GitHub<svg><use href="#out" /></svg
           ></a>
         </header>
@@ -99,7 +103,7 @@
           </p>
           <div class="actions">
             <a href="#start" class="button"
-              >Self-host the alpha <svg><use href="#arrow" /></svg
+              >Self-host the preview <svg><use href="#arrow" /></svg
             ></a>
             <a href="#encryption" class="text-link"
               ><svg><use href="#lock" /></svg>How it works</a
@@ -112,16 +116,16 @@
       </section>
       <section id="sync" class="wrap feature">
         <div>
-          <p class="eyebrow">For teams</p>
+          <p class="eyebrow">All your devices</p>
           <h2>
-            Write together<br />
-            <em>in Obsidian.</em>
+            Start on one.<br />
+            <em>Finish on another.</em>
           </h2>
           <div id="options">
             <button aria-pressed="true" data-scene="live">
-              Share a vault<span
-                >Invite a teammate with a link. See each other’s edits as you
-                type.</span
+              Type live<span
+                >Open the same note on two devices. Each character shows up as
+                you type.</span
               >
             </button>
             <button aria-pressed="false" data-scene="offline">
@@ -129,23 +133,22 @@
                 >Keep writing. Changes sync when you reconnect.</span
               >
             </button>
-            <button aria-pressed="false" data-scene="history">
-              Go back in time<span
-                >Save an earlier version as a separate copy.</span
+            <button aria-pressed="false" data-scene="conflict">
+              Keep both<span
+                >If two devices change the same words, the second text is saved
+                as its own note.</span
               >
             </button>
           </div>
         </div>
         <div class="stage" aria-label="Example note" data-mode="live">
           <div class="note">
-            <div class="crumb">
-              Field notes <span>/</span> Lake James <b>MC</b>
-            </div>
+            <div class="crumb">Field notes <span>/</span> Lake James</div>
             <div class="page">
               <h3>Saturday on the lake</h3>
               <p>
                 Meet at the south dock
-                <span class="cursor">at sunrise.<b>Maya</b></span>
+                <span class="cursor">at sunrise.</span>
               </p>
               <div
                 class="picture"
@@ -202,17 +205,17 @@ Meet at the south dock at sunrise.</textarea>
           <details>
             <summary>How are my notes protected?</summary>
             <p>
-              Every note and attachment is encrypted with AES-256-GCM. The new
-              alpha uses post-quantum cryptography to pair devices, rotate keys
-              and sign changes. It’s still awaiting independent review.
+              Every note and attachment is encrypted with AES-256-GCM. Devices
+              are paired and changes are signed with post-quantum cryptography.
+              It hasn’t had an independent security review.
             </p>
           </details>
           <details>
             <summary>What stays visible?</summary>
             <p>
-              The server sees device names, public keys, message sizes and
-              timing. Your local vault stays readable by Obsidian and its
-              plugins. This alpha hasn’t had an independent security review.
+              The server sees your name, device names, IP addresses, and the
+              number, size and time of changes. File names are encrypted. The
+              vault on your device stays readable by Obsidian and its plugins.
             </p>
           </details>
         </div>
@@ -224,59 +227,72 @@ Meet at the south dock at sunrise.</textarea>
             <summary>Do I need an account to self-host?</summary>
             <p>
               No. Start the server with Docker, then connect your first device
-              in Obsidian. To add another, scan the QR code and enter the
-              eight digits on your first device.
+              in Obsidian. To add another, scan the QR code with it and type the
+              eight digits it shows on your first device.
             </p>
           </details>
           <details>
-            <summary>What can a teammate see?</summary>
+            <summary>Can I share a vault with someone?</summary>
             <p>
-              Teammates can read and edit the whole vault and see earlier
-              versions. Keep personal notes in a separate vault.
+              Cobalt Sync is made for one person’s devices. Every device you add
+              can read and change the whole vault and add other devices.
             </p>
           </details>
           <details>
             <summary>Can you host it for me?</summary>
             <p>
               We’re planning a hosted option for individuals and teams. For now,
-              the private alpha runs on your own server.
+              the preview runs on your own server.
             </p>
           </details>
           <details>
             <summary>What if I lose a device?</summary>
             <p>
-              Remove it from another device or the dashboard. Open Obsidian on a
-              remaining owner device to change the key and save a new recovery
-              kit. Files already on the lost device stay there.
+              Open the dashboard from another device and remove it. This needs a
+              passkey or an authenticator. It stops syncing at once. Files
+              already on it stay there, and the vault key does not change. If it
+              was stolen unlocked, set up a new server and vault. If it was your
+              only device, connect a new one with your recovery kit.
             </p>
           </details>
           <details>
             <summary>Can I use this on my phone?</summary>
             <p>
-              The phone layout has been tested in desktop emulation. Real iPhone
-              and Android testing is still ahead.
+              Yes, on iPhone. It should also work on Android, but hasn’t been
+              tested on a real Android phone yet.
+            </p>
+          </details>
+          <details>
+            <summary>Can I get an older version of a note back?</summary>
+            <p>
+              No. The server stores only the current files, so it doesn’t grow
+              with every edit. Its daily backups are for a lost or damaged
+              server.
             </p>
           </details>
           <details>
             <summary>Can I use my everyday vault?</summary>
             <p>
-              Use a disposable test vault for now. Keep separate backups and use
-              only one sync tool per vault.
+              Yes, but this is a preview, so keep a separate backup of your
+              notes. Use only one sync tool per vault.
             </p>
           </details>
         </div>
       </section>
       <section id="start">
         <div class="wrap">
-          <p class="eyebrow">Private alpha</p>
-          <h2>Start with a <em>test vault.</em></h2>
-          <p>For testers with repository access. Use sample notes only.</p>
+          <p class="eyebrow">Private preview</p>
+          <h2>Run it on <em>your server.</em></h2>
+          <p>
+            For testers with repository access. Keep a separate backup of your
+            notes.
+          </p>
           <button class="button" id="open">
             Setup instructions <svg><use href="#arrow" /></svg>
           </button>
           <noscript
             ><a
-              href="https://github.com/cobalt-sync/cobalt-sync/blob/develop/SELF-HOSTING.md"
+              href="https://github.com/cobalt-sync/cobalt-sync/blob/main/SELF-HOSTING.md"
               >Read the guide</a
             ></noscript
           >
@@ -292,45 +308,50 @@ Meet at the south dock at sunrise.</textarea>
     <dialog aria-labelledby="steps">
       <form method="dialog"><button aria-label="Close">×</button></form>
       <h3 id="steps">Try Cobalt Sync</h3>
-      <p>
-        Use a new, empty test vault. You’ll need Docker, Git, Node.js 22.20+ and
-        access to the private repository.
-      </p>
+      <p>You’ll need Docker, Git and access to the private repository.</p>
       <ol>
-        <li>Build the plugin and start a local server.</li>
+        <li>Start the server with setup allowed.</li>
       </ol>
       <div class="terminal">
         <pre id="cmd">
-git clone --branch develop https://github.com/cobalt-sync/cobalt-sync.git
+git clone https://github.com/cobalt-sync/cobalt-sync.git
 cd cobalt-sync
-npm ci
-npm run build
-docker compose up -d --build
-docker compose logs cobalt-sync</pre>
+COBALT_SETUP=1 docker compose up -d --build</pre>
         <button id="copy">Copy commands</button>
       </div>
       <ol start="2">
         <li>
-          Copy the three files from <code>dist/</code> to
-          <code>.obsidian/plugins/cobalt-sync/</code> in the test vault. Restart
-          Obsidian and enable Cobalt Sync.
+          Read the setup code:
+          <code>docker compose exec cobalt-sync cat /data/setup-code.txt</code>
         </li>
         <li>
-          Open
+          Download <code>main.js</code>, <code>manifest.json</code> and
+          <code>styles.css</code> from the
           <a
-            href="http://localhost:8787"
+            href="https://github.com/cobalt-sync/cobalt-sync/releases"
             target="_blank"
             rel="noopener noreferrer"
-            >localhost:8787</a
+            >latest release</a
           >
-          and enter the private code from the server log. Connect the plugin and
-          save your recovery kit outside the vault.
+          into <code>.obsidian/plugins/cobalt-sync/</code>. Restart Obsidian and
+          enable Cobalt Sync.
+        </li>
+        <li>
+          In its settings choose <b>Set up a new server</b> and enter your
+          server’s HTTPS address and the code. The guide explains how to set up
+          HTTPS. To try it on this computer only, use
+          <code>http://127.0.0.1:8787</code>. Save the recovery kit outside your
+          vault.
+        </li>
+        <li>
+          Turn setup off again with <code>docker compose up -d</code>. Then
+          choose <b>Open dashboard</b> and add a passkey or an authenticator.
         </li>
       </ol>
       <a
         class="guide"
-        href="https://github.com/cobalt-sync/cobalt-sync/blob/develop/SELF-HOSTING.md"
-        >Full setup and upgrade guide ↗</a
+        href="https://github.com/cobalt-sync/cobalt-sync/blob/main/SELF-HOSTING.md"
+        >Full setup and update guide ↗</a
       >
     </dialog>
   </body>

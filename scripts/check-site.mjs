@@ -103,7 +103,7 @@ try {
   const still = await lake();
   await page.waitForTimeout(210);
   assert((await lake()) === still);
-  for (const mode of ["history", "offline", "live"]) {
+  for (const mode of ["conflict", "offline", "live"]) {
     await page.locator('[data-scene="' + mode + '"]').click();
     assert.equal(await page.locator(".stage").getAttribute("data-mode"), mode);
     assert.equal(await page.locator("#options [aria-pressed=true]").count(), 1);

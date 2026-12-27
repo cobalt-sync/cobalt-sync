@@ -5,7 +5,10 @@ const examples = {
     "Bring coffee, the camera and a spare roll of film.",
     "Offline · Saved on this device",
   ],
-  history: ["Bring the film camera.", "Earlier version · Yesterday, 6:12 PM"],
+  conflict: [
+    "Bring tea and the film camera.",
+    "Lake James (conflict 1a2b3c4d)",
+  ],
 };
 for (const button of document.querySelectorAll("#options button")) {
   button.onclick = () => {
