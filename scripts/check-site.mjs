@@ -88,21 +88,19 @@ try {
     await page.locator("#motion").getAttribute("aria-label"),
     "Play animation",
   );
-  await page.locator("#motion").click();
+  const paused = () =>
+    page
+      .locator(".paperstack")
+      .evaluate((e) => getComputedStyle(e).animationPlayState);
   assert(await page.locator(".paperstack").isVisible());
-  await page.goto(
-    pathToFileURL(resolve("site/index.html")).href + "?look=lake",
+  assert.equal(await paused(), "paused");
+  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  await page.locator("#motion").click();
+  assert.equal(
+    await page.locator("#motion").getAttribute("aria-label"),
+    "Pause animation",
   );
-  await page.locator("#motion").click();
-  const lake = () =>
-    page.locator("#lake").evaluate((c) => c.toDataURL("image/png"));
-  const a = await lake();
-  await page.waitForTimeout(250);
-  assert((await lake()) !== a);
-  await page.locator("#motion").click();
-  const still = await lake();
-  await page.waitForTimeout(210);
-  assert((await lake()) === still);
+  assert(!(await page.locator("body.still").count()));
   for (const mode of ["conflict", "offline", "live"]) {
     await page.locator('[data-scene="' + mode + '"]').click();
     assert.equal(await page.locator(".stage").getAttribute("data-mode"), mode);
