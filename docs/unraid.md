@@ -39,17 +39,19 @@ Keep it directly on a pool, such as `/mnt/cache/appdata/cobalt-sync`. SQLite is 
 ## Update
 
 1. Let your devices finish syncing.
-2. Stop the container and copy the data, so you can go back.
+2. Stop the container and copy its database, so you can go back.
 
    ```sh
    docker stop cobalt-sync
-   cp -a /mnt/cache/appdata/cobalt-sync /mnt/cache/appdata/cobalt-sync-before-update
+   cd /mnt/cache/appdata/cobalt-sync
+   d=before-update-$(date +%Y%m%d-%H%M%S)
+   install -d -m 700 -o 99 -g 100 "$d" && cp -p vault.sqlite* "$d"/ && echo "Saved $d"
    ```
 
 3. In **Docker**, choose **Check for Updates**, then **apply update** beside cobalt-sync, and start it.
-4. Check that a device says **Up to date**. Then you can delete the copy.
+4. Check that a device says **Up to date**. Then you can delete older `before-update` folders.
 
-To go back, change **Repository** to the version you came from, such as `ghcr.io/cobalt-sync/cobalt-sync:0.1.1-beta.32`, and put the copy back. A newer database does not always work with an older server.
+A newer database does not always work with an older server, so follow [these steps to go back](recovery.md#go-back-to-an-older-server-version).
 
 ## Backups
 

@@ -29,7 +29,7 @@ Characters you type while a note is open on two devices are encrypted with a key
 
 ## Adding a device
 
-The QR code or link carries a one-time secret and the fingerprint of the owner device. It works once, for five minutes, and contains no vault key. The new device sends its public key. Both screens then show the same eight digits, which depend on that key and the secret. After you enter them on the owner device, it encrypts the vault root for exactly that new key and signs the approval. A server that swaps keys cannot produce matching digits without the secret from the QR code. Every device you add is a full owner.
+The QR code or link carries a one-time secret and the fingerprint of the owner device. It works once, for five minutes, and contains no vault key. The new device sends its public key. It then shows eight digits, which depend on that key and the secret. You enter them on the owner device. If they are right, it encrypts the vault root for exactly that new key and signs the approval. A server that swaps keys cannot produce matching digits without the secret from the QR code. Every device you add is a full owner.
 
 Each device entry carries a proof made with the vault key. The server cannot add a device by itself.
 

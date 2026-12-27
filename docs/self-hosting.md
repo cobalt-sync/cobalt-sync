@@ -48,6 +48,8 @@ notes.example.com {
 }
 ```
 
+A proxy that runs in its own container cannot reach `127.0.0.1` of the server. Put both containers in one Docker network and forward to `cobalt-sync:8787`.
+
 To try Cobalt Sync on the server’s own computer only, use `http://127.0.0.1:8787`.
 
 ## Settings
@@ -68,11 +70,13 @@ Put these in a file named `.env` beside `compose.yaml`, then run `docker compose
 Plugin and server can be updated in either order. Release notes say if a release needs more.
 
 1. Let your devices finish syncing.
-2. Stop the server and copy its data, so you can go back.
+2. Stop the server and copy its database, so you can go back.
 
    ```sh
    docker compose stop
-   docker compose cp -a cobalt-sync:/data ./data-before-update
+   docker compose run --rm cobalt-sync sh -c 'umask 077
+     d=/data/before-update-$(date +%Y%m%d-%H%M%S)
+     mkdir "$d" && cp -p /data/vault.sqlite* "$d"/ && echo "Saved $d"'
    ```
 
 3. Get the new image and start it. Leave setup off.
@@ -84,7 +88,7 @@ Plugin and server can be updated in either order. Release notes say if a release
 
 4. Check `docker compose ps` and that a device says **Up to date**.
 
-To go back, set `COBALT_SYNC_VERSION` to the version you came from and put `vault.sqlite` from that copy back, as in [restore the server](recovery.md#restore-the-server-from-a-backup). A newer database does not always work with an older server.
+Once everything works, you can delete older `before-update` folders. A newer database does not always work with an older server, so follow [these steps to go back](recovery.md#go-back-to-an-older-server-version).
 
 ## Backups
 
@@ -93,7 +97,8 @@ The server checks and saves a copy of the whole database every 24 hours and keep
 They are in `/data/backups/snapshots`, on the same disk. **Copy them to another place:**
 
 ```sh
-docker compose cp -a cobalt-sync:/data/backups/snapshots ./cobalt-backups
+mkdir -p cobalt-backups
+docker compose cp cobalt-sync:/data/backups/snapshots/. ./cobalt-backups
 ```
 
 Before you need one, read [how to restore](recovery.md#restore-the-server-from-a-backup).
@@ -114,4 +119,4 @@ mkdir data
 COBALT_SETUP=1 DATA_DIR="$PWD/data" node server/main.mjs
 ```
 
-`BACKUP_DIR` chooses another folder for backups.
+The setup code is in `data/setup-code.txt`. After connecting the first device, start it again without `COBALT_SETUP=1`. `BACKUP_DIR` chooses another folder for backups.

@@ -4,6 +4,7 @@
 - [Lost every sign-in method](#lost-every-sign-in-method)
 - [Files that need a decision](#files-that-need-a-decision)
 - [Restore the server from a backup](#restore-the-server-from-a-backup)
+- [Go back to an older server version](#go-back-to-an-older-server-version)
 
 Two things protect you, and you need both. The **recovery kit** lets a new device join. **Server backups** contain the encrypted files. A kit without a database restores nothing. Without any device or kit, nobody can decrypt the database.
 
@@ -50,45 +51,53 @@ Restore only if the server’s data is lost or damaged. It is not a way to get a
 
 Automatic backups are folders named `snapshot-…` in `/data/backups/snapshots`. A complete one contains `vault.sqlite` and `verified.json`. The highest number is the newest.
 
-These commands use a data folder on the server. Set the first three lines to match yours. `99:100` is the usual user on Unraid, the Compose file uses `1000:1000`.
-
-```sh
-DATA=/mnt/cache/appdata/cobalt-sync
-BACKUP=$DATA/backups/snapshots/snapshot-1766500000000
-OWNER=99:100
-IMAGE=$(docker inspect -f '{{.Config.Image}}' cobalt-sync)
-```
-
-1. Check the backup. It prints the number of files.
-
-   ```sh
-   docker run --rm --network none --read-only --user $OWNER \
-     -v "$BACKUP":/check:ro "$IMAGE" node --input-type=module -e '
-       import { inspectCopy } from "./server/paired-backup.mjs";
-       const { sequence, files } = inspectCopy("/check");
-       console.log({ sequence, files });'
-   ```
-
-2. Stop the server and set the current database aside. Do not delete it. The `-wal` and `-shm` files belong to it and must not stay beside the restored one.
+1. Stop the server and open a shell on its data. This works with Docker and on Unraid, wherever the data folder is.
 
    ```sh
    docker stop cobalt-sync
-   mkdir "$DATA/before-restore"
-   mv "$DATA"/vault.sqlite* "$DATA/before-restore/"
+   docker run --rm -it --network none --volumes-from cobalt-sync \
+     --user "$(docker inspect -f '{{.Config.User}}' cobalt-sync)" \
+     "$(docker inspect -f '{{.Config.Image}}' cobalt-sync)" sh
    ```
 
-3. Put the backup in place and start.
+   The next two steps are typed in that shell.
+
+2. Choose a backup and check it. This prints the number of files. If it prints an error, choose another backup.
 
    ```sh
-   cp "$BACKUP/vault.sqlite" "$DATA/vault.sqlite"
-   chown $OWNER "$DATA/vault.sqlite"
-   chmod 600 "$DATA/vault.sqlite"
+   ls /data/backups/snapshots
+   BACKUP=/data/backups/snapshots/snapshot-1766500000000
+   node --input-type=module -e '
+     import { inspectCopy } from "./server/paired-backup.mjs";
+     const { sequence, files } = inspectCopy(process.argv[1]);
+     console.log({ sequence, files });' "$BACKUP"
+   ```
+
+3. Set the current database aside and put the backup in its place. Do not delete the old one. If this prints `Ready`, type `exit`. If there is no `vault.sqlite` left at all, leave out the `mv` part.
+
+   ```sh
+   umask 077
+   OLD=/data/before-restore-$(date +%Y%m%d-%H%M%S)
+   mkdir "$OLD" && mv /data/vault.sqlite* "$OLD"/ &&
+     cp "$BACKUP/vault.sqlite" /data/vault.sqlite && echo Ready
+   ```
+
+4. Start the server.
+
+   ```sh
    docker start cobalt-sync
    ```
 
-4. Open Obsidian on every device soon, and let each finish syncing. Then check the device list in the dashboard.
+5. Open Obsidian on every device soon, and let each finish syncing. Then check the device list in the dashboard.
 
-With a named Docker volume, find the folder with `docker volume inspect`.
+If the backup is somewhere else, copy it in after stopping the server, and give it to the server’s user:
+
+```sh
+docker cp snapshot-1766500000000 cobalt-sync:/data/backups/snapshots/
+docker run --rm --network none --user 0 --volumes-from cobalt-sync \
+  "$(docker inspect -f '{{.Config.Image}}' cobalt-sync)" \
+  chown -R --reference=/data /data/backups/snapshots
+```
 
 ### What happens to newer notes
 
@@ -98,3 +107,29 @@ With a named Docker volume, find the folder with `docker volume inspect`.
 - A device added since the backup has to be added again. A device removed since then has access again until you remove it.
 - Let all devices finish before you restore another time. Until the device that wrote a newer note reconnects, others can show the older text.
 - Backups made before 0.1.1-beta.28 do not record what they contained. Newer text is then kept as a conflict copy beside the older note.
+
+## Go back to an older server version
+
+Use the copy you made before the update. An older server must not open the newer database, so change the version last.
+
+1. Stop the server and open a shell on its data, as in [step 1 above](#restore-the-server-from-a-backup).
+
+2. Choose the copy and put it in place. If this prints `Ready`, type `exit`.
+
+   ```sh
+   ls -d /data/before-update-*
+   COPY=/data/before-update-20261227-141500
+   ```
+
+   ```sh
+   umask 077
+   OLD=/data/after-update-$(date +%Y%m%d-%H%M%S)
+   mkdir "$OLD" && mv /data/vault.sqlite* "$OLD"/ &&
+     cp -p "$COPY"/vault.sqlite* /data/ && echo Ready
+   ```
+
+3. Start the older version. Do not use `docker start`, which would start the newer one again.
+   - **Docker:** set `COBALT_SYNC_VERSION` in `.env` to the version you came from and run `docker compose up -d`.
+   - **Unraid:** edit the container, change the end of **Repository** to that version, such as `:0.1.1-beta.32`, and choose **Apply**.
+
+Devices then [put back newer notes](#what-happens-to-newer-notes) as after a restore.
