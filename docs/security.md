@@ -72,4 +72,4 @@ It cannot read notes, change their text or add its own. Keep a backup of your va
 
 It connects only to the server you entered. It has no analytics and loads no code at run time. The camera is used only while you scan a QR code, and images are not stored. The recovery kit is refused as a file to sync if it keeps its original name.
 
-Report a problem privately through [GitHub security advisories](https://github.com/cobalt-sync/cobalt-sync/security/advisories).
+Report a problem privately through [GitHub security advisories](https://github.com/cobalt-sync/cobalt-sync/security/advisories) or by email to [contact@cobaltsync.app](mailto:contact@cobaltsync.app).

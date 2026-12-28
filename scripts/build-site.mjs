@@ -27,7 +27,7 @@ const anchor = (text) =>
 function link(href) {
   const [file, hash] = href.split("#");
   const end = hash ? "#" + hash : "";
-  if (!file || /^https?:/.test(file)) return href;
+  if (!file || /^(https?|mailto):/.test(file)) return href;
   if (file.startsWith("../")) return repo + "/blob/main/" + file.slice(3) + end;
   const name = file.replace(/\.md$/, "");
   if (!guides.some(([guide]) => guide === name))

@@ -38,7 +38,7 @@ The [guide](docs/index.md) goes through each step.
 
 Notes, attachments and file names are encrypted on your devices. Your server never receives the key. It sees device names, times and sizes. The plugin connects only to the server you choose. There is no Cobalt account and no analytics. The camera is used only to scan a QR code. [How it works, and its limits](docs/security.md)
 
-[Report a bug](https://github.com/cobalt-sync/cobalt-sync/issues)
+[Report a bug](https://github.com/cobalt-sync/cobalt-sync/issues) · [contact@cobaltsync.app](mailto:contact@cobaltsync.app)
 
 ### Licenses
 
