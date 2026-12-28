@@ -83,7 +83,7 @@ Work happens on `develop`. A push there runs all checks. `main` holds what was l
 2. Have someone who did not write the change review it. Run the scenarios above, with `OLD` set to the previous release.
 3. Push the same commit to `develop` and `main`, and wait for the checks.
 4. Run **Actions → Draft Obsidian release** on `main` with that version. It attaches `main.js`, `manifest.json`, `styles.css` and their checksums to a draft. Compare them with your own build.
-5. Publish the draft with a tag equal to the version. Mark a beta as a pre-release. BRAT finds it from there. **Server image** then tests and publishes `ghcr.io/cobalt-sync/cobalt-sync` for Intel, AMD and ARM, tagged with the version and `beta`. A stable release also gets `latest`. To repeat it, run that workflow with the tag. Then pull the image on a computer that is not signed in.
+5. Publish the draft with a tag equal to the version. A beta is already marked as a pre-release; leave that on. BRAT finds it from there. **Server image** then tests and publishes `ghcr.io/cobalt-sync/cobalt-sync` for Intel, AMD and ARM, tagged with the version and `beta`. A stable release also gets `latest`. To repeat it, run that workflow with the tag. Then pull the image on a computer that is not signed in.
 6. Update the server as described in [self-hosting](docs/self-hosting.md#update). Make a backup first.
 
 Devices and servers of neighbouring versions must work together, in any order of updating.

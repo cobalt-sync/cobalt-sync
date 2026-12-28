@@ -44,6 +44,8 @@ Notes, attachments and file names are encrypted on your devices. Your server nev
 
 The plugin and shared code are licensed under [Apache 2.0](LICENSE). The self-hosted server is licensed under [GNU AGPLv3](server/LICENSE). Third-party components retain their own licenses. The plugin bundle includes its dependency notices.
 
+The Cobalt Sync name and logo belong to HDS Studios LLC and are not covered by these licenses. You may use them to refer to this project, but not for your own version of it.
+
 ---
 
 An independent Obsidian plugin by **Cobalt**.
