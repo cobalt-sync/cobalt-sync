@@ -1,0 +1,20 @@
+# One pull request a month with new versions of the actions and the server's base image.
+version: 2
+multi-ecosystem-groups:
+  monthly:
+    schedule:
+      interval: monthly
+    target-branch: develop
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: monthly
+  - package-ecosystem: docker
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: monthly
+    ignore:
+      # Move to the next Node version by hand, together with checks.yml.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
